@@ -1551,7 +1551,8 @@ static unsigned long long value_sum(const char *v)
 {
 	unsigned long long h = 1469598103934665603ULL;
 	for (const char *c = v; c && *c; c++)
-		h = (h ^ (unsigned char)*c) * 1099511628211ULL;
+		if (*c != '\r') /* a line's CR doesn't come back from the file */
+			h = (h ^ (unsigned char)*c) * 1099511628211ULL;
 	return h;
 }
 
@@ -1762,8 +1763,14 @@ static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 		/* its page: where (LOCATION), notes (DESCRIPTION), with (X-GLASSINE-WITH: the
 		 * participants as written, no addresses), each with its own ink */
 		static const char *TXT[] = { "LOCATION", "DESCRIPTION", "X-GLASSINE-WITH" }, *PRE[] = { "WHERE-", "NOTES-", "WITH-" };
-		for (int i = 0; i < EF_N - 1; i++)
+		for (int i = 0; i < EF_N - 1; i++) {
 			field_ics(b, &x->xf[i], TXT[i], PRE[i], kept(x, K_TEXT + i + 1));
+			/* With cleared by the person while the event has participants: an empty With,
+			 * so they aren't read into it again */
+			if (i == EF_WITH - 1 && !x->xf[i].value && !x->xf[i].ns && !kept(x, K_TEXT + i + 1) && x->keep &&
+			    x->keep->lines && (!strncmp(x->keep->lines, "ATTENDEE", 8) || strstr(x->keep->lines, "\nATTENDEE")))
+				line(b, "X-GLASSINE-WITH", "");
+		}
 		if (kept(x, K_ALARM))
 			lines_out(b, kept(x, K_ALARM));
 		else if (x->remind >= 0) {
@@ -3133,7 +3140,35 @@ bool store_parse_ics(struct store *s, const char *text)
 		if (!strcmp(name, "END")) {
 			free(raw);
 			x->outside = x->outside || !planner;
-			if (x->kind == E_EVENT && att.p && !x->xf[EF_WITH - 1].value) {
+			for (int f = 0; f < EF_N; f++) {
+				struct field *ff = entry_sub(x, f);
+				if (!ff)
+					continue;
+				if (ff->ns && ff->hassum && ff->sum != value_sum(ff->value)) {
+					/* its text changed by another app (001 FR-025a): shown typed, its ink gone */
+					for (int i = 0; i < ff->ns; i++)
+						free(ff->s[i].pt);
+					free(ff->s), ff->s = NULL, ff->ns = 0;
+					for (int i = 0; i < ff->nneat; i++)
+						free(ff->neat[i].pt);
+					free(ff->neat), ff->neat = NULL, ff->nneat = 0;
+					field_set_words(ff, NULL, 0);
+					free(ff->state), ff->state = NULL, ff->state_len = 0;
+					field_mark_outside(ff);
+				} else if (!planner && !ff->ns) /* an outside entry: its text came from elsewhere (FR-010) */
+					field_mark_outside(ff);
+				else { /* marks that don't fit the value are none */
+					size_t vl = ff->value ? strlen(ff->value) : 0;
+					int k = 0;
+					for (int i = 0; i < ff->nout; i++)
+						if (ff->out[i].len && ff->out[i].start + ff->out[i].len <= vl)
+							ff->out[k++] = ff->out[i];
+					ff->nout = k;
+				}
+			}
+			/* the fields' texts as their lines gave them, checked against their ink (above); then
+			 * what other apps give instead of them, for a field with neither */
+			if (x->kind == E_EVENT && att.p && !x->xf[EF_WITH - 1].value && !x->xf[EF_WITH - 1].ns) {
 				/* its participants, typed in With; written back only when the person changes them
 				 * (the ATTENDEE lines stay as they came) */
 				bput(&att, "", 1);
@@ -3146,9 +3181,11 @@ bool store_parse_ics(struct store *s, const char *text)
 			}
 			free(att.p), att = (struct buf){ 0 };
 			if (nsum_raw) { /* a journal entry's SUMMARY: its text when it has no DESCRIPTION */
-				if (x->kind == E_NOTE && !x->f.value && nsum) {
+				if (x->kind == E_NOTE && !x->f.value && !x->f.ns && nsum) {
 					x->f.value = nsum, nsum = NULL;
 					x->sumtext = true;
+					if (!planner)
+						field_mark_outside(&x->f);
 					if (K)
 						lines_add(&K->g[K_TEXT + EF_TITLE], nsum_raw);
 				} else if (K)
@@ -3173,33 +3210,7 @@ bool store_parse_ics(struct store *s, const char *text)
 					nm++;
 				}
 			}
-			for (int f = 0; f < EF_N; f++) {
-				struct field *ff = entry_sub(x, f);
-				if (!ff)
-					continue;
-				if (ff->ns && ff->hassum && ff->sum != value_sum(ff->value)) {
-					/* its text changed by another app (001 FR-025a): shown typed, its ink gone */
-					for (int i = 0; i < ff->ns; i++)
-						free(ff->s[i].pt);
-					free(ff->s), ff->s = NULL, ff->ns = 0;
-					for (int i = 0; i < ff->nneat; i++)
-						free(ff->neat[i].pt);
-					free(ff->neat), ff->neat = NULL, ff->nneat = 0;
-					field_set_words(ff, NULL, 0);
-					free(ff->state), ff->state = NULL, ff->state_len = 0;
-					ff->gen++;
-					field_mark_outside(ff);
-				} else if (!planner && !ff->ns) /* an outside entry: its text came from elsewhere (FR-010) */
-					field_mark_outside(ff);
-				else { /* marks that don't fit the value are none */
-					size_t vl = ff->value ? strlen(ff->value) : 0;
-					int k = 0;
-					for (int i = 0; i < ff->nout; i++)
-						if (ff->out[i].len && ff->out[i].start + ff->out[i].len <= vl)
-							ff->out[k++] = ff->out[i];
-					ff->nout = k;
-				}
-			}
+
 			if (K) { /* what the planner read from the lines it keeps */
 				K->done = x->done, K->repeat = x->repeat, K->remind = x->remind;
 				for (int f = 0; f < EF_N; f++) {
@@ -3212,7 +3223,7 @@ bool store_parse_ics(struct store *s, const char *text)
 		}
 		if (!strcmp(name, "ATTENDEE") && x->kind == E_EVENT) {
 			char cn[128] = "";
-			if (!param_get(params, "CN", cn, sizeof cn)) {
+			if (!param_get(params, "CN", cn, sizeof cn) || !*cn) {
 				const char *a = !strncasecmp(val, "mailto:", 7) ? val + 7 : val;
 				snprintf(cn, sizeof cn, "%.*s", (int)strcspn(a, "@"), a);
 			}

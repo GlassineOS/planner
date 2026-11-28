@@ -468,5 +468,75 @@ int main(void)
 		free(t);
 		store_free(&s);
 	}
+	{ /* review of the above: ink without text kept when another app adds text beside it; a
+	   * cleared With stays cleared; a CR in a typed text keeps its ink; an empty CN */
+		struct pl_point pt[3] = { { 2, 20, 0.5f, 0 }, { 30, 22, 0.5f, 5 }, { 60, 18, 0.5f, 9 } };
+		struct store s, r;
+		store_init(&s, NULL);
+		struct entry *n = store_add(&s, E_NOTE, period_of(P_DAY, day_from_ymd(2027, 3, 11)));
+		field_add_stroke(&n->f, 1, pt, 3); /* a sketch: ink, no text */
+		struct entry *e = store_add(&s, E_EVENT, period_of(P_DAY, day_from_ymd(2027, 3, 11)));
+		e->start = 9 * 60, e->end = 10 * 60;
+		field_set_value(&e->f, "sketch review", NULL, 0);
+		field_add_stroke(&e->xf[EF_WITH - 1], 1, pt, 3); /* With drawn, no text */
+		struct entry *c = store_add(&s, E_EVENT, period_of(P_DAY, day_from_ymd(2027, 3, 12)));
+		c->start = 9 * 60, c->end = 10 * 60;
+		field_add_stroke(&c->f, 1, pt, 3);
+		field_set_value(&c->f, "cr\rhere", NULL, 0);
+		char *t = store_ics(&s);
+		/* another app adds a SUMMARY to the note and attendees to the event */
+		char buf[65536];
+		snprintf(buf, sizeof buf, "%s", t);
+		char *nj = strstr(buf, "BEGIN:VJOURNAL\r\n"), *ev = strstr(buf, "SUMMARY:sketch review\r\n");
+		CHECK(nj && ev);
+		if (nj && ev) {
+			char out[65536];
+			size_t o = 0;
+			const char *ins[2] = { "SUMMARY:Sketch\r\n", "ATTENDEE;CN=\"\":mailto:sam@example.org\r\n" };
+			char *at[2] = { nj + strlen("BEGIN:VJOURNAL\r\n"), ev + strlen("SUMMARY:sketch review\r\n") };
+			int first = at[0] < at[1] ? 0 : 1;
+			const char *src = buf;
+			for (int k = 0; k < 2; k++) {
+				int w = k ? 1 - first : first;
+				o += (size_t)snprintf(out + o, sizeof out - o, "%.*s%s", (int)(at[w] - src), src, ins[w]);
+				src = at[w];
+			}
+			snprintf(out + o, sizeof out - o, "%s", src);
+			store_init(&r, NULL);
+			CHECK(store_parse_ics(&r, out));
+			struct entry *rn = NULL, *re = by_text(&r, "sketch review"), *rc = by_text(&r, "crhere");
+			for (int i = 0; i < r.n; i++)
+				if (r.e[i]->kind == E_NOTE)
+					rn = r.e[i];
+			CHECK(rn && rn->f.ns == 1); /* the sketch kept */
+			CHECK(re && re->xf[EF_WITH - 1].ns == 1 && !re->xf[EF_WITH - 1].value);
+			CHECK(rc && rc->f.ns == 1);
+			char *t2 = store_ics(&r);
+			CHECK(strstr(t2, "SUMMARY:Sketch") != NULL); /* the other app's line kept */
+			free(t2);
+			store_free(&r);
+		}
+		free(t);
+		store_free(&s);
+		/* an empty CN: the address's name; With cleared stays cleared */
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Server//EN\r\n"
+					 "BEGIN:VEVENT\r\nUID:p-4@cloud.example.org\r\nDTSTAMP:20270301T080000Z\r\n"
+					 "DTSTART:20270311T150000Z\r\nDTEND:20270311T160000Z\r\nSUMMARY:standup\r\n"
+					 "ATTENDEE;CN=\"\":mailto:sam@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"));
+		e = by_text(&s, "standup");
+		CHECK(e && e->xf[EF_WITH - 1].value && !strcmp(e->xf[EF_WITH - 1].value, "sam"));
+		if (e)
+			field_set_value(&e->xf[EF_WITH - 1], "", NULL, 0);
+		t = store_ics(&s);
+		store_init(&r, NULL);
+		CHECK(store_parse_ics(&r, t));
+		e = by_text(&r, "standup");
+		CHECK(e && (!e->xf[EF_WITH - 1].value || !*e->xf[EF_WITH - 1].value));
+		CHECK(strstr(t, "ATTENDEE;CN=") != NULL);
+		free(t);
+		store_free(&r);
+		store_free(&s);
+	}
 	return t_done("outside");
 }
