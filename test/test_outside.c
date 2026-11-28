@@ -154,6 +154,8 @@ int main(void)
 		CHECK_STR(marked(&ev->xf[EF_WHERE - 1]), "Room|3,|second|floor");
 		CHECK_STR(marked(&td->f), "send|the|invoice");
 		CHECK_STR(marked(&jn->f), "long|walk|by|the|river");
+		/* a to-do with only a due date has no day of its own (not the event's before it) */
+		CHECK(td && td->per.start == 0 && ev && ev->per.start == day_from_ymd(2027, 3, 11));
 		static const char *const HEAD[] = { "BEGIN:VCALENDAR", "VERSION:", "PRODID:", "END:VCALENDAR", NULL };
 		char *out = store_ics(&s);
 		CHECK_INT(lines_kept(OUTSIDE_SET, out, HEAD), 0);
@@ -188,7 +190,8 @@ int main(void)
 		CHECK(has_line(u3, "SUMMARY:weekly review notes"));
 		CHECK(!strstr(u3, "SUMMARY;LANGUAGE=en:weekly review\n"));
 		free(u3);
-		/* moved to another time: the planner's times replace the event's (and its duration lines) */
+		/* moved to another time: the planner's times replace the event's. Known gap (spec 002
+		 * FR-041, not built): they are written in floating time, without the event's zone */
 		ev->start += 60, ev->end += 60;
 		char *out4 = store_ics(&s), *u4 = unfold(out4);
 		CHECK(has_line(u4, "DTSTART:20270311T100000") && !strstr(u4, "DTSTART;TZID=Europe/Berlin:20270311T090000"));
@@ -226,6 +229,36 @@ int main(void)
 		/* the same word typed again is not from elsewhere again */
 		field_value(&s, &id, EF_TITLE, "team call", NULL, 0, NULL, 0, NULL, 0);
 		CHECK_STR(marked(&x->f), "");
+		/* a new region for it reads nothing at first (it hasn't the text yet): that empty value
+		 * leaves the field as it is; a value once it has the text is the field's */
+		struct store e;
+		store_init(&e, NULL);
+		store_parse_ics(&e, OUTSIDE_DAY11);
+		struct entry *y = by_text(&e, "team call");
+		uint32_t yid = y ? y->id : 0;
+		CHECK(!field_value(&e, &yid, EF_TITLE, "", NULL, 0, NULL, 0, NULL, 0));
+		CHECK(y && y->f.value && !strcmp(y->f.value, "team call") && !strcmp(marked(&y->f), "team|call"));
+		static const unsigned char ST[] = { 1, 2, 3 };
+		field_value(&e, &yid, EF_TITLE, "team call", w, 2, NULL, 0, ST, sizeof ST);
+		CHECK_STR(marked(&y->f), "team|call");
+		field_value(&e, &yid, EF_TITLE, "", NULL, 0, NULL, 0, ST, sizeof ST); /* the person emptied it */
+		CHECK(y && !y->f.value && y->f.nout == 0);
+		/* ink without the planner's kind (an older planner's, or another ink app's) isn't from elsewhere */
+		struct store k;
+		store_init(&k, NULL);
+		struct entry *kt = store_add(&k, E_TODO, period_of(P_DAY, day_today()));
+		sample_ink(&kt->f, "post", 2, 24, 5);
+		field_set_value(&kt->f, "post", NULL, 0);
+		char *ki = store_ics(&k), *kk = strstr(ki, "X-GLASSINE-KIND:todo\r\n");
+		CHECK(kk != NULL);
+		if (kk)
+			memmove(kk, kk + strlen("X-GLASSINE-KIND:todo\r\n"), strlen(kk + strlen("X-GLASSINE-KIND:todo\r\n")) + 1);
+		store_parse_ics(&e, ki);
+		free(ki);
+		store_free(&k);
+		struct entry *z = by_text(&e, "post");
+		CHECK(z && z->f.ns > 0 && z->f.nout == 0);
+		store_free(&e);
 		/* the planner's own entries have no marks, nor does text typed into an empty row */
 		struct store m;
 		store_init(&m, NULL);

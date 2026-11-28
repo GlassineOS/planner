@@ -648,6 +648,11 @@ bool field_value(struct store *s, uint32_t *entry, int sub, const char *text, co
 	struct field *f = entry_sub(e, sub);
 	if (!f)
 		return false;
+	/* a field whose text came from elsewhere, handed to a new region without ink or a saved
+	 * state: the region reads nothing until it is given the text (wl.c), and that empty value
+	 * isn't the field's */
+	if (f->nout && !f->ns && !f->state_len && !ngone && (!text || !*text))
+		return false;
 	for (size_t i = 0; i < ngone; i++)
 		field_remove_stroke(f, gone[i]);
 	outside_follow(f, text, w, nw);
@@ -1494,6 +1499,7 @@ bool store_parse_ics(struct store *s, const char *text)
 			x->remind = -1;
 			x->keep = calloc(1, sizeof *x->keep);
 			rel[0] = 0;
+			sday = smin = stimed = eday = emin = 0; /* an entry without a date has none (not the one before's) */
 			etimed = -1;
 			alarm = false;
 			planner = false;
@@ -1581,7 +1587,7 @@ bool store_parse_ics(struct store *s, const char *text)
 				struct field *ff = entry_sub(x, f);
 				if (!ff)
 					continue;
-				if (!planner) /* an outside entry: its text came from elsewhere (FR-010) */
+				if (!planner && !ff->ns) /* an outside entry: its text came from elsewhere (FR-010) */
 					field_mark_outside(ff);
 				else { /* marks that don't fit the value are none */
 					size_t vl = ff->value ? strlen(ff->value) : 0;

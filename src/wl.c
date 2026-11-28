@@ -123,7 +123,7 @@ static struct {
 	char tm_buf[TEXT_MAX];
 	int tm_cur;
 	struct tedit {
-		char name[96];
+		char name[PL_UID + 16];
 		uint32_t entry;
 		int sub;           /* which of its fields (EF_*) */
 		char *text;
@@ -533,6 +533,12 @@ static void restore(struct region *rg, struct entry *e)
 		st[i] = (struct ghw_stored_stroke){ f->s[i].k, pts[i], pts[i] ? (size_t)f->s[i].n : 0 };
 	}
 	ghw_region_restore(rg->r, st, f->ns, f->value, f->state, f->state_len);
+	/* text from elsewhere that no region has held (an outside entry as it arrived): the
+	 * pen interface reads only ink and a saved state back, so the region is given the text as
+	 * an edit; it holds it as words without ink, the person's writing goes after them
+	 * (spec 002 FR-010), and the words stay marked from elsewhere (store.c outside_follow) */
+	if (f->nout && !f->ns && !f->state_len && f->value)
+		ghw_region_edit(rg->r, f->value);
 	for (int i = 0; i < f->ns; i++)
 		free(pts[i]);
 	free(pts);
