@@ -274,6 +274,29 @@ uint32_t view_lane_at(const struct view *v, double x, double y);
  * apart. *gap: it came down in the gap. NULL: no event's */
 struct entry *view_lane_stroke(const struct view *v, struct store *s, const struct pl_point *q, int n, uint32_t *kept_as,
 			       bool *gap);
+/* Where a pen stroke went (FR-018): nowhere; its field's own entry; a new event (writing: the
+ * stroke its title's first ink; a block: the stroke goes); an event's title from its lane or
+ * the gap beside its bracket. k: the number its title keeps it under */
+enum vpen { VP_NONE, VP_FIELD, VP_NEW, VP_BLOCK, VP_LANE, VP_GAP };
+struct vpen_out {
+	enum vpen how;
+	uint32_t k;
+};
+/* A stroke the region of field f took (not the free time), stroke k of that region, its points
+ * q in f's coordinates: kept with the field's entry (*entry, made from mk when there is none) */
+struct entry *view_field_pen(struct view *v, struct store *s, const struct vfield *f, uint32_t *entry,
+			     const struct fmake *mk, uint32_t k, const struct pl_point *q, int n, struct vpen_out *o);
+/* A stroke the free time f took (no strike-through), stroke k of its region, its points q in f's
+ * coordinates: an event's title when its pen-down lies in that event's lane or the gap beside
+ * its bracket (view_lane_stroke), else a new event (view_free_stroke) */
+struct entry *view_free_pen(struct view *v, struct store *s, const struct vfield *f, uint32_t k, const struct pl_point *q,
+			    int n, void (*relayout)(void *ud), void *ud, struct vpen_out *o);
+/* A stroke outside every field, its points q in page coordinates, that is no strike-through,
+ * no bracket drawn down the hour margin and no tap: none */
+struct entry *view_out_pen(struct view *v, struct store *s, const struct pl_point *q, int n, void (*relayout)(void *ud),
+			   void *ud, struct vpen_out *o);
+/* the pen paused (the settle's pause) */
+void view_pen_pause(struct view *v);
 /* the event whose bracket is nearest x, y (page coordinates) when x lies in the gap between
  * one lane's "]" and the next lane's "[" of a group at that y (the "[" at the same distance),
  * else 0 (board event.route) */

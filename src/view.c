@@ -3774,6 +3774,56 @@ struct entry *view_lane_stroke(const struct view *v, struct store *s, const stru
 	return e;
 }
 
+struct entry *view_field_pen(struct view *v, struct store *s, const struct vfield *f, uint32_t *entry,
+			     const struct fmake *mk, uint32_t k, const struct pl_point *q, int n, struct vpen_out *o)
+{
+	*o = (struct vpen_out){ VP_NONE, 0 };
+	struct entry *e = field_stroke(s, entry, f->sub, mk, k, q, n);
+	if (e)
+		*o = (struct vpen_out){ VP_FIELD, k };
+	return e;
+}
+
+struct entry *view_free_pen(struct view *v, struct store *s, const struct vfield *f, uint32_t k, const struct pl_point *q,
+			    int n, void (*relayout)(void *ud), void *ud, struct vpen_out *o)
+{
+	*o = (struct vpen_out){ VP_NONE, 0 };
+	if (n <= 0)
+		return NULL;
+	struct vfield ff = *f; /* the view's fields are laid out again when an event is made */
+	if (v->ov == OV_NONE) {
+		struct pl_point *pg = malloc(n * sizeof *pg);
+		if (!pg)
+			return NULL;
+		for (int i = 0; i < n; i++)
+			pg[i] = (struct pl_point){ (float)(q[i].x + ff.x), (float)(q[i].y + ff.y), q[i].p, q[i].t };
+		bool gap;
+		uint32_t as;
+		struct entry *e = view_lane_stroke(v, s, pg, n, &as, &gap);
+		free(pg);
+		if (e) {
+			*o = (struct vpen_out){ gap ? VP_GAP : VP_LANE, as };
+			return e;
+		}
+	}
+	bool kept;
+	struct entry *e = view_free_stroke(v, s, &ff, k, q, n, relayout, ud, &kept);
+	if (e)
+		*o = (struct vpen_out){ kept ? VP_NEW : VP_BLOCK, k };
+	return e;
+}
+
+struct entry *view_out_pen(struct view *v, struct store *s, const struct pl_point *q, int n, void (*relayout)(void *ud),
+			   void *ud, struct vpen_out *o)
+{
+	*o = (struct vpen_out){ VP_NONE, 0 };
+	return NULL;
+}
+
+void view_pen_pause(struct view *v)
+{
+}
+
 /* ---- FR-001: without writing regions (board start.refused) ---- */
 
 void view_paint_refused(const struct look *L, cairo_t *cr, double W, double H, struct vhit *close)

@@ -286,22 +286,14 @@ static bool xs_page(const struct ghw_point *p, size_t n, double dx, double dy)
 	return true;
 }
 
-/* a stroke the free time took whose pen-down lies in an event's lane, outside its title's
- * field, or in the gap between two lanes: that event's title's ink where it was written
- * (FR-018), under a number of its own (view_lane_stroke), and handed back to its region */
-static bool to_lane(uint32_t k, const struct pl_point *q, int n)
+/* a stroke kept in event e's title that its title's region didn't take (FR-018): handed back
+ * to that region, so its reading has it */
+static void to_title(struct entry *e)
 {
-	uint32_t as;
-	bool gap;
-	struct entry *e = view_lane_stroke(&P.v, &P.s, q, n, &as, &gap);
-	if (!e)
-		return false;
-	PL_TR("stroke %u of the free time in %s of event %u: its title's stroke %u", k, gap ? "the gap" : "the lane", e->id, as);
 	for (struct region *r2 = P.regions; r2; r2 = r2->next)
 		if (r2->entry == e->id && r2->f.sub == 0)
 			restore(r2, e);
 	note(e->id);
-	return true;
 }
 static void free_relayout(void *ud)
 {
@@ -338,16 +330,6 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 				delete_ask(id, true);
 				return;
 			}
-			/* also one in the gap between one lane's "]" and the next one's "[": the nearest
-			 * bracket's event's, its ink where it was written (board event.route); one in a
-			 * lane's empty space is free time below: it makes an event, which joins the group */
-			if (to_lane(k, P.xpt, P.nxs)) {
-				P.nxs = 0;
-				P.dirty = true;
-				relayout_later();
-				wl_display_flush(P.dpy); /* the ink back to the service before the page is painted */
-				return;
-			}
 			P.nxs = 0;
 		}
 		struct pl_point *q = malloc(n * sizeof *q);
@@ -355,11 +337,23 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 			return;
 		for (size_t i = 0; i < n; i++)
 			q[i] = (struct pl_point){ (float)p[i].x, (float)p[i].y, (float)p[i].pressure, p[i].time };
-		bool kept;
+		/* also one in the gap between one lane's "]" and the next one's "[": the nearest
+		 * bracket's event's, its ink where it was written (board event.route); one in a
+		 * lane's empty space is free time below: it makes an event, which joins the group */
+		struct vpen_out o;
 		struct vfield f = rg->f;
-		struct entry *x = view_free_stroke(&P.v, &P.s, &f, k, q, (int)n, free_relayout, NULL, &kept);
+		struct entry *x = view_free_pen(&P.v, &P.s, &f, k, q, (int)n, free_relayout, NULL, &o);
 		free(q);
-		if (x && kept) {
+		if (x && (o.how == VP_LANE || o.how == VP_GAP)) {
+			PL_TR("stroke %u of the free time in %s of event %u: its title's stroke %u", k,
+			      o.how == VP_GAP ? "the gap" : "the lane", x->id, o.k);
+			to_title(x);
+			P.dirty = true;
+			relayout_later();
+			wl_display_flush(P.dpy); /* the ink back to the service before the page is painted */
+			return;
+		}
+		if (x && o.how == VP_NEW) {
 			for (struct region *r2 = P.regions; r2; r2 = r2->next)
 				if (r2->entry == x->id)
 					restore(r2, x); /* read anew: the stroke is its first writing */
@@ -391,7 +385,8 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 	for (size_t i = 0; i < n; i++)
 		q[i] = (struct pl_point){ (float)p[i].x, (float)p[i].y, (float)p[i].pressure, p[i].time };
 	bool made = !rg->entry || !store_get(&P.s, rg->entry);
-	struct entry *e = field_stroke(&P.s, &rg->entry, rg->f.sub, &rg->mk, k, q, (int)n);
+	struct vpen_out o;
+	struct entry *e = view_field_pen(&P.v, &P.s, &rg->f, &rg->entry, &rg->mk, k, q, (int)n, &o);
 	free(q);
 	if (!e)
 		return;
