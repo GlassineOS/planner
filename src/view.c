@@ -459,9 +459,9 @@ static void outside_layout(struct ctx *c)
 {
 	struct store *s = c->s;
 	UiFont tf = typed_font(c->L, TYPED_PX);
-	for (int i = 0; i < s->n; i++)
+	for (int i = 0; i < s->n + s->nph; i++) /* the entries and the occurrences shown */
 		for (int sub = 0; sub < EF_N; sub++) {
-			struct field *f = entry_sub(s->e[i], sub);
+			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
 			if (!f || !f->nout || f->nw || f->ns || !f->value)
 				continue;
 			struct pl_word w[MAXE];
@@ -4113,7 +4113,10 @@ static void ev_fact(const struct entry *e, char *o, size_t n)
 	day_to_ymd(e->per.start, &y, &m, &d);
 	hm(w1, sizeof w1, e->start);
 	hm(w2, sizeof w2, e->end);
-	snprintf(o, n, "%s–%s · %s %d %s", w1, w2, DOW[day_weekday(e->per.start)], d, MON[m - 1]);
+	if (e->allday)
+		snprintf(o, n, "All day · %s %d %s", DOW[day_weekday(e->per.start)], d, MON[m - 1]);
+	else
+		snprintf(o, n, "%s–%s · %s %d %s", w1, w2, DOW[day_weekday(e->per.start)], d, MON[m - 1]);
 }
 
 /* OV_CARD: the title as written, its time and day, Delete event and Open; OV_DELETE: "Delete
@@ -4174,7 +4177,7 @@ static void event_card(struct ctx *c)
 	if (e) {
 		char t[80 + 70];
 		ev_fact(e, t, sizeof t);
-		if (cal && c->s->ncal > 1) /* its calendar, when there is more than one (FR-003) */
+		if (cal && c->s->ncal > 1 && !ro) /* its calendar, when there is more than one (FR-003; read-only: the note names it) */
 			snprintf(t + strlen(t), sizeof t - strlen(t), " · %s", cal->name);
 		UiFont ff = fam(L->mono, 400, 0, 12);
 		tc(c, &ff, t, x + 12, yy + 16, 0, CW - 24, L->ink);
@@ -4329,6 +4332,8 @@ static const char *const REMIND[] = { "None", "At start", "15 min", "1 h", "1 da
 const int VIEW_REMIND_MIN[5] = { -1, 0, 15, 60, 1440 };
 
 /* a row's label (.pl-evp-r .k) */
+static double pg_kw = 74; /* the page's row names' width (event_page) */
+
 static void pg_key(struct ctx *c, const char *t, double x, double y)
 {
 	const struct look *L = c->L;
@@ -4338,7 +4343,7 @@ static void pg_key(struct ctx *c, const char *t, double x, double y)
 	double th;
 	ui_text_w(&c->g, &k, t, &th);
 	if (c->paint)
-		ui_text(&c->g, &k, t, x, y, 0, 74, L->ink, &th);
+		ui_text(&c->g, &k, t, x, y, 0, pg_kw, L->ink, &th);
 }
 
 /* a handwriting field of the page: lines rows of 36 px (the title's one of 46), each on a
@@ -4476,7 +4481,13 @@ static void event_page(struct ctx *c)
 	if (!e)
 		return;
 	/* the rows (.pl-evp): a label 74 px wide, 14 px to the value */
-	double x0 = 18, kx = x0 + 2, vx = x0 + 74 + 14, vw = W - 18 - vx, y = BAR + 4;
+	/* a page with a Calendar row: Editorial's and Stationery's row names wider, so it fits */
+	pg_kw = 74;
+	if (e && store_cal_of(c->s, e) && (c->s->ncal > 1 || store_read_only(c->s, e)) && L->voice != V_WHITE) {
+		double kh;
+		pg_kw = fmax(90, ui_text_w(&c->g, &L->label, "Calendar", &kh) + 2);
+	}
+	double x0 = 18, kx = x0 + 2, vx = x0 + pg_kw + 14, vw = W - 18 - vx, y = BAR + 4;
 	/* a read-only calendar's event (spec 002 FR-020): a notice, everything shown, nothing to
 	 * change */
 	const struct pl_cal *cal = store_cal_of(c->s, e);
@@ -4549,7 +4560,7 @@ static void event_page(struct ctx *c)
 			char a1[8], a2[8], b1[8], b2[8], zt[160];
 			hm(a1, sizeof a1, e->start), hm(a2, sizeof a2, e->end);
 			hm(b1, sizeof b1, ((zs % 1440) + 1440) % 1440), hm(b2, sizeof b2, ((ze % 1440) + 1440) % 1440);
-			snprintf(zt, sizeof zt, "%s–%s (%s–%s %s time)", a1, a2, b1, b2, zn);
+			snprintf(zt, sizeof zt, "%s–%s (%s–%s %s time)", a1, a2, b1 + (b1[0] == '0'), b2 + (b2[0] == '0'), zn);
 			UiFont zf = L->voice == V_WHITE ? fam(L->mono, 400, 0, 13) : fam(L->text, 400, 1, 15);
 			tc(c, &zf, zt, vx, y - 4, 0, vw, L->ink);
 			y += 18;
@@ -4624,7 +4635,10 @@ static void event_page(struct ctx *c)
 	}
 	/* Also: what it keeps that the planner doesn't show, read-only (FR-011) */
 	char also[160];
-	store_also(e, also, sizeof also);
+	{ /* an occurrence shown: its series keeps them */
+		const struct entry *ae = e->series && !e->keep ? store_series_of(c->s, e, NULL) : NULL;
+		store_also(ae ? ae : e, also, sizeof also);
+	}
 	if (*also) {
 		pg_key(c, "Also", kx, y + 6 + 16);
 		y += 6 + pg_fixed(c, also, "kept as they are; the planner doesn’t change them", vx, y + 6, vw) + 12;

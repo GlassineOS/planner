@@ -3039,7 +3039,8 @@ bool store_parse_ics(struct store *s, const char *text)
 						if (*t)
 							t++;
 					}
-					x->remind = before || !m ? m : 0;
+					if (x->remind < 0) /* the first one; more are kept and named under Also */
+						x->remind = before || !m ? m : 0;
 				}
 			}
 			goto keep;

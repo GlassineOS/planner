@@ -69,6 +69,19 @@ open occurrence; search lists a series once, at its next occurrence. The page's 
 `FREQ=…` and keeps another app's rule while it isn't changed. A series and its exceptions are
 told apart by `UID` and `RECURRENCE-ID` everywhere, the journal too.
 
+Calendars follow spec 002 FR-001 to FR-004 and FR-020. The store's calendars (pim's collections:
+name, where they are, the kinds they take, read-only) are listed in the planner's settings with
+a Show switch each; a hidden calendar's entries leave every view and search and aren't counted as
+hidden entries, and the choice is kept in `settings.conf` (`hide <href>`). A new entry goes to its
+kind's default calendar: events to the events default, to-dos and priorities to the to-dos
+default, notes and habit marks to the journal default. An event's card names its calendar when
+there is more than one; its page has a Calendar row that moves it (a series as a whole) to
+another writable calendar that takes events. A read-only calendar's entries can't be written
+into, moved, ticked or deleted; their card says "Read-only" and their page only shows. The last
+row of the Calendars section opens Settings on its accounts page (`glassine-shell launch
+glassine-settings new accounts`). Without the store the planner keeps its own file and shows no
+Calendars section.
+
 An entry the planner didn't write (no `X-GLASSINE-KIND`: made by another calendar app) is an
 outside entry (spec 002); once the planner has written it, `X-GLASSINE-ORIGIN:elsewhere` says so. Its text is shown typed in the voice's text face, beside the
 handwritten entries; the person can write after it with the pen or change it in text mode. The
