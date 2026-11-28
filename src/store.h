@@ -114,6 +114,20 @@ enum ekind { E_EVENT, E_TODO, E_NOTE, E_PRIO, E_HABIT, E_MARK, E_NKINDS };
 /* what of an entry the planner doesn't model, kept as it came (store.c) */
 struct keep;
 
+/* a calendar of the person's store (spec 002 FR-001 to FR-004, pim 001): its collection's
+ * href, its name, where it is ("on this device", its account's server), the kinds it takes,
+ * whether it is read-only, and whether the person hid it in the planner. Without the store
+ * the planner has none: its entries are its own file's */
+#define PL_HREF 256
+enum { CK_EVENT = 1, CK_TODO = 2, CK_JOURNAL = 4 };
+struct pl_cal {
+	char href[PL_HREF];
+	char name[64];
+	char where[96];
+	uint8_t kinds;
+	bool ro, local, hidden;
+};
+
 struct entry {
 	uint32_t id;     /* local; the file keeps uid */
 	char uid[PL_UID];
@@ -125,6 +139,7 @@ struct entry {
 	int rank;          /* priority: 1..; to-do: its order */
 	long long age;     /* when it was made (unix seconds): the oldest open gives way first */
 	char slot[32];     /* note: its slot */
+	char cal[PL_HREF]; /* its calendar's href ("": the planner's own file) */
 	uint32_t habit;    /* mark: the habit's id */
 	struct field f;    /* its title, its text */
 	/* an event's own page (board event.open): where, notes and with (its participants), each
@@ -233,6 +248,13 @@ struct store {
 	 * found by store_get, never written; one the views changed becomes an exception */
 	struct entry **ph;
 	int nph, cph;
+	/* the store's calendars (none without it), the default for events, to-dos and journal
+	 * entries (pim 001 FR-011), and the calendars the person hid here (settings.conf) */
+	struct pl_cal *cals;
+	int ncal;
+	char cdef[3][PL_HREF];
+	char (*hide)[PL_HREF];
+	int nhide;
 };
 
 void store_init(struct store *s, const char *dir);
@@ -329,6 +351,32 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope);
 bool store_scope_delete(struct store *s, uint32_t id, int scope);
 /* each occurrence start (key) of series m in [from, to], in order, without the removed ones */
 int store_occurrences(struct store *s, const struct entry *m, long long from, long long to, long long *out, int max);
+
+/* calendars (spec 002 FR-001 to FR-004, FR-020) */
+/* calendar c added or changed (by its href); its hidden flag is the person's choice here */
+void store_cal_set(struct store *s, const struct pl_cal *c);
+void store_cal_clear(struct store *s);
+/* the default calendar of each kind: event, todo, journal hrefs (NULL: unchanged) */
+void store_cal_defaults(struct store *s, const char *event, const char *todo, const char *journal);
+const struct pl_cal *store_cal(const struct store *s, const char *href);
+/* an entry's calendar (NULL: the planner's own file, or one the store no longer lists) */
+const struct pl_cal *store_cal_of(const struct store *s, const struct entry *x);
+/* the kind of calendar an entry of kind k goes in (CK_*), and the default one's href */
+int store_cal_kind(enum ekind k);
+const char *store_cal_default(const struct store *s, enum ekind k);
+/* an entry of a read-only calendar (FR-020): nothing in it can change */
+bool store_read_only(const struct store *s, const struct entry *x);
+/* shown in the views: its calendar not hidden here (FR-004) */
+bool store_shown(const struct store *s, const struct entry *x);
+/* Show switch of calendar href (FR-004); saved with the settings */
+void store_cal_show(struct store *s, const char *href, bool on);
+/* entry id (a series with its exceptions, FR-003) moved to calendar href: false when either is
+ * read-only or href doesn't take its kind */
+bool store_cal_move(struct store *s, uint32_t id, const char *href);
+
+/* what an outside event keeps that the planner doesn't show (spec 002 FR-011), as names for
+ * its page's Also ("Link · Attachment · 2 more reminders · Status"); "" none */
+void store_also(const struct entry *x, char *o, size_t n);
 
 /* search (FR-050): entries whose current text (an event's: its title and its page's fields)
  * contains every word of q, newest first */

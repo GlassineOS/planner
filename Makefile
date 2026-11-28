@@ -104,6 +104,9 @@ $(O)/test_rrule: test/test_rrule.c $(CORE_OBJ) test/t.h | $(O)
 $(O)/test_repeat: test/test_repeat.c $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS)
 
+$(O)/test_calendars: test/test_calendars.c $(CORE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS)
+
 $(O)/test_settle: test/test_settle.c $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS)
 
@@ -137,11 +140,12 @@ $(O)/test_scale: test/test_scale.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/
 $(O)/render: test/render.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_store $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/render all
+check: $(O)/test_store $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/render all
 	./$(O)/test_store
 	./$(O)/test_tz
 	./$(O)/test_rrule
 	./$(O)/test_repeat
+	./$(O)/test_calendars
 	./$(O)/test_settle
 	./$(O)/test_lanes
 	./$(O)/test_content

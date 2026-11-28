@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <spawn.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -225,6 +226,21 @@ static void scope_text_ask(void);
 static void scope_done(int sc);
 static void scope_open(uint32_t id, int kind, int s0, int e0, int day0);
 
+/* Settings on its accounts page (shell spec 014 FR-001: its page argument), by the shell, else
+ * Settings itself */
+static void open_accounts(void)
+{
+	char *a1[] = { "glassine-shell", "launch", "glassine-settings", "new", "accounts", NULL };
+	char *a2[] = { "glassine-settings", "accounts", NULL };
+	pid_t pid;
+	posix_spawn_file_actions_t fa;
+	posix_spawn_file_actions_init(&fa);
+	signal(SIGCHLD, SIG_IGN); /* nothing waits for it */
+	if (posix_spawnp(&pid, a1[0], &fa, NULL, a1, environ) != 0 && posix_spawnp(&pid, a2[0], &fa, NULL, a2, environ) != 0)
+		fprintf(stderr, "glassine-planner: could not open Settings\n");
+	posix_spawn_file_actions_destroy(&fa);
+}
+
 static void save(void)
 {
 	if (!store_save(&P.s))
@@ -418,6 +434,13 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 		relayout_later();
 		return;
 	}
+	struct entry *roe = rg->entry ? store_get(&P.s, rg->entry) : NULL;
+	if (roe && store_read_only(&P.s, roe)) { /* a read-only calendar's: the stroke is not kept (spec 002 FR-020) */
+		restore(rg, roe);
+		P.nxs = 0;
+		P.dirty = true;
+		return;
+	}
 	struct entry *ev = rg->entry && rg->f.sub == 0 ? store_get(&P.s, rg->entry) : NULL;
 	if (ev && ev->kind == E_EVENT && P.v.ov == OV_NONE && xs_page(p, n, rg->f.x, rg->f.y)) {
 		/* the title struck through from before its first letter: the stroke is not kept, the
@@ -480,7 +503,7 @@ static void on_value(void *d, struct ghw_region *r, uint32_t serial, const char 
 		P.dirty = true;
 		return;
 	}
-	if (!rg || !rg->entry || !store_get(&P.s, rg->entry) || rg == P.strike_rg)
+	if (!rg || !rg->entry || !store_get(&P.s, rg->entry) || rg == P.strike_rg || store_read_only(&P.s, store_get(&P.s, rg->entry)))
 		return;
 	/* the word layout: unchanged words' ink moved along the line, edited words set in
 	 * Autograph (FR-014) */
@@ -1332,6 +1355,23 @@ static void tap_(double x, double y, bool finger)
 			relayout_later();
 		}
 		break;
+	case A_PG_CAL: /* the page's Calendar: the event (its whole series) moves there (spec 002 FR-003) */
+		if ((e = store_get(&P.s, h->id)) && h->arg >= 0 && h->arg < v->npg_cal && v->pg_cal[h->arg] < P.s.ncal &&
+		    store_cal_move(&P.s, e->id, P.s.cals[v->pg_cal[h->arg]].href)) {
+			save();
+			relayout_later();
+		}
+		break;
+	case A_SET_CAL: /* a calendar's Show switch (FR-004): only the planner's views change */
+		if (h->arg >= 0 && h->arg < P.s.ncal) {
+			store_cal_show(&P.s, P.s.cals[h->arg].href, P.s.cals[h->arg].hidden);
+			store_save_settings(&P.s);
+			relayout_later();
+		}
+		break;
+	case A_SET_ACCOUNTS: /* calendars are added in Settings: its accounts page */
+		open_accounts();
+		break;
 	case A_PG_REPEAT:
 	case A_PG_REMIND:
 		if ((e = store_get(&P.s, h->id)) && h->arg >= 0 && h->arg < 5) {
@@ -1415,7 +1455,7 @@ static void tap_(double x, double y, bool finger)
 		relayout_later();
 		break;
 	case A_TICK:
-		if ((e = store_get(&P.s, h->id))) {
+		if ((e = store_get(&P.s, h->id)) && !store_read_only(&P.s, e)) {
 			e->done = !e->done;
 			save();
 			relayout_later();
@@ -1503,6 +1543,8 @@ static void delete_ask(uint32_t id, bool struck)
 {
 	struct view *v = &P.v;
 	struct entry *e = store_get(&P.s, id);
+	if (e && store_read_only(&P.s, e))
+		return;
 	v->ov = e && store_series_of(&P.s, e, NULL) ? OV_SCOPE : OV_DELETE; /* an occurrence: which ones go */
 	v->sc_kind = SC_DELETE;
 	v->title = id;
@@ -1644,6 +1686,8 @@ static void finger_down(double x, double y)
 		/* an event: by its title it moves, by a handle at its "[" that end; held still it
 		 * asks to be deleted (FR-018; boards event.drag, event.delete) */
 		struct entry *e = store_get(&P.s, h->id);
+		if (e && store_read_only(&P.s, e))
+			e = NULL; /* a read-only calendar's: a drag doesn't move it, holding doesn't delete it (FR-020) */
 		double mpp = mpp_of(h->id);
 		if (e && mpp > 0) {
 			P.drag = e->id;
