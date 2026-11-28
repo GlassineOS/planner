@@ -2132,6 +2132,8 @@ static void watch_voice(void)
 			*strrchr(f, '/') = 0;
 			inotify_add_watch(P.ino, f, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
 		}
+	/* the device's time zone (spec 002 FR-040): /etc/localtime is replaced when it changes */
+	inotify_add_watch(P.ino, "/etc", IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE);
 }
 /* the text size (shell spec 012 FR-024) and the length of a design pixel on the output the
  * window is on, for the minimums (FR-022): the published line of the surface's scale (0:
@@ -2333,6 +2335,8 @@ int main(int argc, char **argv)
 			while (read(P.ino, buf, sizeof buf) > 0)
 				;
 			reload_voice();
+			if (store_tz_check(&P.s)) /* another zone: zoned events at their new local times */
+				relayout_later();
 		}
 	}
 	/* every change was kept when it was made (FR-024); what is only journalled goes into
