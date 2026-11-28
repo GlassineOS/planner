@@ -678,6 +678,8 @@ static void ph_remove(struct store *s, int i);
 static void ph_snapshot(struct entry *p);
 static long long x_dur(const struct entry *x);
 static long long x_start(const struct entry *x);
+static int todo_delta(const struct entry *m);
+static void base_snapshot(struct entry *x);
 static void rule_sync(struct entry *x);
 static void ev_local(struct store *s, struct entry *x);
 static void ev_sync(struct store *s, struct entry *x);
@@ -737,14 +739,15 @@ int store_list(struct store *s, enum ekind k, struct period p, const char *slot,
 				continue;
 			long long k[64];
 			struct entry *o = NULL;
-			for (long long from = LLONG_MIN / 4; !o;) {
+			bool open_exc = false;
+			for (long long from = LLONG_MIN / 4; !o && !open_exc;) {
 				int nk = store_occurrences(s, x, from, LLONG_MAX / 4, k, 64);
-				for (int j = 0; j < nk && !o; j++) {
+				for (int j = 0; j < nk && !o && !open_exc; j++) {
 					struct entry *e = exception_at(s, x, k[j]);
 					if (!e)
 						o = ph_get(s, x, k[j]);
 					else if (!e->done)
-						break; /* an exception that is open: listed as itself */
+						open_exc = true; /* an exception that is open: listed as itself */
 				}
 				if (nk < 64)
 					break;
@@ -792,8 +795,9 @@ int store_events(struct store *s, int day, struct entry **out, int max)
 			ev_sync(s, x);
 			/* its occurrences that may touch the day (any zone: a day either side), each one
 			 * not changed on its own, as a phantom (FR-030) */
-			long long d0 = (day - 2) * 86400LL - x_dur(x), d1 = (day + 2) * 86400LL, k[256];
-			int nk = store_occurrences(s, x, d0, d1, k, 256);
+			long long d0 = (day - 2) * 86400LL - x_dur(x), d1 = (day + 2) * 86400LL;
+			static long long k[2048]; /* five days of a rule as dense as every few minutes */
+			int nk = store_occurrences(s, x, d0, d1, k, 2048);
 			for (int j = 0; j < nk && n < max; j++) {
 				struct entry *p = exception_at(s, x, k[j]) ? NULL : ph_get(s, x, k[j]);
 				if (p && event_on(p, day))
@@ -1565,8 +1569,19 @@ static long long key_wall(struct store *s, const struct entry *m, long long key)
 static void key_line(struct store *s, struct buf *b, const struct entry *m, const char *name, long long key)
 {
 	char v[40], n[300];
-	if (by_day(m)) {
-		fmt_key(s, m, key, v, sizeof v);
+	if (m->kind != E_EVENT && m->tdk[0] > 0) {
+		/* a to-do whose DTSTART has a time: the value its DTSTART would have that day */
+		long long w = (fdiv_ll(key, 86400) - todo_delta(m)) * 86400 + (m->tdw[0] - fdiv_ll(m->tdw[0], 86400) * 86400);
+		fmt_wall(v, sizeof v, w);
+		if (m->tdk[0] == 2)
+			strncat(v, "Z", sizeof v - strlen(v) - 1);
+		bool q = strpbrk(m->tdz[0], ":;,") != NULL;
+		if (m->tdk[0] == 1 && m->tdz[0][0])
+			snprintf(n, sizeof n, "%s;TZID=%s%s%s", name, q ? "\"" : "", m->tdz[0], q ? "\"" : "");
+		else
+			snprintf(n, sizeof n, "%s", name);
+	} else if (by_day(m)) {
+		fmt_key(s, m, key - todo_delta(m) * 86400LL, v, sizeof v);
 		snprintf(n, sizeof n, "%s;VALUE=DATE", name);
 	} else if (m->zk == Z_TZ) {
 		fmt_wall(v, sizeof v, key_wall(s, m, key));
@@ -2181,12 +2196,13 @@ struct occ_walk {
 	const struct entry *m;
 	long long from, to, *out;
 	int n, max;
+	long long shift; /* a to-do's: from its DTSTART's day to its DUE's */
 };
 
 static bool occ_take(void *ud, long long wall)
 {
 	struct occ_walk *w = ud;
-	long long k = wall_key(w->s, w->m, wall);
+	long long k = wall_key(w->s, w->m, wall) + w->shift;
 	if (k >= w->from && k <= w->to && w->n < w->max)
 		w->out[w->n++] = k;
 	return w->n < w->max;
@@ -2202,28 +2218,36 @@ int store_occurrences(struct store *s, const struct entry *m, long long from, lo
 {
 	if (!is_series(m) || max <= 0)
 		return 0;
-	struct occ_walk w = { s, m, from, to, out, 0, max };
-	long long d0 = x_start(m);
+	/* the rule's walk goes on past max by as many as it removes, its added dates all come in,
+	 * and the first max of them are kept */
+	int cap = max + m->nexd + m->nrdt;
+	long long *buf = malloc(cap * sizeof *buf);
+	if (!buf)
+		return 0;
+	struct occ_walk w = { s, m, from, to, buf, 0, max + m->nexd };
+	long long dd = todo_delta(m) * 86400LL, d0 = x_start(m) - dd;
+	w.shift = dd;
 	struct rrule r;
 	if (m->rule && rrule_parse(m->rule, &r)) {
 		const struct tz *z = key_zone(s, m);
 		/* the walk is in the series' clock time; a day either side covers any zone */
-		rrule_each(&r, key_wall(s, m, d0), m->zk == Z_UTC || z ? rr_utc : NULL, z, key_wall(s, m, from) - 86400,
-			   key_wall(s, m, to) + 86400, occ_take, &w);
-	} else if (d0 >= from && d0 <= to) /* a rule this can't follow: its first one (and its dates) */
-		out[w.n++] = d0;
-	for (int i = 0; i < m->nrdt && w.n < max; i++)
+		rrule_each(&r, key_wall(s, m, d0), m->zk == Z_UTC || z ? rr_utc : NULL, z, key_wall(s, m, from - dd) - 86400,
+			   key_wall(s, m, to - dd) + 86400, occ_take, &w);
+	} else if (d0 + dd >= from && d0 + dd <= to) /* a rule this can't follow: its first one (and its dates) */
+		buf[w.n++] = d0 + dd;
+	for (int i = 0; i < m->nrdt && w.n < cap; i++)
 		if (m->rdt[i] >= from && m->rdt[i] <= to)
-			out[w.n++] = m->rdt[i];
-	qsort(out, w.n, sizeof *out, cmp_key);
+			buf[w.n++] = m->rdt[i];
+	qsort(buf, w.n, sizeof *buf, cmp_key);
 	int n = 0;
-	for (int i = 0; i < w.n; i++) {
-		bool ex = n && out[n - 1] == out[i];
+	for (int i = 0; i < w.n && n < max; i++) {
+		bool ex = n && out[n - 1] == buf[i];
 		for (int j = 0; j < m->nexd && !ex; j++)
-			ex = m->exd[j] == out[i];
+			ex = m->exd[j] == buf[i];
 		if (!ex)
-			out[n++] = out[i];
+			out[n++] = buf[i];
 	}
+	free(buf);
 	return n;
 }
 
@@ -2466,6 +2490,29 @@ static void keys_shift(struct store *s, const struct entry *m, long long *l, int
 		l[i] = wall_key(s, m, key_wall(s, m, l[i]) + sh);
 }
 
+/* a rule's UNTIL moved with its series (sh seconds in its clock, dd days): its last
+ * occurrence stays in */
+static void rule_until(struct store *s, const struct entry *m, char **rule, long long sh, int dd)
+{
+	(void)s, (void)m;
+	struct rrule r;
+	if (!*rule || !sh || !rrule_parse(*rule, &r) || r.until_kind < 0)
+		return;
+	char v[24];
+	if (r.until_kind == 0) {
+		int y, mo, d;
+		day_to_ymd((int)fdiv_ll(r.until, 86400) + dd, &y, &mo, &d);
+		snprintf(v, sizeof v, "%04d%02d%02d", y, mo, d);
+	} else {
+		fmt_wall(v, sizeof v, r.until + sh);
+		if (r.until_kind == 2)
+			strncat(v, "Z", sizeof v - strlen(v) - 1);
+	}
+	char *nr = rrule_with(*rule, "UNTIL", v);
+	if (nr)
+		free(*rule), *rule = nr;
+}
+
 /* a rule's weekdays turned by dd days (a series moved to another day keeps its pattern) */
 static void rule_turn(char **rule, int dd)
 {
@@ -2523,7 +2570,12 @@ static void series_end_before(struct store *s, struct entry *m, long long key)
 		snprintf(v, sizeof v, "%d", k > 0 ? k : 1);
 		nr = rrule_with(m->rule, "COUNT", v);
 	} else {
-		fmt_key(s, m, by_day(m) ? key - 86400 : key - 1, v, sizeof v);
+		if (m->kind != E_EVENT && m->tdk[0] > 0) { /* a to-do with a timed DTSTART: a time too */
+			fmt_wall(v, sizeof v, (fdiv_ll(key, 86400) - todo_delta(m)) * 86400 - 1);
+			if (m->tdk[0] == 2 || m->tdz[0][0])
+				strncat(v, "Z", sizeof v - strlen(v) - 1);
+		} else
+			fmt_key(s, m, by_day(m) ? key - 86400 - todo_delta(m) * 86400LL : key - 1, v, sizeof v);
 		char *t = rrule_with(m->rule, "COUNT", NULL);
 		nr = rrule_with(t, "UNTIL", v);
 		free(t);
@@ -2569,7 +2621,7 @@ static void fields_changed(const struct entry *x, const struct entry *m, bool *c
 {
 	for (int i = 0; i < EF_N; i++) {
 		const struct field *a = i ? &x->xf[i - 1] : &x->f, *b = i ? &m->xf[i - 1] : &m->f;
-		if (x->series)
+		if (x->series || x->bset) /* a phantom, an exception: from what it was */
 			ch[i] = text_hash(a) != x->pval[i];
 		else
 			ch[i] = strcmp(fval(a), fval(b)) || a->ns != b->ns;
@@ -2599,16 +2651,20 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 	ev_sync(s, x);
 	if (scope == SCOPE_THIS) {
 		if (pi >= 0 && ph_dirty(x))
-			ph_promote(s, pi);
+			x = ph_promote(s, pi);
+		if (x && x->has_rid)
+			base_snapshot(x); /* answered: a later change is measured from here */
 		return id;
 	}
 	if (scope == SCOPE_FOLLOWING && first)
 		scope = SCOPE_ALL;
 	/* the change: its shift in the series' clock time, its new length, its fields */
-	long long sh = (x->allday ? x->per.start * 86400LL : key_wall(s, m, x->u0)) - key_wall(s, m, x->rid);
+	/* (an exception: from where it was before this change, not from its series) */
+	long long base = x->bset ? x->bu0 : x->rid, bdur = x->bset ? x->bu1 - x->bu0 : x_dur(m);
+	long long sh = key_wall(s, m, x_start(x)) - key_wall(s, m, base);
 	long long ndur = x_dur(x), odur = x_dur(m);
 	int dd = (int)(fdiv_ll(key_wall(s, m, x->rid) + sh, 86400) - fdiv_ll(key_wall(s, m, x->rid), 86400));
-	bool ch[EF_N], timed = sh || ndur != odur;
+	bool ch[EF_N], timed = sh || ndur != bdur;
 	fields_changed(x, m, ch);
 	char *old[EF_N];
 	for (int i = 0; i < EF_N; i++) {
@@ -2628,6 +2684,7 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 		t->id = nid;
 		new_uid(t);
 		t->rule = m->rule ? strdup(m->rule) : NULL;
+		rule_until(s, t, &t->rule, sh, dd);
 		t->keep = m->keep ? keep_dup(m->keep) : NULL;
 		for (int i = 0; i < EF_N; i++)
 			if (entry_sub(t, i))
@@ -2674,6 +2731,7 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 			keys_shift(s, m, m->exd, m->nexd, sh);
 			keys_shift(s, m, m->rdt, m->nrdt, sh);
 			rule_turn(&m->rule, dd);
+			rule_until(s, m, &m->rule, sh, dd);
 		}
 	}
 	/* its exceptions (from x on, for This and following): moved with it, each keeping what it
@@ -2698,16 +2756,31 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 			}
 		}
 		e->rid = nrid;
+		e->ridk = 0; /* its key is the one now */
 		for (int k = 0; k < EF_N; k++) {
 			struct field *f = entry_sub(e, k);
 			if (ch[k] && f && !strcmp(fval(f), old[k] ? old[k] : ""))
 				field_copy(f, k ? &x->xf[k - 1] : &x->f);
 		}
 	}
-	/* x itself is the series now: a phantom goes, an exception too */
+	/* x itself is the series now: a phantom goes, an exception too unless it keeps changes
+	 * of its own from before (its own time, its own place) */
+	bool own = false;
+	if (pi < 0 && x->has_rid && t == m) {
+		long long nrid = wall_key(s, m, key_wall(s, m, x->rid) + sh);
+		own = x_start(x) != nrid || x_dur(x) != ndur;
+		for (int k = 0; k < EF_N && !own; k++) {
+			struct field *a = entry_sub(x, k), *b = entry_sub(m, k);
+			own = a && b && (strcmp(fval(a), fval(b)) || a->ns != b->ns);
+		}
+		if (own) {
+			x->rid = nrid, x->ridk = 0;
+			base_snapshot(x);
+		}
+	}
 	if (pi >= 0)
 		ph_remove(s, pi);
-	else
+	else if (!own)
 		entry_remove(s, x);
 	ph_drop(s, m->id, true);
 out:
@@ -2782,6 +2855,57 @@ static void rule_sync(struct entry *x)
 	}
 }
 
+/* a to-do series' DUE after its DTSTART, days: its occurrences are walked from DTSTART (RFC
+ * 5545) and keyed on their due days */
+static int todo_delta(const struct entry *m)
+{
+	if (m->kind == E_EVENT || m->tdk[0] < 0 || m->tdk[1] < 0)
+		return 0;
+	return (int)(fdiv_ll(m->tdw[1], 86400) - fdiv_ll(m->tdw[0], 86400));
+}
+
+/* a date value (EXDATE, RDATE, RECURRENCE-ID: kind k, wall w, TZID tz) as a key of series m */
+static long long value_key(struct store *s, const struct entry *m, int k, long long w, const char *tz)
+{
+	bool day = by_day(m), mom = !day && ev_moment(s, m);
+	const struct tz *yz = !day && m->zk == Z_TZ ? store_zone(s, m->tzid) : NULL;
+	if (day)
+		return (fdiv_ll(w, 86400) + todo_delta(m)) * 86400;
+	if (k == 0) { /* a date of a timed series: its occurrence that day */
+		long long t = (yz ? tz_to_wall(yz, m->u0) : m->u0) - fdiv_ll(yz ? tz_to_wall(yz, m->u0) : m->u0, 86400) * 86400;
+		return yz ? tz_to_utc(yz, w + t) : w + t;
+	}
+	const struct tz *vz = k == 1 && tz && tz[0] ? store_zone(s, tz) : k == 1 ? yz : NULL;
+	long long u = k == 2 ? w : vz ? tz_to_utc(vz, w) : w;
+	bool umom = k == 2 || vz;
+	return mom ? u : umom ? tz_to_wall(s->devz, u) : u;
+}
+
+/* exception x as it is now: what a change the views make to it is measured from */
+static void base_snapshot(struct entry *x)
+{
+	x->bset = true;
+	x->bu0 = x_start(x), x->bu1 = x->bu0 + x_dur(x);
+	x->pval[0] = text_hash(&x->f);
+	for (int i = 0; i < EF_N - 1; i++)
+		x->pval[i + 1] = text_hash(&x->xf[i]);
+}
+
+/* exception x's RECURRENCE-ID as a key of its series, when the store has it: the series'
+ * kind of value decides (an all-day exception of a timed series and the like) */
+static void rid_resolve(struct store *s, struct entry *x)
+{
+	if (!x->has_rid || !x->ridk)
+		return;
+	for (int i = 0; i < s->n; i++) {
+		struct entry *m = s->e[i];
+		if (m != x && is_series(m) && m->kind == x->kind && !strcmp(m->uid, x->uid)) {
+			x->rid = value_key(s, m, x->ridk - 1, x->ridw, x->ridtz);
+			return;
+		}
+	}
+}
+
 bool store_parse_ics(struct store *s, const char *text)
 {
 	/* unfold */
@@ -2807,7 +2931,7 @@ bool store_parse_ics(struct store *s, const char *text)
 		char what; /* E an EXDATE, R an RDATE, I the RECURRENCE-ID */
 		int8_t k;
 		long long w;
-		char tz[64];
+		char tz[128];
 	};
 	struct pend {
 		struct pv *pv;
@@ -3052,7 +3176,7 @@ bool store_parse_ics(struct store *s, const char *text)
 			to = K ? &K->g[K_RRULE] : NULL;
 		} else if (!strcmp(name, "EXDATE") || !strcmp(name, "RDATE") || !strcmp(name, "RECURRENCE-ID")) {
 			/* its removed and added dates, an exception's occurrence: resolved with the zones */
-			char tz[64] = "", vt[16] = "";
+			char tz[128] = "", vt[16] = "";
 			param_get(params, "TZID", tz, sizeof tz);
 			param_get(params, "VALUE", vt, sizeof vt);
 			char what = name[0] == 'E' ? 'E' : name[0] == 'R' && name[1] == 'D' ? 'R' : 'I';
@@ -3067,7 +3191,7 @@ bool store_parse_ics(struct store *s, const char *text)
 					P0.pv = nv;
 					nv[P0.npv].what = what, nv[P0.npv].k = (int8_t)(k > 0 && !strcasecmp(vt, "DATE") ? 0 : k);
 					nv[P0.npv].w = w;
-					snprintf(nv[P0.npv++].tz, 64, "%s", tz);
+					snprintf(nv[P0.npv++].tz, sizeof nv->tz, "%s", tz);
 				}
 				q += l + (q[l] == ',');
 			}
@@ -3138,26 +3262,16 @@ bool store_parse_ics(struct store *s, const char *text)
 			snprintf(y->tdz[0], sizeof y->tdz[0], "%s", q->stz);
 			snprintf(y->tdz[1], sizeof y->tdz[1], "%s", q->dtz);
 		}
-		/* its dates and RECURRENCE-ID as keys of its kind (store.h) */
+		/* its dates and RECURRENCE-ID as keys of its kind (store.h); a RECURRENCE-ID is read
+		 * again with its series when that is found (rid_resolve) */
 		for (int j = 0; j < q->npv; j++) {
 			struct pv *v = &q->pv[j];
-			bool day = y->allday || y->kind != E_EVENT, mom = !day && ev_moment(s, y);
-			const struct tz *yz = !day && y->zk == Z_TZ ? store_zone(s, y->tzid) : NULL;
-			long long key;
-			if (day)
-				key = fdiv_ll(v->w, 86400) * 86400;
-			else if (v->k == 0) { /* a date of a timed series: its occurrence that day */
-				long long t = (yz ? tz_to_wall(yz, y->u0) : y->u0) - fdiv_ll(yz ? tz_to_wall(yz, y->u0) : y->u0, 86400) * 86400;
-				key = yz ? tz_to_utc(yz, v->w + t) : v->w + t;
-			} else {
-				const struct tz *vz = v->k == 1 && v->tz[0] ? store_zone(s, v->tz) : v->k == 1 ? yz : NULL;
-				long long u = v->k == 2 ? v->w : vz ? tz_to_utc(vz, v->w) : v->w;
-				bool umom = v->k == 2 || vz;
-				key = mom ? u : umom ? tz_to_wall(s->devz, u) : u;
-			}
-			if (v->what == 'I')
+			long long key = value_key(s, y, v->k, v->w, v->tz);
+			if (v->what == 'I') {
 				y->has_rid = true, y->rid = key;
-			else {
+				y->ridk = (int8_t)(v->k + 1), y->ridw = v->w; /* 0: none */
+				snprintf(y->ridtz, sizeof y->ridtz, "%s", v->tz);
+			} else {
 				long long **l = v->what == 'E' ? &y->exd : &y->rdt;
 				int *nl = v->what == 'E' ? &y->nexd : &y->nrdt;
 				long long *nl2 = realloc(*l, (*nl + 1) * sizeof **l);
@@ -3172,6 +3286,8 @@ bool store_parse_ics(struct store *s, const char *text)
 			y->nrdt = y->nexd = 0;
 			y->repeat = REP_NEVER;
 		}
+		if (y->has_rid)
+			base_snapshot(y);
 		struct keep *K = y->keep;
 		if (K) {
 			K->rule = y->rule ? strdup(y->rule) : NULL;
@@ -3185,6 +3301,8 @@ bool store_parse_ics(struct store *s, const char *text)
 	}
 	free(pd);
 	free(P0.pv);
+	for (int i = 0; i < s->n; i++) /* its RECURRENCE-IDs with their series, in any order */
+		rid_resolve(s, s->e[i]);
 	for (int i = 0; i < nm; i++)
 		for (int j = 0; j < s->n; j++)
 			if (s->e[j]->kind == E_HABIT && !strcmp(s->e[j]->uid, marks[i].uid))
@@ -3667,6 +3785,18 @@ static bool contains_ci(const char *h, const char *n, size_t len)
 	return false;
 }
 
+/* exception m has text of its own (not its series'): search lists it as itself */
+static bool exc_own(struct store *s, struct entry *m)
+{
+	struct entry *sr = store_series_of(s, m, NULL);
+	bool same = sr != NULL;
+	for (int j = 0; same && j < EF_N; j++) {
+		struct field *a = entry_sub(m, j), *b = entry_sub(sr, j);
+		same = !a || !b || same_str(a->value, b->value);
+	}
+	return !same;
+}
+
 int store_search(struct store *s, const char *q, struct entry **out, int max)
 {
 	int n = 0;
@@ -3714,28 +3844,31 @@ int store_search(struct store *s, const char *q, struct entry **out, int max)
 		struct entry *m = s->e[i];
 		if (is_series(m)) {
 			/* a series once, as its next occurrence from today, else its last (spec 002 FR-037) */
+			/* (an occurrence whose exception has text of its own is listed as that
+			 * exception, below: the series by another one) */
 			static long long k[4096];
-			int nk = store_occurrences(s, m, day_today() * 86400LL - 86400, LLONG_MAX / 4, k, 1);
-			if (!nk && (nk = store_occurrences(s, m, LLONG_MIN / 4, LLONG_MAX / 4, k, 4096)) > 0)
-				k[0] = k[nk - 1];
-			struct entry *o = nk ? exception_at(s, m, k[0]) : NULL;
-			if (!o && nk)
-				o = ph_get(s, m, k[0]);
+			long long today = day_today() * 86400LL;
+			if (!by_day(m) && ev_moment(s, m))
+				today = tz_to_utc(s->devz, today);
+			struct entry *o = NULL;
+			int nk = store_occurrences(s, m, today, LLONG_MAX / 4, k, 64);
+			for (int j = 0; j < nk && !o; j++) {
+				struct entry *e = exception_at(s, m, k[j]);
+				o = !e ? ph_get(s, m, k[j]) : exc_own(s, e) ? NULL : e;
+			}
+			if (!o) {
+				nk = store_occurrences(s, m, LLONG_MIN / 4, today - 1, k, 4096);
+				for (int j = nk - 1; j >= 0 && !o; j--) {
+					struct entry *e = exception_at(s, m, k[j]);
+					o = !e ? ph_get(s, m, k[j]) : exc_own(s, e) ? NULL : e;
+				}
+			}
 			if (o)
 				out[n++] = o;
 			continue;
 		}
-		if (m->has_rid) {
-			/* an exception on its own only when its text differs from its series' */
-			struct entry *sr = store_series_of(s, m, NULL);
-			bool same = sr != NULL;
-			for (int j = 0; same && j < EF_N; j++) {
-				struct field *a = entry_sub(m, j), *b = entry_sub(sr, j);
-				same = !a || !b || same_str(a->value, b->value);
-			}
-			if (same)
-				continue;
-		}
+		if (m->has_rid && !exc_own(s, m))
+			continue; /* an exception on its own only when its text differs from its series' */
 		out[n++] = m;
 	}
 	return n;
