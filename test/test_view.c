@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../src/rewrap.h"
 #include "../src/view.h"
 #include "sample.h"
 #include "t.h"
@@ -48,6 +49,311 @@ static void relay_out(void *ud)
 	view_layout(r->v, r->s, r->L, r->cr);
 	r->n++;
 }
+
+/* ---- one event per written title (FR-018) ----
+ * The pen as the compositor and wl.c route it: a stroke goes to the topmost field its pen-down
+ * is in (an event's title: view_field_pen, numbered on above what its region was handed), else
+ * to the free time it is in (view_free_pen, the free time's own numbers), else to no region
+ * (view_out_pen: a stroke outside every field that is no strike, bracket or tap) */
+struct pen {
+	struct view *v;
+	struct store *s;
+	struct relay *r;
+	uint32_t kfree;
+	unsigned t; /* the pen's clock, ms */
+};
+static struct entry *pen(struct pen *w, const struct pl_point *pg, int n, struct vpen_out *o)
+{
+	struct view *v = w->v;
+	struct pl_point q[64];
+	double x = pg[0].x, y = pg[0].y;
+	const struct vfield *f = view_field_at(v, x, y - v->scroll);
+	if (f) {
+		struct vfield fc = *f;
+		uint32_t ent = fc.entry, k = 0;
+		struct entry *e = ent ? store_get(w->s, ent) : NULL;
+		for (int i = 0; e && i < e->f.ns; i++)
+			k = e->f.s[i].k + 1 > k ? e->f.s[i].k + 1 : k;
+		for (int i = 0; i < n; i++)
+			q[i] = (struct pl_point){ (float)(pg[i].x - fc.x), (float)(pg[i].y - fc.y), pg[i].p, pg[i].t };
+		struct fmake mk = { 0 };
+		return view_field_pen(v, w->s, &fc, &ent, &mk, k, q, n, o);
+	}
+	for (int i = 0; i < v->nf; i++) {
+		const struct vfield *ff = &v->f[i];
+		if (ff->k != F_FREE || x < ff->x || x >= ff->x + ff->w || y < ff->y || y >= ff->y + ff->h)
+			continue;
+		struct vfield fc = *ff;
+		for (int j = 0; j < n; j++)
+			q[j] = (struct pl_point){ (float)(pg[j].x - fc.x), (float)(pg[j].y - fc.y), pg[j].p, pg[j].t };
+		return view_free_pen(v, w->s, &fc, w->kfree++, q, n, relay_out, w->r, o);
+	}
+	return view_out_pen(v, w->s, pg, n, relay_out, w->r, o);
+}
+/* a letter's stroke (page coordinates): from its pen-down at x, top down to w wide, h tall,
+ * a zig-zag across it; 120 ms after the stroke before */
+static int letter(struct pen *w, struct pl_point *q, double x, double top, double lw, double h)
+{
+	w->t += 120;
+	int n = 10;
+	for (int i = 0; i < n; i++) {
+		double f = (double)i / (n - 1);
+		q[i] = (struct pl_point){ (float)(x + lw * (i % 2 ? 1 - f : f)), (float)(top + h * f), 0.5f, w->t + 12 * i };
+	}
+	w->t += 12 * n;
+	return n;
+}
+/* the day's timed events */
+static int events_of(const struct store *s)
+{
+	int n = 0;
+	for (int i = 0; i < s->n; i++)
+		n += s->e[i]->kind == E_EVENT;
+	return n;
+}
+/* the title holds every stroke written (each number once): read, it is the whole word or
+ * words; its words as they can be seen (rewrap), that many */
+static bool title_holds(const struct entry *e, int strokes, int words)
+{
+	if (!e || e->f.ns != strokes)
+		return false;
+	for (int i = 0; i < e->f.ns; i++)
+		for (int j = 0; j < i; j++)
+			if (e->f.s[i].k == e->f.s[j].k)
+				return false;
+	struct rw_word rw[RW_WORDS];
+	return rw_words(&e->f, rw, RW_WORDS, NULL) == words;
+}
+/* the page painted: dark where a stroke's point is */
+static bool inked(struct view *v, struct store *s, const struct look *L, cairo_t *cr, cairo_surface_t *sf, double x, double y)
+{
+	view_paint(v, s, L, cr);
+	cairo_surface_flush(sf);
+	uint32_t c = px(sf, x, y - v->scroll);
+	return ((c >> 16) & 0xff) < 0xa0 && ((c >> 8) & 0xff) < 0xa0 && (c & 0xff) < 0xa0;
+}
+struct agenda {
+	struct store s;
+	struct view v;
+	struct relay r;
+	struct pen w;
+	struct vfield f; /* its free time */
+};
+static void agenda_open(struct agenda *a, const struct look *L, cairo_t *cr, int today)
+{
+	store_init(&a->s, NULL);
+	a->v = (struct view){ .per = period_of(P_DAY, today), .today = today, .W = 702, .H = 884, .hidden_kind = -1 };
+	view_layout(&a->v, &a->s, L, cr);
+	a->r = (struct relay){ &a->v, &a->s, L, cr, 0 };
+	a->w = (struct pen){ &a->v, &a->s, &a->r, 0, 0 };
+	for (int i = 0; i < a->v.nf; i++)
+		if (a->v.f[i].k == F_FREE)
+			a->f = a->v.f[i];
+}
+/* the page y of minute m of the day */
+static double y_of(const struct agenda *a, double m)
+{
+	return a->f.y + (m - a->f.min0) / a->f.mpp;
+}
+static bool in_any_field(const struct view *v, double x, double y)
+{
+	for (int i = 0; i < v->nf; i++)
+		if (x >= v->f[i].x && x < v->f[i].x + v->f[i].w && y >= v->f[i].y && y < v->f[i].y + v->f[i].h)
+			return true;
+	return false;
+}
+
+static void test_one_event(const struct look *L, int today)
+{
+	cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 702, 884);
+	cairo_t *cr = cairo_create(sf);
+	struct pl_point q[16];
+	struct vpen_out o;
+	int n;
+	/* a word with ascenders and a descender, begun in empty free time just after 14:30: "ally",
+	 * its first "l" begun 8 px above the "a"'s top, outside every lane and field */
+	{
+		struct agenda a;
+		agenda_open(&a, L, cr, today);
+		double y = y_of(&a, 14 * 60 + 31), x = a.f.x + 60;
+		n = letter(&a.w, q, x, y, 10, 12); /* a */
+		struct entry *e = pen(&a.w, q, n, &o);
+		CHECK(e && o.how == VP_NEW);
+		uint32_t id = e ? e->id : 0;
+		CHECK(e && e->start == 14 * 60 + 30);
+		const struct vev *ve = view_ev(&a.v, id);
+		CHECK(ve != NULL);
+		double ax = x + 14, ay = y - 8;
+		if (ve) {
+			CHECK(ay < ve->y); /* above the event's top: no lane, no field holds it */
+			CHECK(!view_lane_at(&a.v, ax, ay) && !view_gap_at(&a.v, ax, ay));
+			CHECK(view_field_at(&a.v, ax, ay - a.v.scroll) == NULL);
+		}
+		n = letter(&a.w, q, ax, ay, 3, 20); /* l */
+		pen(&a.w, q, n, &o);
+		n = letter(&a.w, q, x + 22, y - 8, 3, 20); /* l */
+		pen(&a.w, q, n, &o);
+		n = letter(&a.w, q, x + 30, y, 9, 22); /* y, its tail below the line */
+		pen(&a.w, q, n, &o);
+		e = store_get(&a.s, id);
+		CHECK_INT(events_of(&a.s), 1);
+		CHECK(title_holds(e, 4, 1));
+		/* the ascender's ink shows where it was written, as written and after the pause */
+		CHECK(inked(&a.v, &a.s, L, cr, sf, ax + 1.5, ay + 4));
+		view_pen_pause(&a.v);
+		view_layout(&a.v, &a.s, L, cr);
+		CHECK(inked(&a.v, &a.s, L, cr, sf, ax + 1.5, ay + 4));
+		CHECK_INT(events_of(&a.s), 1);
+		/* after the pause, writing above the event is a new event */
+		n = letter(&a.w, q, x + 60, ay, 3, 20);
+		e = pen(&a.w, q, n, &o);
+		CHECK(e && e->id != id && o.how == VP_NEW);
+		CHECK_INT(events_of(&a.s), 2);
+		store_free(&a.s);
+	}
+	/* descenders below the brackets: the title of a drawn 30-minute event, written low, a tail
+	 * begun below its bottom serif */
+	{
+		struct agenda a;
+		agenda_open(&a, L, cr, today);
+		struct entry *d = store_add(&a.s, E_EVENT, a.v.per);
+		d->start = 10 * 60, d->end = 10 * 60 + 30;
+		uint32_t id = d->id;
+		view_layout(&a.v, &a.s, L, cr);
+		const struct vev *ve = view_ev(&a.v, id);
+		CHECK(ve != NULL);
+		if (ve) {
+			double x = ve->tx + 6, y = ve->y + 9, bot = ve->y + fmax(ve->h, ve->th);
+			n = letter(&a.w, q, x, y, 9, 24); /* g */
+			CHECK(pen(&a.w, q, n, &o) == store_get(&a.s, id));
+			n = letter(&a.w, q, x + 14, y, 9, 12); /* y: its v */
+			pen(&a.w, q, n, &o);
+			n = letter(&a.w, q, x + 22, y + 11, 3, 13); /* y: its tail, begun below the "]" */
+			CHECK(y + 11 >= bot && !view_lane_at(&a.v, x + 22, y + 11) && !view_field_at(&a.v, x + 22, y + 11 - a.v.scroll));
+			pen(&a.w, q, n, &o);
+			n = letter(&a.w, q, x + 28, y + 11, 12, 12); /* m, begun below the "]" */
+			pen(&a.w, q, n, &o);
+			CHECK_INT(events_of(&a.s), 1);
+			CHECK(title_holds(store_get(&a.s, id), 4, 1));
+			CHECK(inked(&a.v, &a.s, L, cr, sf, x + 34, y + 17)); /* the "m" shows below the "]" */
+		}
+		store_free(&a.s);
+	}
+	/* a title that runs past its field into the time label, past the "]" and the free time */
+	{
+		struct agenda a;
+		agenda_open(&a, L, cr, today);
+		double y = y_of(&a, 14 * 60 + 35), x0 = a.f.x + a.f.w - 140;
+		int nl = 0;
+		uint32_t id = 0;
+		bool past = false;
+		for (double x = x0; x < a.f.x + a.f.w + 30; x += 13, nl++) {
+			n = letter(&a.w, q, x, y, 9, 12);
+			past |= !in_any_field(&a.v, x, y);
+			struct entry *e = pen(&a.w, q, n, &o);
+			if (!nl) {
+				CHECK(e && o.how == VP_NEW);
+				id = e ? e->id : 0;
+			}
+		}
+		CHECK(past); /* some letters begin outside every field */
+		CHECK_INT(events_of(&a.s), 1);
+		CHECK(title_holds(store_get(&a.s, id), nl, 1));
+		store_free(&a.s);
+	}
+	/* two words on one line, the second begun with an ascender above the event's top */
+	{
+		struct agenda a;
+		agenda_open(&a, L, cr, today);
+		double y = y_of(&a, 14 * 60 + 31), x = a.f.x + 60;
+		n = letter(&a.w, q, x, y, 9, 12); /* c */
+		struct entry *e = pen(&a.w, q, n, &o);
+		uint32_t id = e ? e->id : 0;
+		n = letter(&a.w, q, x + 12, y, 9, 12); /* a */
+		pen(&a.w, q, n, &o);
+		n = letter(&a.w, q, x + 24, y - 8, 3, 20); /* l */
+		pen(&a.w, q, n, &o);
+		n = letter(&a.w, q, x + 30, y - 8, 3, 20); /* l */
+		pen(&a.w, q, n, &o);
+		/* a word space, then "lab" */
+		n = letter(&a.w, q, x + 52, y - 8, 3, 20); /* l */
+		pen(&a.w, q, n, &o);
+		n = letter(&a.w, q, x + 58, y, 9, 12); /* a */
+		pen(&a.w, q, n, &o);
+		n = letter(&a.w, q, x + 70, y - 8, 9, 20); /* b */
+		pen(&a.w, q, n, &o);
+		CHECK_INT(events_of(&a.s), 1);
+		CHECK(title_holds(store_get(&a.s, id), 7, 2));
+		/* far away within the pause (three hours on): a new event */
+		n = letter(&a.w, q, x, y_of(&a, 17 * 60 + 40), 9, 12);
+		e = pen(&a.w, q, n, &o);
+		CHECK(e && e->id != id && o.how == VP_NEW);
+		/* far beside the word, past a word's gap, within the pause: a new event too */
+		n = letter(&a.w, q, x + 200, y - 8, 3, 20);
+		e = pen(&a.w, q, n, &o);
+		CHECK(e && e->id != id && o.how == VP_NEW);
+		/* a block drawn far below within the pause: still a block */
+		n = line_pts(q, 12, x + 30, y_of(&a, 19 * 60 + 5), x + 34, y_of(&a, 20 * 60 + 50), 0);
+		e = pen(&a.w, q, n, &o);
+		CHECK(e && o.how == VP_BLOCK);
+		CHECK_INT(events_of(&a.s), 4);
+		store_free(&a.s);
+	}
+	/* a word begun in the hour margin: "can", its "c" and "a" outside every field */
+	{
+		struct agenda a;
+		agenda_open(&a, L, cr, today);
+		double y = y_of(&a, 14 * 60 + 31), x = a.f.x - 22;
+		CHECK(!in_any_field(&a.v, x, y));
+		n = letter(&a.w, q, x, y, 9, 12); /* c */
+		struct entry *e = pen(&a.w, q, n, &o);
+		CHECK(e && o.how == VP_NEW);
+		uint32_t id = e ? e->id : 0;
+		CHECK(e && e->start == 14 * 60 + 30);
+		n = letter(&a.w, q, x + 12, y, 9, 12); /* a */
+		CHECK(!in_any_field(&a.v, x + 12, y));
+		pen(&a.w, q, n, &o);
+		n = letter(&a.w, q, x + 24, y, 9, 12); /* n */
+		pen(&a.w, q, n, &o);
+		CHECK_INT(events_of(&a.s), 1);
+		CHECK(title_holds(store_get(&a.s, id), 3, 1));
+		CHECK(inked(&a.v, &a.s, L, cr, sf, x + 1, y + 1)); /* shown where it was written */
+		store_free(&a.s);
+	}
+	/* an event ending at 14:30 right above: the ascender comes down in its title's field, and
+	 * goes to the title being written all the same; its own title keeps what it had */
+	{
+		struct agenda a;
+		agenda_open(&a, L, cr, today);
+		struct entry *b = store_add(&a.s, E_EVENT, a.v.per);
+		b->start = 13 * 60 + 30, b->end = 14 * 60 + 30;
+		uint32_t bid = b->id;
+		view_layout(&a.v, &a.s, L, cr);
+		const struct vev *vb = view_ev(&a.v, bid);
+		double bx = vb ? vb->tx + 4 : 60, by = vb ? vb->y + 6 : 0;
+		n = letter(&a.w, q, bx, by, 9, 12); /* its title, written before */
+		pen(&a.w, q, n, &o);
+		view_pen_pause(&a.v);
+		double y = y_of(&a, 14 * 60 + 31), x = a.f.x + 60;
+		n = letter(&a.w, q, x, y, 9, 12); /* a */
+		struct entry *e = pen(&a.w, q, n, &o);
+		uint32_t id = e ? e->id : 0;
+		CHECK(e && id != bid);
+		const struct vfield *bt = view_field_of(&a.v, bid);
+		CHECK(bt && view_field_at(&a.v, x + 14, y - 8 - a.v.scroll) == bt);
+		n = letter(&a.w, q, x + 14, y - 8, 3, 20); /* l */
+		pen(&a.w, q, n, &o);
+		n = letter(&a.w, q, x + 22, y - 8, 3, 20); /* l */
+		pen(&a.w, q, n, &o);
+		CHECK_INT(events_of(&a.s), 2);
+		CHECK(title_holds(store_get(&a.s, id), 3, 1));
+		CHECK_INT(store_get(&a.s, bid)->f.ns, 1);
+		store_free(&a.s);
+	}
+	cairo_destroy(cr);
+	cairo_surface_destroy(sf);
+}
+
 
 int main(void)
 {
@@ -1200,5 +1506,6 @@ int main(void)
 		}
 		store_free(&ls);
 	}
+	test_one_event(&L, today);
 	return t_done("view");
 }
