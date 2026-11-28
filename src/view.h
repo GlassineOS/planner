@@ -167,6 +167,11 @@ struct view {
 	double whole_scroll, whole_vis;
 	/* the event the pen writes in, or hovers over: the other brackets of its cluster grey */
 	uint32_t focus;
+	/* the title being written (FR-018): the event whose title took the pen's last strokes,
+	 * until the pen pauses (view_pen_pause), and the box those strokes cover on the page (x0,
+	 * y0, x1, y1). The writing near them goes into it, wherever its pen-down lies */
+	uint32_t wr;
+	double wr_box[4];
 	/* a bracket being drawn with the pen down the hour margin (board event.draw): its day, its
 	 * minutes so far (draw_on false: none) */
 	bool draw_on;
@@ -274,10 +279,48 @@ uint32_t view_lane_at(const struct view *v, double x, double y);
  * apart. *gap: it came down in the gap. NULL: no event's */
 struct entry *view_lane_stroke(const struct view *v, struct store *s, const struct pl_point *q, int n, uint32_t *kept_as,
 			       bool *gap);
+/* Where a pen stroke went (FR-018): nowhere; its field's own entry; a new event (writing: the
+ * stroke its title's first ink; a block: the stroke goes); an event's title from its lane or
+ * the gap beside its bracket; the title being written, from near its strokes. k: the number
+ * its title keeps it under */
+enum vpen { VP_NONE, VP_FIELD, VP_NEW, VP_BLOCK, VP_LANE, VP_GAP, VP_WRITING };
+struct vpen_out {
+	enum vpen how;
+	uint32_t k;
+};
+/* The title being written (FR-018) takes the writing near it: a stroke whose pen-down lies
+ * within about a line above or below the strokes it took since the pen last paused, or a
+ * word's gap before or after them, whichever region took the stroke or none. Its event (0:
+ * none at x, y, page coordinates) */
+uint32_t view_writing_at(const struct view *v, double x, double y);
+/* A stroke the region of field f took (not the free time), stroke k of that region, its points
+ * q in f's coordinates: kept with the field's entry (*entry, made from mk when there is none).
+ * In another event's title, near the title being written (view_writing_at) and not on that
+ * title's own ink, it is the writing's (VP_WRITING): the field's entry doesn't keep it */
+struct entry *view_field_pen(struct view *v, struct store *s, const struct vfield *f, uint32_t *entry,
+			     const struct fmake *mk, uint32_t k, const struct pl_point *q, int n, struct vpen_out *o);
+/* A stroke the free time f took (no strike-through), stroke k of its region, its points q in f's
+ * coordinates: writing near the title being written is its (no block: a block makes its own
+ * event); else an event's title when its pen-down lies in that event's lane or the gap beside
+ * its bracket (view_lane_stroke); else a new event (view_free_stroke) */
+struct entry *view_free_pen(struct view *v, struct store *s, const struct vfield *f, uint32_t k, const struct pl_point *q,
+			    int n, void (*relayout)(void *ud), void *ud, struct vpen_out *o);
+/* A stroke outside every field, its points q in page coordinates, that is no strike-through
+ * and no bracket drawn down the hour margin: near the title being written, its; else begun in
+ * an agenda's hour margin, writing there: a new event as in the free time (view_free_stroke);
+ * else none (a tap, or outside every agenda) */
+struct entry *view_out_pen(struct view *v, struct store *s, const struct pl_point *q, int n, void (*relayout)(void *ud),
+			   void *ud, struct vpen_out *o);
+/* the pen paused (the settle's pause), or did something else: no title is being written */
+void view_pen_pause(struct view *v);
 /* the event whose bracket is nearest x, y (page coordinates) when x lies in the gap between
  * one lane's "]" and the next lane's "[" of a group at that y (the "[" at the same distance),
  * else 0 (board event.route) */
 uint32_t view_gap_at(const struct view *v, double x, double y);
+/* the pen moved dx across and dy down from its pen-down in the hour margin: a bracket being
+ * drawn (more than 12 px down and more down than twice across), unless it began near the title
+ * being written (board event.draw) */
+bool view_margin_line(double dx, double dy);
 /* a line drawn down the hour margin of free time f from page y0 to y1 (either way): the
  * event's minutes, from the half hour it began in to the half hour it reached, at least 30
  * (board event.draw) */

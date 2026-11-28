@@ -6,6 +6,7 @@
 #define PL_SETTLE_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 struct settle {
 	bool asked; /* a relayout is wanted */
@@ -22,5 +23,11 @@ void settle_done(struct settle *s);
 /* the writing's relayout is due: asked, the pen up and the pause (ms) past since it lifted;
  * true clears it (lay out now) */
 bool settle_due(struct settle *s, bool pen_down, long long now, long long pen_up, long long pause);
+
+/* the pen paused (pause ms) between a stroke and the next (FR-018: the title being written is
+ * written): by the pen's own times when both strokes came the same way and both have one
+ * (t0: the next one's pen-down, t1: the last one's last point; they wrap around), else by the
+ * planner's clock (now: when the next one came, last: when the last one did) */
+bool settle_paused(bool same_way, uint32_t t0, uint32_t t1, long long now, long long last, long long pause);
 
 #endif
