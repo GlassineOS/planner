@@ -36,7 +36,7 @@ enum fkind {
 };
 struct vfield {
 	enum fkind k;
-	char name[96];      /* the region's name, unique on the surface */
+	char name[PL_UID + 16]; /* the region's name, unique on the surface (an entry's uid, for a page's field with its sub) */
 	uint32_t entry;     /* F_ENTRY */
 	int sub;            /* F_ENTRY: which of the entry's fields (EF_*: an event's page has more) */
 	enum ekind ekind;   /* F_NEW: what to make */
@@ -101,6 +101,17 @@ struct vev {
 #define V_RULES 160
 struct vbox {
 	double x, y, w, h;
+};
+
+/* Another hand for outside words (spec 002 FR-016 to FR-018): word() gives the strokes of one
+ * word from elsewhere (text, len bytes) written in the device's other hand at px (field units,
+ * from the word's left edge and the top of its line), made once and kept by whoever writes them
+ * (handwriting 007 FR-030); NULL while they aren't ready, and the word is shown typed. Used only
+ * while store_outside_hand(); nothing sets it until the pen interface hands text from elsewhere to
+ * a region and announces another hand (handwriting 007 FR-004, FR-026), so outside words are typed */
+struct pl_hand {
+	const struct pl_stroke *(*word)(void *ud, const char *text, size_t len, double px, int *n);
+	void *ud;
 };
 
 #define V_FIELDS 160
@@ -168,7 +179,7 @@ struct view {
 	/* text mode (FR-012 to FR-017): the layout stays; the keyboard covers the screen below
 	 * vis_h and the page moves up by scroll (whole rows) to reach a field under it */
 	int tm;             /* 0 ink mode, 1 one field, 2 the whole view */
-	char tm_name[96];   /* the field being edited (its name), "" none */
+	char tm_name[PL_UID + 16]; /* the field being edited (its name), "" none */
 	const char *tm_text; /* its text, the caret at tm_cur (bytes); owned by the caller */
 	int tm_cur;
 	bool tm_neaten, tm_autograph; /* its two switches as shown */
@@ -194,6 +205,7 @@ struct view {
 	bool from_set;      /* "From … on" of another date than the view's (a choice changed) */
 	int from_day;
 	struct editor *ed;  /* the template editor, when open: it takes the whole screen */
+	struct pl_hand hand; /* another hand for outside words (spec 002 FR-016) */
 	char ring[40];      /* the picker rings this template (a new one just saved), else the one in use */
 };
 

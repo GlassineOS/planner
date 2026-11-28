@@ -13,7 +13,8 @@ reading stored with its ink), events as bracket pairs in lanes, drawn down the h
 written into the free time, moved and stretched in 30-minute steps by finger, deleted by a
 strike-through or a held finger after a card that asks, and each with its own page (place,
 notes, participants, repeat, reminder), the (i) popover, the cog's menu, the template picker and the
-template editor (New, Copy, Edit). Not yet: text mode, search, planning ahead, reminders.
+template editor (New, Copy, Edit), and entries from elsewhere (spec 002: typed beside the
+handwritten ones, their lines kept). Not yet: text mode, search, planning ahead, reminders.
 
 ## Building
 
@@ -44,6 +45,25 @@ habit marks `VJOURNAL` (`X-GLASSINE-KIND` says which). A handwriting field's rea
 standard text (`SUMMARY`, `DESCRIPTION`, `LOCATION`); its ink, neatened ink, word layout and
 display state are `X-GLASSINE-<field>INK`, `…NEAT`, `…WORDS`, `…SHOW` and `…STATE`.
 Participants as written are `X-GLASSINE-WITH`, Repeat is `RRULE` and Remind a `VALARM`.
+
+An entry the planner didn't write (no `X-GLASSINE-KIND`: made by another calendar app) is an
+outside entry (spec 002). Its text is shown typed in the voice's text face, beside the
+handwritten entries; the person can write after it with the pen or change it in text mode. The
+words that came from elsewhere are listed in `X-GLASSINE-<field>OUTSIDE` (a TEXT value:
+`start+length` in bytes of the field's text for each word, separated by spaces, such as
+`0+4 5+4`): a word keeps that mark until the person changes it, and only marked words are
+shown typed (or, later, in another hand); the person's ink and edited words are theirs. Every
+line of an entry the planner doesn't model (links, attendees, categories, exceptions, a
+duration, more reminders, other apps' `X-` properties, components inside it) is written back as
+it came, and so is each line it does model (times with their time zone, a repeat rule, a status,
+a text with its language) while the planner hasn't changed what it read from it. The file's time
+zones (`VTIMEZONE`) are kept with it.
+
+`settings.conf` holds `outside hand` when the person chose Another hand for outside entries
+(spec 002 FR-016; Typed without it). It takes effect only while the system announces another
+hand, which the pen interface doesn't yet (GlassineOS/handwriting spec 007): until then outside
+entries are typed, and the planner's settings have no row for the choice (its board is still
+to be made).
 The file is the planner's own store until it moves to the system's calendar and contacts store
 (GlassineOS/docs decision 0017): the same objects over CalDAV, with a local cache for speed.
 

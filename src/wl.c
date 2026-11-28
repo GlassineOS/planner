@@ -125,7 +125,7 @@ static struct {
 	char tm_buf[TEXT_MAX];
 	int tm_cur;
 	struct tedit {
-		char name[96];
+		char name[PL_UID + 16];
 		uint32_t entry;
 		int sub;           /* which of its fields (EF_*) */
 		char *text;
@@ -523,6 +523,12 @@ static void restore_(struct region *rg, struct entry *e, bool live)
 		st[i] = (struct ghw_stored_stroke){ f->s[i].k, pts[i], pts[i] ? (size_t)f->s[i].n : 0 };
 	}
 	ghw_region_restore(rg->r, st, f->ns, f->value, f->state, f->state_len);
+	/* text from elsewhere that no region has held (an outside entry as it arrived): the
+	 * pen interface reads only ink and a saved state back, so the region is given the text as
+	 * an edit; it holds it as words without ink, the person's writing goes after them
+	 * (spec 002 FR-010), and the words stay marked from elsewhere (store.c outside_follow) */
+	if (f->nout && !f->ns && !f->state_len && f->value)
+		ghw_region_edit(rg->r, f->value);
 	for (int i = 0; i < f->ns; i++)
 		free(pts[i]);
 	free(pts);
@@ -2082,6 +2088,9 @@ static const struct wl_registry_listener reg_listener = { global, global_remove 
 
 static void pen_caps(void *d, uint32_t caps)
 {
+	/* another hand for outside words (spec 002 FR-016): the pen interface doesn't announce it
+	 * yet (handwriting 007 FR-004), so it is never ready and outside words are typed */
+	P.s.hand_ready = false;
 	bool ok = caps & GHW_CAP_REGIONS;
 	if (ok == !P.refused)
 		return;

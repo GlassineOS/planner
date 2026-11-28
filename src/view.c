@@ -22,6 +22,11 @@ int pl_tr_text_n, pl_tr_ink_n;
 #define GUTTER 40       /* the agenda's hour gutter */
 #define INK_SIZE 19.0   /* the size ink is written at in a field; smaller places scale it */
 #define TITLE_MIN (INK_SIZE * RW_LEAST) /* the least a title shrinks to: about 70 % of its written size */
+/* an outside entry's words, typed (spec 002 FR-010; data/planner.js P.words): the voice's text
+ * face at the written size less 3 (19: 16), a word space of 0.28 of it, on the field's first line */
+#define TYPED_PX (INK_SIZE - 3)
+#define TYPED_GAP (TYPED_PX * 0.28)
+#define TYPED_TOP 4.0
 #define MAXE 256
 
 static const char *DOW[] = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
@@ -225,6 +230,8 @@ static void ink_paths(cairo_t *cr, const struct field *f, double ox, double oy, 
 		const struct pl_word *w = &f->w[i];
 		if (!w->set || !w->npath || (w->nks && !ag))
 			continue; /* a read word shown set only while Set in Autograph is on */
+		if (!w->nks && field_outside(f, w->start, w->len))
+			continue; /* a word from elsewhere: typed (outside_words), never the person's font */
 		cairo_new_path(cr);
 		double pdx = 0, pdy = 0; /* rewrapped: moved as the word's first stroke */
 		for (int j = 0; pl && w->nks && j < f->ns && j < pl->n; j++)
@@ -384,6 +391,92 @@ static struct inkc *inkc_get(cairo_t *cr, const struct field *f, double fx, doub
 	return e;
 }
 
+/* The words of a field that came from elsewhere (spec 002 FR-010, FR-016, FR-017), each where
+ * its word stands in the field's layout: in the device's other hand while the person chose it
+ * and the system has it (the strokes c->v->hand gives), else typed in the voice's text face, in
+ * cl. Neither Neaten nor Set in Autograph changes them: they aren't the person's ink */
+static UiFont typed_font(const struct look *L, double px)
+{
+	return fam(L->text, 400, 0, (float)px);
+}
+
+static void outside_words(struct ctx *c, const struct field *f, double ox, double oy, double k, ui_col cl)
+{
+	if (!c->paint || !f->nout || !f->value)
+		return;
+	bool hand = store_outside_hand(c->s) && c->v->hand.word;
+	UiFont tf = typed_font(c->L, TYPED_PX * k);
+	size_t vl = strlen(f->value);
+	for (int i = 0; i < f->nw; i++) {
+		const struct pl_word *w = &f->w[i];
+		if (w->nks || !w->len || w->start + w->len > vl || !field_outside(f, w->start, w->len))
+			continue;
+		double x = ox + w->box[0] * k, y = oy + w->box[1] * k;
+		int n = 0;
+		const struct pl_stroke *g = hand ? c->v->hand.word(c->v->hand.ud, f->value + w->start, w->len, TYPED_PX, &n) : NULL;
+		if (g && n > 0) { /* another hand: its strokes, drawn as ink is */
+			cairo_t *cr = c->cr;
+			cairo_save(cr);
+			col(cr, cl);
+			cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+			cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+			for (int j = 0; j < n; j++) {
+				const struct pl_stroke *st = &g[j];
+				if (!st->n)
+					continue;
+				double pr = 0;
+				for (int q = 0; q < st->n; q++)
+					pr += st->pt[q].p;
+				cairo_set_line_width(cr, fmax(0.9, pl_ink_width(pr / st->n) * (k < 1 ? fmax(0.6, k) : 1)));
+				cairo_move_to(cr, x + st->pt[0].x * k, y + st->pt[0].y * k);
+				for (int q = 1; q < st->n; q++)
+					cairo_line_to(cr, x + st->pt[q].x * k, y + st->pt[q].y * k);
+				if (st->n == 1)
+					cairo_rel_line_to(cr, 0.01, 0);
+				cairo_stroke(cr);
+			}
+			cairo_restore(cr);
+			continue;
+		}
+		char *t = strndup(f->value + w->start, w->len);
+		if (!t)
+			continue;
+		double h;
+		ui_text(&c->g, &tf, t, x, y, 0, 0, cl, &h);
+		free(t);
+	}
+}
+
+/* An outside field as it arrived has its text and no layout: its words laid out here, typed on
+ * the field's first line (set words without ink or outline, so the extent and the region's
+ * places follow them); the region's own layout replaces this one when it has read the text */
+static void outside_layout(struct ctx *c)
+{
+	struct store *s = c->s;
+	UiFont tf = typed_font(c->L, TYPED_PX);
+	for (int i = 0; i < s->n; i++)
+		for (int sub = 0; sub < EF_N; sub++) {
+			struct field *f = entry_sub(s->e[i], sub);
+			if (!f || !f->nout || f->nw || f->ns || !f->value)
+				continue;
+			struct pl_word w[MAXE];
+			int n = 0;
+			double x = 0, h = 0;
+			for (int j = 0; j < f->nout && n < MAXE; j++) {
+				char *t = strndup(f->value + f->out[j].start, f->out[j].len);
+				if (!t)
+					continue;
+				double ww = ui_text_w(&c->g, &tf, t, &h);
+				free(t);
+				w[n++] = (struct pl_word){ .start = f->out[j].start, .len = f->out[j].len, .set = true,
+							   .box = { (float)x, (float)TYPED_TOP, (float)ww, (float)h } };
+				x += ww + TYPED_GAP;
+			}
+			if (n)
+				field_set_words(f, w, n);
+		}
+}
+
 static void ink_(struct ctx *c, const struct field *f, double ox, double oy, double k)
 {
 	if (!c->paint || (!f->ns && !f->nw))
@@ -411,6 +504,7 @@ static void ink_(struct ctx *c, const struct field *f, double ox, double oy, dou
 			col(cr, c->L->pen);
 			cairo_mask_surface(cr, e->m, bx + e->x, by + e->y);
 			cairo_restore(cr);
+			outside_words(c, f, ox, oy, k, c->L->ink);
 			return;
 		}
 	}
@@ -418,6 +512,7 @@ static void ink_(struct ctx *c, const struct field *f, double ox, double oy, dou
 	col(cr, c->L->pen);
 	ink_paths(cr, f, ox, oy, k, neat, ag, NULL);
 	cairo_restore(cr);
+	outside_words(c, f, ox, oy, k, c->L->ink);
 }
 
 /* the top of a field's ink, as laid out */
@@ -1253,6 +1348,7 @@ static void title_ink(struct ctx *c, const struct field *f, double x, double y, 
 		cairo_push_group(cr);
 	col(cr, cl);
 	ink_paths(cr, f, x, y, k, neat, ag, pl);
+	outside_words(c, f, x, y, k, cl == c->L->pen ? c->L->ink : cl);
 	if (fade > 0) {
 		cairo_pattern_t *g = cairo_pop_group(cr), *m = cairo_pattern_create_linear(x1 - fade, 0, x1, 0);
 		cairo_pattern_add_color_stop_rgba(m, 0, 0, 0, 0, 1);
@@ -3388,6 +3484,7 @@ static void run_(struct ctx *c_)
 	cairo_t *cr = c.cr;
 	int paint = c.paint;
 	if (!paint) {
+		outside_layout(&c);
 		v->nf = 0;
 		v->nh = 0;
 		int how = 3;
