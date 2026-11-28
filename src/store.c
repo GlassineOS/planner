@@ -279,9 +279,20 @@ void field_remove_stroke(struct field *f, uint32_t k)
 		}
 }
 
+uint32_t field_fresh_k(const struct field *f)
+{
+	uint32_t top = f->ktop;
+	for (int i = 0; i < f->ns; i++)
+		if (f->s[i].k >= top)
+			top = f->s[i].k + 1;
+	return top + PL_K_AHEAD;
+}
+
 void field_add_stroke(struct field *f, uint32_t k, const struct pl_point *p, int n)
 {
 	field_changed(f);
+	if (k >= f->ktop)
+		f->ktop = k + 1;
 	field_remove_stroke(f, k);
 	struct pl_stroke *s = realloc(f->s, (f->ns + 1) * sizeof *s);
 	if (!s)

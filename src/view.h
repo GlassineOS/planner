@@ -254,6 +254,14 @@ uint32_t view_strike(const struct view *v, const struct pl_point *p, int n);
 const struct vfield *view_margin_at(const struct view *v, double x, double y);
 /* the event whose lane holds x, y (page coordinates) and the field it writes into there, else 0 */
 uint32_t view_lane_at(const struct view *v, double x, double y);
+/* A stroke the free time took whose pen-down lies in an event's lane, outside its title's
+ * field, or in the gap between two lanes (the nearest bracket's): that event's title's ink on
+ * the pixels it was written on (FR-018, board event.route), its points q in page coordinates.
+ * The title keeps it under a number of its own (*kept_as), never the free time's region's
+ * number for it, nor one its title's region gave or may still give: the two regions count
+ * apart. *gap: it came down in the gap. NULL: no event's */
+struct entry *view_lane_stroke(const struct view *v, struct store *s, const struct pl_point *q, int n, uint32_t *kept_as,
+			       bool *gap);
 /* the event whose bracket is nearest x, y (page coordinates) when x lies in the gap between
  * one lane's "]" and the next lane's "[" of a group at that y (the "[" at the same distance),
  * else 0 (board event.route) */

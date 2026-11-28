@@ -11,6 +11,7 @@
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,6 +90,7 @@ static struct {
 	bool refused;
 	struct vhit refused_close;
 	struct region *regions;
+	struct handback hb; /* restores still on their way to the service (regions.h) */
 	long long pen_up_ms; /* last pen-up (strokes), for the hold */
 	bool pen_down;
 	/* a tap: finger or pen */
@@ -284,48 +286,21 @@ static bool xs_page(const struct ghw_point *p, size_t n, double dx, double dy)
 	return true;
 }
 
-/* a stroke whose pen-down lies in an event's lane, outside its title's field: it belongs to
- * that event (FR-018), its title's ink on the pixels it was written on */
+/* a stroke the free time took whose pen-down lies in an event's lane, outside its title's
+ * field, or in the gap between two lanes: that event's title's ink where it was written
+ * (FR-018), under a number of its own (view_lane_stroke), and handed back to its region */
 static bool to_lane(uint32_t k, const struct pl_point *q, int n)
 {
-	uint32_t id = view_lane_at(&P.v, q[0].x, q[0].y);
-	struct entry *e = id ? store_get(&P.s, id) : NULL;
-	const struct vfield *t = e ? view_field_of(&P.v, id) : NULL;
-	if (!t)
+	uint32_t as;
+	bool gap;
+	struct entry *e = view_lane_stroke(&P.v, &P.s, q, n, &as, &gap);
+	if (!e)
 		return false;
-	struct pl_point *r = malloc(n * sizeof *r);
-	if (!r)
-		return false;
-	for (int i = 0; i < n; i++)
-		r[i] = (struct pl_point){ (float)(q[i].x - t->x), (float)(q[i].y - t->y), q[i].p, q[i].t };
-	field_add_stroke(&e->f, k, r, n);
-	free(r);
+	PL_TR("stroke %u of the free time in %s of event %u: its title's stroke %u", k, gap ? "the gap" : "the lane", e->id, as);
 	for (struct region *r2 = P.regions; r2; r2 = r2->next)
-		if (r2->entry == id && r2->f.sub == 0)
+		if (r2->entry == e->id && r2->f.sub == 0)
 			restore(r2, e);
-	note(id);
-	return true;
-}
-/* a stroke whose pen-down lies in the gap between two lanes: the nearest bracket's (FR-018) */
-static bool to_gap(uint32_t k, const struct pl_point *q, int n)
-{
-	uint32_t id = view_gap_at(&P.v, q[0].x, q[0].y);
-	struct entry *e = id ? store_get(&P.s, id) : NULL;
-	const struct vfield *t = e ? view_field_of(&P.v, id) : NULL;
-	if (!t)
-		return false;
-	PL_TR("stroke in the gap: event %u's", id);
-	struct pl_point *r = malloc(n * sizeof *r);
-	if (!r)
-		return false;
-	for (int i = 0; i < n; i++)
-		r[i] = (struct pl_point){ (float)(q[i].x - t->x), (float)(q[i].y - t->y), q[i].p, q[i].t };
-	field_add_stroke(&e->f, k, r, n);
-	free(r);
-	for (struct region *r2 = P.regions; r2; r2 = r2->next)
-		if (r2->entry == id && r2->f.sub == 0)
-			restore(r2, e);
-	note(id);
+	note(e->id);
 	return true;
 }
 static void free_relayout(void *ud)
@@ -363,19 +338,14 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 				delete_ask(id, true);
 				return;
 			}
+			/* also one in the gap between one lane's "]" and the next one's "[": the nearest
+			 * bracket's event's, its ink where it was written (board event.route); one in a
+			 * lane's empty space is free time below: it makes an event, which joins the group */
 			if (to_lane(k, P.xpt, P.nxs)) {
 				P.nxs = 0;
 				P.dirty = true;
 				relayout_later();
-				return;
-			}
-			/* its pen-down in the gap between one lane's "]" and the next one's "[": the nearest
-			 * bracket's event's, its ink where it was written (board event.route); one in a
-			 * lane's empty space is free time below: it makes an event, which joins the group */
-			if (to_gap(k, P.xpt, P.nxs)) {
-				P.nxs = 0;
-				P.dirty = true;
-				relayout_later();
+				wl_display_flush(P.dpy); /* the ink back to the service before the page is painted */
 				return;
 			}
 			P.nxs = 0;
@@ -394,6 +364,9 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 				if (r2->entry == x->id)
 					restore(r2, x); /* read anew: the stroke is its first writing */
 		}
+		/* the title's region to the compositor now, not after the page is painted: the next
+		 * letters come down in it, not in the free time */
+		wl_display_flush(P.dpy);
 		if (x)
 			save();
 		P.dirty = true;
@@ -423,6 +396,11 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 	if (!e)
 		return;
 	note(e->id); /* FR-024: kept at once */
+	if (handback_again(&P.hb, rg)) {
+		/* given to the service before a restore of its region reached it: gone there */
+		PL_TR("stroke %u of %s came before its restore went through: handed back again", k, rg->name);
+		restore(rg, e);
+	}
 	repaint_region(rg, p, n);
 	if (made)
 		relayout_later(); /* a new row to write in, after the pause */
@@ -463,6 +441,7 @@ static void on_value(void *d, struct ghw_region *r, uint32_t serial, const char 
 				buf[o++] = (float)w[i].path[j];
 		}
 	}
+	PL_TR("value of %s: %zu words, %zu gone", rg->name, nw, ngone);
 	if (field_value_same(&P.s, rg->entry, rg->f.sub, text, pw, pw ? (int)nw : 0, ngone, state, len)) {
 		/* nothing new (a restored region tells its value again): nothing to repaint */
 		PL_TR("value of %s unchanged", rg->name);
@@ -512,11 +491,22 @@ static bool covered(const struct vfield *f)
 	return view_covered(&P.v, f);
 }
 
-static void restore(struct region *rg, struct entry *e)
+static void hb_done(void *d, struct wl_callback *cb, uint32_t t)
+{
+	handback_back(&P.hb, (uint32_t)(uintptr_t)d);
+	wl_callback_destroy(cb);
+}
+static const struct wl_callback_listener hb_listener = { hb_done };
+
+/* the entry's ink back to its region; replaces what the region holds in the service, so a
+ * stroke already given to it there but not yet here is handed back again when it comes
+ * (handback, regions.h). A new region's first restore needs none: its rectangle follows */
+static void restore_(struct region *rg, struct entry *e, bool live)
 {
 	const struct field *f = entry_sub(e, rg->f.sub);
 	if (!f || (!f->ns && !f->value))
 		return;
+	PL_TR("restore %s: %d strokes", rg->name, f->ns);
 	struct ghw_stored_stroke *st = calloc(f->ns ? f->ns : 1, sizeof *st);
 	struct ghw_point **pts = calloc(f->ns ? f->ns : 1, sizeof *pts);
 	if (!st || !pts) {
@@ -537,6 +527,16 @@ static void restore(struct region *rg, struct entry *e)
 		free(pts[i]);
 	free(pts);
 	free(st);
+	if (live) {
+		struct wl_callback *cb = wl_display_sync(P.dpy);
+		if (cb)
+			wl_callback_add_listener(cb, &hb_listener, (void *)(uintptr_t)handback_sent(&P.hb, rg));
+		wl_display_flush(P.dpy);
+	}
+}
+static void restore(struct region *rg, struct entry *e)
+{
+	restore_(rg, e, true);
 }
 
 /* a new region for a field: what only a new one needs (the rest regions_sync sets) */
@@ -555,7 +555,7 @@ static struct ghw_region *region_make(void *ud, struct region *rg)
 	ghw_region_set_display(rg->r, (rg->display = regions_display(&P.s, rg)) ? GHW_DISPLAY_SET : GHW_DISPLAY_INK);
 	struct entry *e = rg->entry ? store_get(&P.s, rg->entry) : NULL;
 	if (e)
-		restore(rg, e);
+		restore_(rg, e, false);
 	return rg->r;
 }
 
@@ -591,6 +591,9 @@ static void layout(void)
 	view_layout_at(&P.v, &P.s, &P.L, scale_now());
 	double t1 = pl_trace ? pl_tr_now() : 0;
 	sync_regions();
+	/* the regions where their fields now lie before the page is painted: a stroke written
+	 * meanwhile goes to the field it is drawn on */
+	wl_display_flush(P.dpy);
 	PL_TR("layout %.1f ms (text %.1f ms, %d), regions %.1f ms, %d fields", t1 - t0, pl_tr_text_ms, pl_tr_text_n,
 	      pl_tr_now() - t1, P.v.nf);
 }
