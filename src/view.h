@@ -317,6 +317,10 @@ void view_pen_pause(struct view *v);
  * one lane's "]" and the next lane's "[" of a group at that y (the "[" at the same distance),
  * else 0 (board event.route) */
 uint32_t view_gap_at(const struct view *v, double x, double y);
+/* the pen moved dx across and dy down from its pen-down in the hour margin: a bracket being
+ * drawn (more than 12 px down and more down than twice across), unless it began near the title
+ * being written (board event.draw) */
+bool view_margin_line(double dx, double dy);
 /* a line drawn down the hour margin of free time f from page y0 to y1 (either way): the
  * event's minutes, from the half hour it began in to the half hour it reached, at least 30
  * (board event.draw) */

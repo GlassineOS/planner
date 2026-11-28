@@ -249,11 +249,12 @@ it says that it needs the handwriting service and why, and doesn't start.
     written takes every stroke whose pen-down lies near the strokes it took since the last
     pause, up to about a line above or below them or a word's gap before or after them,
     wherever that is: above the event's top (an ascender, a dot), below its end (a
-    descender), past its title's field, the time or the `]`, in the hour margin, the next
-    word on the line, and also in the field or the lane of the event above or below unless on
-    that event's own ink. Its ink stays where it was written. A block drawn there is still a
-    block, with an event of its own. Writing after the pause, or farther away, is new
-    writing: in free time it makes a new event;
+    descender), past its title's field, the time or the `]`, in the hour margin (there never
+    a bracket or a tap), the next word on the line, and also in the field or the lane of the
+    event above or below unless on that event's own ink. Its ink stays where it was
+    written. A block drawn there is still a block, with an event of its own. The writing
+    ends when the page settles, or at a tap or a drag. Writing after the pause, or farther
+    away, is new writing: in free time it makes a new event;
   - a finger on an event's title that moves more than 8 px moves the event, and one on the
     handle at the top or the bottom of its `[` moves that end, both in steps of 30 minutes
     and at least 30 minutes long. While moved, the brackets are dashed; while an end is

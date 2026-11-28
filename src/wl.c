@@ -116,6 +116,7 @@ static struct {
 	 * a stroke, to see the pause (PAUSE_MS) between it and the next */
 	uint32_t wr_t;
 	long long wr_ms;
+	bool wr_tool;         /* that stroke came by the tablet (outside the fields), not a region */
 	struct region *strike_rg; /* the title's region whose stroke struck it through: its reading waits */
 	/* the event the pen is in: its cluster's other brackets grey until BK_QUIET_MS after the
 	 * pen lifts or leaves; hover: the pen reports where it is before it touches */
@@ -308,22 +309,25 @@ static void free_relayout(void *ud)
 	layout();
 }
 
-/* the title being written (FR-018): its writing ends at the pen's pause, seen by the pen's own
- * time from the last stroke it took to this one's pen-down (t0; 0: by the planner's clock) */
-static void writing_pause(uint32_t t0)
+/* the title being written (FR-018): its writing ends at the pen's pause, from the last stroke
+ * it took to this one's pen-down (t0, 0: none; tool: it comes by the tablet), and when the page
+ * settles (the main loop) */
+static void writing_end(const char *why)
 {
 	if (!P.v.wr)
 		return;
-	bool paused = t0 && P.wr_t ? (int32_t)(t0 - P.wr_t) >= PAUSE_MS : now_ms() - P.wr_ms >= PAUSE_MS;
-	if (paused) {
-		PL_TR("the pen paused: event %u's title is written", P.v.wr);
-		view_pen_pause(&P.v);
-	}
+	PL_TR("%s: event %u's title is written", why, P.v.wr);
+	view_pen_pause(&P.v);
+}
+static void writing_pause(uint32_t t0, bool tool)
+{
+	if (P.v.wr && settle_paused(tool == P.wr_tool, t0, P.wr_t, now_ms(), P.wr_ms, PAUSE_MS))
+		writing_end("the pen paused");
 }
 /* a stroke was kept (its last point at pen time t): the writing, if any, goes on from it */
-static void writing_on(uint32_t t)
+static void writing_on(uint32_t t, bool tool)
 {
-	P.wr_t = t, P.wr_ms = now_ms();
+	P.wr_t = t, P.wr_ms = now_ms(), P.wr_tool = tool;
 }
 
 static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct ghw_point *p, size_t n)
@@ -343,7 +347,7 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 		P.dirty = true;
 		return;
 	}
-	writing_pause(p[0].time);
+	writing_pause(p[0].time, false);
 	if (rg->f.k == F_FREE) {
 		/* a block drawn in the free time: an event over that time, in 30-minute steps; a
 		 * stroke written there: an event at that time, the stroke its title's first ink, its
@@ -372,7 +376,7 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 		struct entry *x = view_free_pen(&P.v, &P.s, &f, k, q, (int)n, free_relayout, NULL, &o);
 		free(q);
 		if (x)
-			writing_on(p[n - 1].time);
+			writing_on(p[n - 1].time, false);
 		if (x && (o.how == VP_LANE || o.how == VP_GAP || o.how == VP_WRITING)) {
 			PL_TR("stroke %u of the free time in %s of event %u: its title's stroke %u", k,
 			      o.how == VP_GAP ? "the gap" : o.how == VP_LANE ? "the lane" : "the writing", x->id, o.k);
@@ -419,7 +423,7 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 	free(q);
 	if (!e)
 		return;
-	writing_on(p[n - 1].time);
+	writing_on(p[n - 1].time, false);
 	if (o.how == VP_WRITING) {
 		/* the title being written's, come down in this event's title: that region is given its
 		 * own ink back without it, the title being written its ink with it */
@@ -1511,7 +1515,6 @@ static double mpp_of(uint32_t id)
 
 static void finger_down(double x, double y)
 {
-	view_pen_pause(&P.v); /* the finger: no title is being written on */
 	P.tx = x, P.ty = y;
 	P.drag = 0;
 	P.ed_drag = 0;
@@ -1584,6 +1587,7 @@ static void finger_motion(double x, double y)
 	hold_move(&P.hold, x, y);
 	int mode = P.drag_mode == 1 ? 0 : P.drag_mode == 3 ? 1 : 2;
 	if (P.v.drag != P.drag && (fabs(x - P.tx) > HOLD_SLOP || fabs(y - P.ty) > HOLD_SLOP)) {
+		writing_end("an event dragged"); /* the event moves: no title is written on */
 		/* past the slop: a drag; moved, its brackets turn dashed, an end held, its serifs
 		 * thicken */
 		P.v.drag = P.drag, P.v.drag_end = mode;
@@ -1827,7 +1831,7 @@ static void tt_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t s)
 	P.xs_on = !P.v.tm && P.v.ov == OV_NONE && !P.v.ed && !in_field(down_x, down_y);
 	P.xs_timed = 0;
 	/* near the title being written: writing, never a bracket or a tap (FR-018) */
-	writing_pause(0);
+	writing_pause(0, true); /* its time comes with the frame: the planner's clock */
 	P.xs_join = P.xs_on && view_writing_at(&P.v, down_x, down_y + P.v.scroll);
 	const struct vfield *mf = P.xs_on && !P.xs_join ? view_margin_at(&P.v, down_x, down_y + P.v.scroll) : NULL;
 	P.draw_f = mf ? *mf : (struct vfield){ 0 };
@@ -1848,7 +1852,7 @@ static void out_stroke(void)
 		PL_TR("stroke outside the fields, %d points: nowhere", P.nxs);
 		return;
 	}
-	writing_on(P.xpt[P.nxs - 1].t);
+	writing_on(P.xpt[P.nxs - 1].t, true);
 	if (o.how == VP_WRITING) {
 		PL_TR("stroke outside the fields, %d points, near the writing of event %u: its title's stroke %u", P.nxs, x->id, o.k);
 		to_title(x);
@@ -1912,7 +1916,7 @@ static void tt_motion(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fi
 		xs_add(P.tool_x, P.tool_y);
 		/* down the margin, more down than across: a bracket being drawn */
 		double dy = fabs(P.tool_y - down_y), dx = fabs(P.tool_x - down_x);
-		if (P.draw_f.k == F_FREE && P.draw_f.mpp > 0 && (P.v.draw_on || (dy >= 12 && dy > 2 * dx)))
+		if (P.draw_f.k == F_FREE && P.draw_f.mpp > 0 && (P.v.draw_on || view_margin_line(dx, dy)))
 			draw_step();
 	}
 }
@@ -2336,6 +2340,11 @@ int main(int argc, char **argv)
 	watch_voice();
 
 	while (P.running && !stop) {
+		/* the page settles: the title being written is written (FR-018); its layout rewraps it */
+		if (P.v.wr && !P.pen_down && now_ms() - P.pen_up_ms >= PAUSE_MS) {
+			writing_end("the page settles");
+			P.dirty = true;
+		}
 		if (P.configured && settle_due(&P.st, P.pen_down, now_ms(), P.pen_up_ms, PAUSE_MS)) {
 			PL_TR("relayout after the pen's pause");
 			if (!P.refused)
@@ -2380,7 +2389,7 @@ int main(int argc, char **argv)
 		wl_display_flush(P.dpy);
 		struct pollfd fds[2] = { { wl_display_get_fd(P.dpy), POLLIN, 0 }, { P.ino, POLLIN, 0 } };
 		int timeout = -1;
-		if (P.st.asked) {
+		if (P.st.asked || P.v.wr) {
 			long long left = PAUSE_MS - (now_ms() - P.pen_up_ms);
 			timeout = left > 0 ? (int)left + 5 : 50;
 		}

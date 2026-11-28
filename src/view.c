@@ -1640,18 +1640,19 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 			lk_rule(c->cr, tx, yy[i] + fmin(hh[i], PL_ROW) - 1.5, fw, 1.5, L->ink, 2);
 		{
 			/* as written while the pen writes in it: from its lane's gap, so ink begun there shows;
-			 * ink written past its field (above the event's top, below its end, in the hour
-			 * margin, by the time) shows where it was written, and while the pen writes, also
-			 * past the field's end, up to its lane's "]" beside another event (FR-018) */
+			 * ink written above the event's top or left of its field (the hour margin) shows
+			 * where it was written; while its title is being written, also below and past the
+			 * field's end (the time, the "]"), up to its lane's "]" beside another event (FR-018) */
 			double cx0 = writing || !placed ? fmin(tx, sp[i] - BK_GAP + 2) : tx, cy0 = yy[i],
 			       cy1 = yy[i] + (rows || lane ? hh[i] : gh), cx1 = tx + fw;
 			double a0, b0, a1, b1;
 			ink_box(&x->f, &a0, &b0, &a1, &b1);
 			if (!placed && a1 > a0) {
 				cx0 = fmin(cx0, tx + a0 * k - 3), cy0 = fmin(cy0, yy[i] + b0 * k - 3);
-				cy1 = fmax(cy1, yy[i] + b1 * k + 3);
-				if (writing)
+				if (v->wr == x->id) { /* being written: before the page settles, never after */
+					cy1 = fmax(cy1, yy[i] + b1 * k + 3);
 					cx1 = lane || rows ? fmax(cx1, sp[i] + lw[i]) : fmax(cx1, tx + a1 * k + 3);
+				}
 			}
 			title_ink(c, &x->f, tx, placed ? ty : yy[i], k, placed ? &pl : NULL, L->pen, cx0, cy0, cx1, cy1,
 				  cut ? CUT_FADE : 0);
@@ -4418,6 +4419,12 @@ const struct vfield *view_margin_at(const struct view *v, double x, double y)
 			return f;
 	}
 	return NULL;
+}
+
+bool view_margin_line(double dx, double dy)
+{
+	dx = fabs(dx), dy = fabs(dy);
+	return dy >= 12 && dy > 2 * dx;
 }
 
 void view_margin_span(const struct vfield *f, double y0, double y1, int *start, int *end)
