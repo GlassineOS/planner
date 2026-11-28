@@ -1110,5 +1110,95 @@ int main(void)
 		}
 		store_free(&fs);
 	}
+	/* FR-018: a word written into the free time, its letters partly past the title's field (a
+	 * lane's stroke). The free time's region and the title's count their strokes apart: the
+	 * title's region goes on from the number handed back to it, so a lane stroke kept under
+	 * the free time's number takes the place of a letter the title's region gave. Every letter
+	 * stays, and the lane stroke's number is none the title's region gave or gives next */
+	{
+		struct store ls;
+		store_init(&ls, NULL);
+		struct view lv = { .per = period_of(P_DAY, today), .today = today, .W = 702, .H = 884, .hidden_kind = -1 };
+		view_layout(&lv, &ls, &L, cr);
+		const struct vfield *ff = NULL;
+		for (int i = 0; i < lv.nf; i++)
+			if (lv.f[i].k == F_FREE)
+				ff = &lv.f[i];
+		CHECK(ff != NULL);
+		if (ff) {
+			struct vfield f = *ff;
+			struct relay r = { &lv, &ls, &L, cr, 0 };
+			struct pl_point q[16];
+			double y = (14 * 60 + 10 - f.min0) / f.mpp;
+			/* the first letter: free time stroke 0 makes the event, its title is handed it */
+			int n = line_pts(q, 12, 60, y, 72, y + 14, 4);
+			bool kept;
+			struct entry *e = view_free_stroke(&lv, &ls, &f, 0, q, n, relay_out, &r, &kept);
+			CHECK(e && kept);
+			uint32_t id = e ? e->id : 0;
+			const struct vfield *t = id ? view_field_of(&lv, id) : NULL;
+			const struct vev *ve = id ? view_ev(&lv, id) : NULL;
+			CHECK(t && ve);
+			if (e && t && ve) {
+				/* letters 2 and 3 in the title's field: its region numbers them 1 and 2 */
+				uint32_t eid = id;
+				for (uint32_t k = 1; k <= 2; k++) {
+					n = line_pts(q, 12, (f.x + 60 + 16 * k) - t->x, (f.y + y) - t->y, (f.x + 72 + 16 * k) - t->x,
+						     (f.y + y + 14) - t->y, 4);
+					CHECK(field_stroke(&ls, &eid, 0, NULL, k, q, n) == e);
+				}
+				CHECK_INT(e->f.ns, 3);
+				/* letter 4 comes down past the title's field, in the event's lane (by the time):
+				 * the free time's region gives it its next number, 1 */
+				double lx = t->x + t->w + 4, ly = t->y + 6;
+				CHECK(lx < ve->spine + ve->w);
+				CHECK(view_field_at(&lv, lx, ly - lv.scroll) != t);
+				CHECK(view_lane_at(&lv, lx, ly) == id);
+				n = line_pts(q, 12, lx, ly, lx + 10, ly + 14, 4);
+				uint32_t as = 0;
+				bool gap = true;
+				CHECK(view_lane_stroke(&lv, &ls, q, n, &as, &gap) == e);
+				CHECK(!gap);
+				CHECK_INT(e->f.ns, 4); /* no letter lost */
+				int seen[3] = { 0 };
+				for (int i = 0; i < e->f.ns; i++)
+					if (e->f.s[i].k <= 2)
+						seen[e->f.s[i].k]++;
+				CHECK(seen[0] == 1 && seen[1] == 1 && seen[2] == 1);
+				/* its number: past the title's and past the next ones its region gives (3, 4,
+				 * ...: strokes still on their way to the planner) */
+				CHECK(as > 2 + 16);
+				/* a letter the title's region gave meanwhile keeps the lane stroke too */
+				n = line_pts(q, 12, 100, 6, 110, 20, 4);
+				CHECK(field_stroke(&ls, &eid, 0, NULL, 3, q, n) == e);
+				CHECK_INT(e->f.ns, 5);
+				/* another lane stroke: a number of its own again */
+				uint32_t as2 = 0;
+				n = line_pts(q, 12, lx, ly + 2, lx + 10, ly + 16, 4);
+				CHECK(view_lane_stroke(&lv, &ls, q, n, &as2, &gap) == e);
+				CHECK_INT(e->f.ns, 6);
+				CHECK(as2 != as && as2 > 3);
+			}
+			/* after a start: the free time's region counts from 0 again, the event's stored
+			 * title has a stroke 0; a lane stroke numbered 0 leaves it */
+			if (e) {
+				int ns = e->f.ns;
+				const struct vfield *t2 = view_field_of(&lv, id);
+				if (t2) {
+					double lx = t2->x + t2->w + 4, ly = t2->y + 8;
+					n = line_pts(q, 12, lx, ly, lx + 10, ly + 14, 4);
+					uint32_t as = 0;
+					bool gap;
+					CHECK(view_lane_stroke(&lv, &ls, q, n, &as, &gap) == e);
+					CHECK_INT(e->f.ns, ns + 1);
+					int zero = 0;
+					for (int i = 0; i < e->f.ns; i++)
+						zero += e->f.s[i].k == 0;
+					CHECK_INT(zero, 1);
+				}
+			}
+		}
+		store_free(&ls);
+	}
 	return t_done("view");
 }

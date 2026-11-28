@@ -3750,6 +3750,30 @@ struct entry *view_free_stroke(struct view *v, struct store *s, const struct vfi
 	return x;
 }
 
+struct entry *view_lane_stroke(const struct view *v, struct store *s, const struct pl_point *q, int n, uint32_t *kept_as,
+			       bool *gap)
+{
+	if (n <= 0)
+		return NULL;
+	uint32_t id = view_lane_at(v, q[0].x, q[0].y);
+	*gap = !id;
+	if (!id)
+		id = view_gap_at(v, q[0].x, q[0].y);
+	struct entry *e = id ? store_get(s, id) : NULL;
+	const struct vfield *t = e ? view_field_of(v, id) : NULL;
+	if (!t)
+		return NULL;
+	struct pl_point *r = malloc(n * sizeof *r);
+	if (!r)
+		return NULL;
+	for (int i = 0; i < n; i++)
+		r[i] = (struct pl_point){ (float)(q[i].x - t->x), (float)(q[i].y - t->y), q[i].p, q[i].t };
+	*kept_as = field_fresh_k(&e->f);
+	field_add_stroke(&e->f, *kept_as, r, n);
+	free(r);
+	return e;
+}
+
 /* ---- FR-001: without writing regions (board start.refused) ---- */
 
 void view_paint_refused(const struct look *L, cairo_t *cr, double W, double H, struct vhit *close)

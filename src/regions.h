@@ -24,6 +24,7 @@ struct region {
 	int layer, reading;   /* as last set (-1: not yet) */
 	int display;          /* as last set: 1 its words shown set in Autograph (-1: not yet) */
 	double guide, first;  /* as last set (guide -1: not yet) */
+	uint32_t hb;          /* the marker of the last restore that may still be on its way (0: none) */
 	struct region *next;
 };
 
@@ -56,5 +57,23 @@ int regions_display(const struct store *s, const struct region *rg);
 
 /* the regions after a layout of e->v (its fields): made, moved, set, or gone */
 void regions_sync(struct region **list, const struct region_env *e, const struct region_ops *ops);
+
+/* Handing a region's stored ink back (restore) replaces what the handwriting service holds
+ * for it. A stroke the compositor gave the region before the restore reached it, still on its
+ * way to the planner, is then gone in the service while the planner keeps it: its letter is
+ * missing from the reading. So each restore is followed by a round trip, its marker; a stroke
+ * that comes for the region before that marker has come back is handed back again, with the
+ * rest of the region's ink. One that comes after it reached the service after the restore. */
+struct handback {
+	uint32_t sent; /* the last restore's marker */
+	uint32_t back; /* the last marker that came back (they come back in order) */
+};
+/* a restore of rg was sent: its marker, to send a round trip with */
+uint32_t handback_sent(struct handback *h, struct region *rg);
+/* marker m came back: every restore sent before it reached the compositor */
+void handback_back(struct handback *h, uint32_t m);
+/* a stroke for rg came and was kept: true when a restore of rg may have reached the service
+ * after the stroke did (hand the region's ink back again) */
+bool handback_again(const struct handback *h, const struct region *rg);
 
 #endif

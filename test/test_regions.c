@@ -137,6 +137,145 @@ static const struct vhit *event_block(struct t *t, uint32_t id)
 	return NULL;
 }
 
+/* ---- the handback (FR-018, FR-024): the compositor, the service and the planner, in order ----
+ * A model of the wire: the compositor gives a stroke to a region and the service at pen-up,
+ * and sends it on to the planner; the planner's requests (a restore, a round trip) reach the
+ * compositor when it has handled what came before. The planner is busy (a page painted) while
+ * the person writes on: its events wait. */
+enum { HB_TITLE, HB_FREE };
+struct hb_ev { int what, region; uint32_t k; }; /* what: 0 a stroke, 1 a marker back */
+struct hb_req { int what; uint32_t ks[32]; int n; uint32_t m; }; /* what: 0 restore, 1 round trip */
+struct hb_wire {
+	uint32_t svc[32];       /* the title region's strokes in the service */
+	int nsvc;
+	uint32_t next[2];       /* each region's next number */
+	struct hb_ev ev[32];
+	int nev, ev0;
+	struct hb_req rq[32];
+	int nrq, rq0;
+	struct handback h;
+	struct region rg;       /* the title's region, as the planner has it */
+	struct field f;         /* the title's ink, as the planner keeps it */
+	int restores;
+	bool again;             /* the planner hands back again (false: as before the fix) */
+};
+static void hb_pen(struct hb_wire *w, int region)
+{
+	uint32_t k = w->next[region]++;
+	if (region == HB_TITLE)
+		w->svc[w->nsvc++] = k;
+	w->ev[w->nev++] = (struct hb_ev){ 0, region, k };
+}
+static void hb_restore(struct hb_wire *w)
+{
+	struct hb_req r = { 0 };
+	for (int i = 0; i < w->f.ns; i++)
+		r.ks[r.n++] = w->f.s[i].k;
+	w->rq[w->nrq++] = r;
+	w->rq[w->nrq++] = (struct hb_req){ .what = 1, .m = handback_sent(&w->h, &w->rg) };
+	w->restores++;
+}
+static void hb_compositor(struct hb_wire *w)
+{
+	for (; w->rq0 < w->nrq; w->rq0++) {
+		const struct hb_req *r = &w->rq[w->rq0];
+		if (r->what == 1) {
+			w->ev[w->nev++] = (struct hb_ev){ 1, 0, r->m };
+			continue;
+		}
+		w->nsvc = 0; /* restore: what the region holds is replaced */
+		uint32_t top = 0;
+		for (int i = 0; i < r->n; i++) {
+			w->svc[w->nsvc++] = r->ks[i];
+			top = r->ks[i] + 1 > top ? r->ks[i] + 1 : top;
+		}
+		if (top > w->next[HB_TITLE]) /* it numbers on above what it is handed */
+			w->next[HB_TITLE] = top;
+	}
+}
+/* the planner handles what came, as wl.c's on_stroke does */
+static void hb_planner(struct hb_wire *w)
+{
+	struct pl_point p[2] = { { 1, 1, 0.5f, 0 }, { 2, 2, 0.5f, 7 } };
+	for (; w->ev0 < w->nev; w->ev0++) {
+		const struct hb_ev *e = &w->ev[w->ev0];
+		if (e->what == 1)
+			handback_back(&w->h, e->k);
+		else if (e->region == HB_FREE) { /* a lane stroke: the title's, handed back */
+			field_add_stroke(&w->f, field_fresh_k(&w->f), p, 2);
+			hb_restore(w);
+		} else {
+			field_add_stroke(&w->f, e->k, p, 2);
+			if (w->again && handback_again(&w->h, &w->rg))
+				hb_restore(w);
+		}
+	}
+}
+/* the service holds what the planner keeps: every stroke once */
+static bool hb_same(const struct hb_wire *w)
+{
+	if (w->nsvc != w->f.ns)
+		return false;
+	for (int i = 0; i < w->f.ns; i++) {
+		int n = 0;
+		for (int j = 0; j < w->nsvc; j++)
+			n += w->svc[j] == w->f.s[i].k;
+		if (n != 1)
+			return false;
+	}
+	return true;
+}
+static void hb_run(bool again, bool title_first, bool late, int *restores, bool *same)
+{
+	struct hb_wire w = { .again = again };
+	/* the title's first letter, there in both */
+	hb_pen(&w, HB_TITLE);
+	hb_planner(&w);
+	hb_compositor(&w);
+	hb_planner(&w);
+	/* a letter in the lane past the title's field, then the next in the title, written while
+	 * the planner paints: both wait for it */
+	if (title_first)
+		hb_pen(&w, HB_TITLE);
+	hb_pen(&w, HB_FREE);
+	if (!title_first && !late)
+		hb_pen(&w, HB_TITLE);
+	hb_planner(&w); /* handles the lane stroke: a restore on its way */
+	if (late) {
+		hb_compositor(&w); /* the restore reached it before the next letter's pen-up */
+		hb_pen(&w, HB_TITLE);
+	}
+	for (int i = 0; i < 4; i++) {
+		hb_compositor(&w);
+		hb_planner(&w);
+	}
+	*restores = w.restores;
+	*same = hb_same(&w) && w.f.ns == 3;
+	field_free(&w.f);
+}
+
+static void test_handback(void)
+{
+	int n;
+	bool same;
+	/* the letter after the lane stroke reached the service before the restore did: as
+	 * before, the service's reading lost it */
+	hb_run(false, false, false, &n, &same);
+	CHECK(!same);
+	/* handed back again: the service has every letter */
+	hb_run(true, false, false, &n, &same);
+	CHECK(same);
+	CHECK_INT(n, 2);
+	/* the letter came after the restore reached the service: once is enough */
+	hb_run(true, false, true, &n, &same);
+	CHECK(same);
+	CHECK_INT(n, 1);
+	/* the letter in the title before the lane stroke: the planner had it when it handed back */
+	hb_run(true, true, false, &n, &same);
+	CHECK(same);
+	CHECK_INT(n, 1);
+}
+
 int main(void)
 {
 	setenv("GLASSINE_PLANNER_TODAY", SAMPLE_TODAY, 1);
@@ -316,5 +455,6 @@ int main(void)
 	cairo_destroy(t.cr);
 	cairo_surface_destroy(ms);
 	store_free(&t.s);
+	test_handback();
 	return t_done("regions");
 }
