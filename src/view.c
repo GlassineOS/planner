@@ -3191,7 +3191,7 @@ static void usage(struct ctx *c, const struct tmpl *t, enum pkind k, char *o, si
 	for (int i = 0; i < s->n + s->nc && ns < 4096; i++) {
 		struct period p;
 		if (i < s->n) {
-			if (s->e[i]->per.kind != k)
+			if (s->e[i]->per.kind != k || !store_shown(s, s->e[i]))
 				continue;
 			p = s->e[i]->per;
 		} else {
@@ -4638,7 +4638,7 @@ static void event_page(struct ctx *c)
 			int on = -1;
 			for (int i = 0; i < c->s->ncal && v->npg_cal < 8; i++) {
 				const struct pl_cal *k = &c->s->cals[i];
-				if (k->ro || !(k->kinds & CK_EVENT))
+				if (k != cal && (k->ro || k->hidden || !(k->kinds & CK_EVENT)))
 					continue;
 				if (k == cal)
 					on = v->npg_cal;
@@ -4667,8 +4667,15 @@ static void event_page(struct ctx *c)
 		for (int i = 0; i < 5; i++)
 			if (VIEW_REMIND_MIN[i] == e->remind)
 				ri = i;
+		char rt[32];
+		int r = e->remind;
+		if (r >= 0 && VIEW_REMIND_MIN[ri] != r) /* not one of the choices: as it is */
+			snprintf(rt, sizeof rt, r % 1440 == 0 ? "%d day%s" : r % 60 == 0 ? "%d h%s" : "%d min%s",
+				 r % 1440 == 0 ? r / 1440 : r % 60 == 0 ? r / 60 : r, r % 1440 == 0 && r != 1440 ? "s" : "");
+		else
+			snprintf(rt, sizeof rt, "%s", REMIND[ri]);
 		pg_key(c, "Remind", kx, y + 6 + 16);
-		y += 6 + pg_fixed(c, REMIND[ri], NULL, vx, y + 6, vw) + 12;
+		y += 6 + pg_fixed(c, rt, NULL, vx, y + 6, vw) + 12;
 	} else {
 	/* Where, Notes, With (the participants): written */
 	pg_key(c, "Where", kx, y + 6 + 16);

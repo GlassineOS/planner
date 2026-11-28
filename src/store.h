@@ -384,6 +384,9 @@ const struct pl_cal *store_cal_of(const struct store *s, const struct entry *x);
 /* the kind of calendar an entry of kind k goes in (CK_*), and the default one's href */
 int store_cal_kind(enum ekind k);
 const char *store_cal_default(const struct store *s, enum ekind k);
+/* where a new entry of kind k goes: its default, unless that is hidden here or read-only (then
+ * the first shown, writable calendar that takes it) */
+const char *store_cal_new(const struct store *s, enum ekind k);
 /* an entry of a read-only calendar (FR-020): nothing in it can change */
 bool store_read_only(const struct store *s, const struct entry *x);
 /* shown in the views: its calendar not hidden here (FR-004) */

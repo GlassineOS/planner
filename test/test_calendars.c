@@ -137,6 +137,41 @@ int main(void)
 	CHECK_STR(also, "Link · Attachment · 2 more reminders · Status");
 	store_also(ev, also, sizeof also);
 	CHECK_STR(also, "");
+	/* its Remind changed here: the other two kept, written and listed as before */
+	m->remind = 60;
+	store_also(m, also, sizeof also);
+	CHECK_STR(also, "Link · Attachment · 2 more reminders · Status");
+	char *ics = store_ics(&s);
+	int nal = 0;
+	for (const char *q = ics; q && (q = strstr(q, "BEGIN:VALARM")); q++)
+		nal++;
+	CHECK_INT(nal, 3);
+	CHECK(ics && strstr(ics, "TRIGGER:-PT1H") && strstr(ics, "TRIGGER:-P1D") && !strstr(ics, "TRIGGER:-PT15M"));
+	free(ics);
+
+	/* a read-only entry: nothing typed into it, not moved to another day */
+	if (ho) {
+		uint32_t hid = ho->id;
+		CHECK(field_typed(&s, &hid, 0, NULL, "changed") == NULL);
+		CHECK_STR(ho->f.value, "Spring holiday");
+		CHECK(!store_move(&s, ho->id, d11 + 1));
+		CHECK(!field_value(&s, &hid, 0, "changed", NULL, 0, NULL, 0, NULL, 0));
+		CHECK_STR(ho->f.value, "Spring holiday");
+	}
+	/* the same UID in another calendar is another entry: a move leaves it where it is */
+	n0 = s.n;
+	CHECK(store_parse_ics(&s, HOLIDAY));
+	in_cal(&s, "/me/calendar/", n0);
+	struct entry *mine = s.n > n0 ? s.e[n0] : NULL;
+	CHECK(mine && store_cal_move(&s, mine->id, "/me/team-1/"));
+	CHECK(ho && !strcmp(ho->cal, "/me/holidays-2/"));
+	/* the to-do default hidden here: a new to-do goes to a shown calendar that takes it */
+	store_cal_show(&s, "/me/calendar/", false);
+	struct entry *t2 = store_add(&s, E_TODO, period_of(P_DAY, d11));
+	CHECK(t2 && !strcmp(t2->cal, "/me/team-1/"));
+	store_cal_show(&s, "/me/calendar/", true);
+	t2 = store_add(&s, E_TODO, period_of(P_DAY, d11));
+	CHECK(t2 && !strcmp(t2->cal, "/me/calendar/"));
 
 	store_free(&s);
 	char cmd[96];

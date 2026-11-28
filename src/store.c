@@ -589,6 +589,19 @@ const char *store_cal_default(const struct store *s, enum ekind k)
 	return s->cdef[ck == CK_EVENT ? 0 : ck == CK_TODO ? 1 : 2];
 }
 
+const char *store_cal_new(const struct store *s, enum ekind k)
+{
+	const char *d = store_cal_default(s, k);
+	const struct pl_cal *c = store_cal(s, d);
+	int ck = store_cal_kind(k);
+	if (!s->ncal || (c && !c->ro && !c->hidden && (c->kinds & ck)))
+		return d;
+	for (int i = 0; i < s->ncal; i++) /* the default hidden here or read-only: the first that takes it */
+		if (!s->cals[i].ro && !s->cals[i].hidden && (s->cals[i].kinds & ck))
+			return s->cals[i].href;
+	return d;
+}
+
 bool store_read_only(const struct store *s, const struct entry *x)
 {
 	const struct pl_cal *c = store_cal_of(s, x);
@@ -628,13 +641,19 @@ bool store_cal_move(struct store *s, uint32_t id, const char *href)
 	if (!x || !to || to->ro || !(to->kinds & store_cal_kind(x->kind)) || store_read_only(s, x))
 		return false;
 	struct entry *m = store_series_root(s, x); /* a repeating event moves as a whole series */
-	char uid[PL_UID];
+	if (!m->uid[0]) { /* no UID: it alone */
+		snprintf(x->cal, sizeof x->cal, "%s", href);
+		return true;
+	}
+	/* the series in the calendar it is in (the same UID in another calendar is another one) */
+	char uid[PL_UID], from[PL_HREF];
 	snprintf(uid, sizeof uid, "%s", m->uid);
+	snprintf(from, sizeof from, "%s", m->cal);
 	for (int i = 0; i < s->n; i++)
-		if (!strcmp(s->e[i]->uid, uid))
+		if (!strcmp(s->e[i]->uid, uid) && !strcmp(s->e[i]->cal, from))
 			snprintf(s->e[i]->cal, sizeof s->e[i]->cal, "%s", href);
 	for (int i = 0; i < s->nph; i++)
-		if (!strcmp(s->ph[i]->uid, uid))
+		if (!strcmp(s->ph[i]->uid, uid) && !strcmp(s->ph[i]->cal, from))
 			snprintf(s->ph[i]->cal, sizeof s->ph[i]->cal, "%s", href);
 	return true;
 }
@@ -648,7 +667,7 @@ struct entry *store_add(struct store *s, enum ekind k, struct period per)
 	x->per = per;
 	x->age = (long long)time(NULL);
 	x->remind = -1;
-	snprintf(x->cal, sizeof x->cal, "%s", store_cal_default(s, k)); /* FR-002 */
+	snprintf(x->cal, sizeof x->cal, "%s", store_cal_new(s, k)); /* FR-002 */
 	static unsigned salt;
 	snprintf(x->uid, sizeof x->uid, "%llx-%x-%x@planner.glassine", (long long)time(NULL), (unsigned)getpid() & 0xffff,
 		 ++salt * 2654435761u ^ x->id);
@@ -819,6 +838,8 @@ struct entry *field_stroke(struct store *s, uint32_t *entry, int sub, const stru
 			   const struct pl_point *p, int n)
 {
 	struct entry *e = *entry ? store_get(s, *entry) : NULL;
+	if (e && store_read_only(s, e))
+		return NULL;
 	if (!e) {
 		if (sub || !mk || mk->kind >= E_NKINDS)
 			return NULL;
@@ -868,7 +889,7 @@ bool field_value(struct store *s, uint32_t *entry, int sub, const char *text, co
 {
 	struct entry *e = *entry ? store_get(s, *entry) : NULL;
 	struct field *f = entry_sub(e, sub);
-	if (!f)
+	if (!f || store_read_only(s, e))
 		return false;
 	/* a field whose text came from elsewhere, handed to a new region without ink or a saved
 	 * state: the region reads nothing until it is given the text (wl.c), and that empty value
@@ -892,6 +913,8 @@ bool field_value(struct store *s, uint32_t *entry, int sub, const char *text, co
 struct entry *field_typed(struct store *s, uint32_t *entry, int sub, const struct fmake *mk, const char *text)
 {
 	struct entry *e = *entry ? store_get(s, *entry) : NULL;
+	if (e && store_read_only(s, e))
+		return NULL;
 	if (!e) {
 		if (sub || !mk || mk->kind >= E_NKINDS || !text || !*text)
 			return NULL;
@@ -972,7 +995,7 @@ void store_unchoose(struct store *s, int i)
 bool store_move(struct store *s, uint32_t id, int day)
 {
 	struct entry *e = store_get(s, id);
-	if (!e || e->kind == E_MARK)
+	if (!e || e->kind == E_MARK || store_read_only(s, e))
 		return false;
 	struct period p = period_of(e->per.kind, day);
 	if (period_eq(p, e->per))
@@ -1158,6 +1181,18 @@ static const char *kept(const struct entry *x, int g)
 	}
 }
 
+/* an event's alarms past the one its Remind was read from */
+static const char *alarms_more(const struct entry *x)
+{
+	const struct keep *k = x->keep;
+	const char *g = k ? k->g[K_ALARM] : NULL;
+	if (!g || k->remind < 0)
+		return g;
+	const char *e = strstr(g, "END:VALARM");
+	e = e ? strchr(e, '\n') : NULL;
+	return e ? e + 1 : NULL;
+}
+
 static int count_lines(const char *t, const char *name)
 {
 	int n = 0;
@@ -1207,9 +1242,13 @@ void store_also(const struct entry *x, char *o, size_t n)
 			snprintf(o + strlen(o), n - strlen(o), "%s%s", *o ? " · " : "", c > 1 ? P[i].more : P[i].one);
 	}
 	free(own);
-	int al = k->g[K_ALARM] ? count_lines(k->g[K_ALARM], "BEGIN") : 0;
-	if (al > 1) /* the first is its Remind */
-		snprintf(o + strlen(o), n - strlen(o), "%s%d more reminder%s", *o ? " · " : "", al - 1, al > 2 ? "s" : "");
+	/* the ones besides its Remind, as they are written */
+	const char *more = x->kind != E_EVENT ? k->g[K_ALARM] : kept(x, K_ALARM) ? kept(x, K_ALARM) : alarms_more(x);
+	int al = more ? count_lines(more, "BEGIN") : 0;
+	if (more && more == k->g[K_ALARM] && k->remind >= 0 && x->kind == E_EVENT)
+		al--; /* the first is its Remind */
+	if (al > 0)
+		snprintf(o + strlen(o), n - strlen(o), "%s%d more reminder%s", *o ? " · " : "", al, al > 1 ? "s" : "");
 	if (x->kind == E_EVENT && k->g[K_STATUS] && !strstr(k->g[K_STATUS], "CANCELLED"))
 		snprintf(o + strlen(o), n - strlen(o), "%sStatus", *o ? " · " : "");
 }
@@ -1742,6 +1781,8 @@ static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 			line(b, "TRIGGER", v);
 			line(b, "END", "VALARM");
 		}
+		if (!kept(x, K_ALARM))
+			lines_out(b, alarms_more(x)); /* the others, as they came (FR-011) */
 	} else if (kept(x, K_ALARM))
 		lines_out(b, kept(x, K_ALARM));
 	series_ics(s, b, x);
