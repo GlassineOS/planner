@@ -1551,7 +1551,7 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 		double r, bt, gh = hh[i], k = 1, fh = hh[i], ty = yy[i];
 		bool cut = false, grown = false;
 		struct rw_place pl = { 0 };
-		bool placed = false, writing = v->focus == x->id, moved = v->drag == x->id && !v->drag_end, show_when = !narrow;
+		bool placed = false, writing = v->focus == x->id || v->wr == x->id, moved = v->drag == x->id && !v->drag_end, show_when = !narrow;
 		field_extent(&x->f, &r, &bt);
 		double needw = r + 4, needh = bt + 4;
 		if (rows) {
@@ -1639,9 +1639,21 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 		if (field_empty(&x->f) && c->paint) /* a new event: a dotted line where its title goes */
 			lk_rule(c->cr, tx, yy[i] + fmin(hh[i], PL_ROW) - 1.5, fw, 1.5, L->ink, 2);
 		{
-			/* as written while the pen writes in it: from its lane's gap, so ink begun there shows */
-			double cx0 = writing || !placed ? fmin(tx, sp[i] - BK_GAP + 2) : tx, cy1 = yy[i] + (rows || lane ? hh[i] : gh);
-			title_ink(c, &x->f, tx, placed ? ty : yy[i], k, placed ? &pl : NULL, L->pen, cx0, yy[i], tx + fw, cy1,
+			/* as written while the pen writes in it: from its lane's gap, so ink begun there shows;
+			 * ink written past its field (above the event's top, below its end, in the hour
+			 * margin, by the time) shows where it was written, and while the pen writes, also
+			 * past the field's end, up to its lane's "]" beside another event (FR-018) */
+			double cx0 = writing || !placed ? fmin(tx, sp[i] - BK_GAP + 2) : tx, cy0 = yy[i],
+			       cy1 = yy[i] + (rows || lane ? hh[i] : gh), cx1 = tx + fw;
+			double a0, b0, a1, b1;
+			ink_box(&x->f, &a0, &b0, &a1, &b1);
+			if (!placed && a1 > a0) {
+				cx0 = fmin(cx0, tx + a0 * k - 3), cy0 = fmin(cy0, yy[i] + b0 * k - 3);
+				cy1 = fmax(cy1, yy[i] + b1 * k + 3);
+				if (writing)
+					cx1 = lane || rows ? fmax(cx1, sp[i] + lw[i]) : fmax(cx1, tx + a1 * k + 3);
+			}
+			title_ink(c, &x->f, tx, placed ? ty : yy[i], k, placed ? &pl : NULL, L->pen, cx0, cy0, cx1, cy1,
 				  cut ? CUT_FADE : 0);
 		}
 		if (c->evb && (*c->nevb) < V_EVS) {
@@ -3750,18 +3762,14 @@ struct entry *view_free_stroke(struct view *v, struct store *s, const struct vfi
 	return x;
 }
 
-struct entry *view_lane_stroke(const struct view *v, struct store *s, const struct pl_point *q, int n, uint32_t *kept_as,
-			       bool *gap)
+/* the stroke q (page coordinates) kept in event id's title on the pixels it was written on,
+ * under a number of its own (view_lane_stroke) */
+static struct entry *keep_in_title(const struct view *v, struct store *s, uint32_t id, const struct pl_point *q, int n,
+				   uint32_t *kept_as)
 {
-	if (n <= 0)
-		return NULL;
-	uint32_t id = view_lane_at(v, q[0].x, q[0].y);
-	*gap = !id;
-	if (!id)
-		id = view_gap_at(v, q[0].x, q[0].y);
 	struct entry *e = id ? store_get(s, id) : NULL;
 	const struct vfield *t = e ? view_field_of(v, id) : NULL;
-	if (!t)
+	if (!t || n <= 0)
 		return NULL;
 	struct pl_point *r = malloc(n * sizeof *r);
 	if (!r)
@@ -3774,13 +3782,101 @@ struct entry *view_lane_stroke(const struct view *v, struct store *s, const stru
 	return e;
 }
 
+struct entry *view_lane_stroke(const struct view *v, struct store *s, const struct pl_point *q, int n, uint32_t *kept_as,
+			       bool *gap)
+{
+	if (n <= 0)
+		return NULL;
+	uint32_t id = view_lane_at(v, q[0].x, q[0].y);
+	*gap = !id;
+	if (!id)
+		id = view_gap_at(v, q[0].x, q[0].y);
+	return keep_in_title(v, s, id, q, n, kept_as);
+}
+
+/* ---- the title being written (FR-018) ----
+ * The writing near the strokes an event's title took since the pen last paused is its: a
+ * stroke whose pen-down lies up to about a line above or below them (an ascender above the
+ * event's top, an i's dot, a descender below its bottom, the next line), or up to a word's gap
+ * before or after them (the next letter past its field, the time or the "]", the next word),
+ * whichever region took it, or none (the hour margin) */
+#define WR_LINE INK_SIZE             /* above and below: a written line (the letters' own height, when taller, */
+#define WR_LINE_MAX (1.5 * INK_SIZE) /* up to this) */
+#define WR_GAP (2.5 * INK_SIZE)      /* before and after: a word's gap, and more */
+
+/* a stroke (page coordinates) kept in event id's title (0: in none): the writing goes on there */
+static void wrote(struct view *v, uint32_t id, const struct pl_point *q, int n)
+{
+	if (!id || n <= 0) {
+		v->wr = 0;
+		return;
+	}
+	double x0 = q[0].x, y0 = q[0].y, x1 = q[0].x, y1 = q[0].y;
+	for (int i = 1; i < n; i++)
+		x0 = fmin(x0, q[i].x), y0 = fmin(y0, q[i].y), x1 = fmax(x1, q[i].x), y1 = fmax(y1, q[i].y);
+	if (v->wr == id) {
+		x0 = fmin(x0, v->wr_box[0]), y0 = fmin(y0, v->wr_box[1]);
+		x1 = fmax(x1, v->wr_box[2]), y1 = fmax(y1, v->wr_box[3]);
+	}
+	v->wr = id;
+	v->wr_box[0] = x0, v->wr_box[1] = y0, v->wr_box[2] = x1, v->wr_box[3] = y1;
+}
+
+void view_pen_pause(struct view *v)
+{
+	v->wr = 0;
+}
+
+uint32_t view_writing_at(const struct view *v, double x, double y)
+{
+	if (!v->wr || v->ov != OV_NONE || v->tm || v->ed || !view_ev(v, v->wr) || !view_field_of(v, v->wr))
+		return 0;
+	const double *b = v->wr_box;
+	double line = fmin(WR_LINE_MAX, fmax(WR_LINE, 0.75 * (b[3] - b[1])));
+	if (x < b[0] - WR_GAP || x > b[2] + WR_GAP || y < b[1] - line || y > b[3] + line)
+		return 0;
+	return v->wr;
+}
+
+/* the points q of field f in page coordinates (NULL: no memory) */
+static struct pl_point *on_page(const struct vfield *f, const struct pl_point *q, int n)
+{
+	struct pl_point *pg = malloc((n > 0 ? n : 1) * sizeof *pg);
+	if (pg)
+		for (int i = 0; i < n; i++)
+			pg[i] = (struct pl_point){ (float)(q[i].x + f->x), (float)(q[i].y + f->y), q[i].p, q[i].t };
+	return pg;
+}
+
 struct entry *view_field_pen(struct view *v, struct store *s, const struct vfield *f, uint32_t *entry,
 			     const struct fmake *mk, uint32_t k, const struct pl_point *q, int n, struct vpen_out *o)
 {
 	*o = (struct vpen_out){ VP_NONE, 0 };
-	struct entry *e = field_stroke(s, entry, f->sub, mk, k, q, n);
-	if (e)
+	if (n <= 0)
+		return NULL;
+	struct pl_point *pg = on_page(f, q, n);
+	if (!pg)
+		return NULL;
+	struct entry *own = *entry ? store_get(s, *entry) : NULL;
+	bool title = own && own->kind == E_EVENT && f->k == F_ENTRY && f->sub == 0;
+	uint32_t w = title && *entry != v->wr ? view_writing_at(v, pg[0].x, pg[0].y) : 0;
+	if (w) {
+		/* not on its own title's ink: an ascender or a dot of the title being written that
+		 * came down in the field of the event above it or below */
+		const struct vev *ve = view_ev(v, *entry);
+		if (ve && ve->ink[2] > 0 && pg[0].x >= ve->ink[0] - 4 && pg[0].x <= ve->ink[0] + ve->ink[2] + 4 &&
+		    pg[0].y >= ve->ink[1] - 4 && pg[0].y <= ve->ink[1] + ve->ink[3] + 4)
+			w = 0;
+	}
+	struct entry *e = w ? keep_in_title(v, s, w, pg, n, &o->k) : NULL;
+	if (e) {
+		o->how = VP_WRITING;
+		wrote(v, w, pg, n);
+	} else if ((e = field_stroke(s, entry, f->sub, mk, k, q, n))) {
 		*o = (struct vpen_out){ VP_FIELD, k };
+		wrote(v, e->kind == E_EVENT && f->k == F_ENTRY && f->sub == 0 ? e->id : 0, pg, n);
+	}
+	free(pg);
 	return e;
 }
 
@@ -3791,25 +3887,31 @@ struct entry *view_free_pen(struct view *v, struct store *s, const struct vfield
 	if (n <= 0)
 		return NULL;
 	struct vfield ff = *f; /* the view's fields are laid out again when an event is made */
+	struct pl_point *pg = on_page(&ff, q, n);
+	if (!pg)
+		return NULL;
+	struct entry *e = NULL;
 	if (v->ov == OV_NONE) {
-		struct pl_point *pg = malloc(n * sizeof *pg);
-		if (!pg)
-			return NULL;
-		for (int i = 0; i < n; i++)
-			pg[i] = (struct pl_point){ (float)(q[i].x + ff.x), (float)(q[i].y + ff.y), q[i].p, q[i].t };
+		/* a block makes its own event, wherever it is drawn */
+		int st, en;
+		uint32_t w = view_free_block(&ff, q, n, &st, &en) ? 0 : view_writing_at(v, pg[0].x, pg[0].y);
 		bool gap;
-		uint32_t as;
-		struct entry *e = view_lane_stroke(v, s, pg, n, &as, &gap);
-		free(pg);
+		if (w && (e = keep_in_title(v, s, w, pg, n, &o->k)))
+			o->how = VP_WRITING;
+		else if ((e = view_lane_stroke(v, s, pg, n, &o->k, &gap)))
+			o->how = gap ? VP_GAP : VP_LANE;
 		if (e) {
-			*o = (struct vpen_out){ gap ? VP_GAP : VP_LANE, as };
+			wrote(v, e->id, pg, n);
+			free(pg);
 			return e;
 		}
 	}
 	bool kept;
-	struct entry *e = view_free_stroke(v, s, &ff, k, q, n, relayout, ud, &kept);
+	e = view_free_stroke(v, s, &ff, k, q, n, relayout, ud, &kept);
 	if (e)
 		*o = (struct vpen_out){ kept ? VP_NEW : VP_BLOCK, k };
+	wrote(v, e && kept ? e->id : 0, pg, n);
+	free(pg);
 	return e;
 }
 
@@ -3817,11 +3919,32 @@ struct entry *view_out_pen(struct view *v, struct store *s, const struct pl_poin
 			   void *ud, struct vpen_out *o)
 {
 	*o = (struct vpen_out){ VP_NONE, 0 };
-	return NULL;
-}
-
-void view_pen_pause(struct view *v)
-{
+	if (n <= 0 || v->ov != OV_NONE || v->tm || v->ed)
+		return NULL;
+	uint32_t w = view_writing_at(v, q[0].x, q[0].y);
+	struct entry *e = w ? keep_in_title(v, s, w, q, n, &o->k) : NULL;
+	if (e) {
+		o->how = VP_WRITING;
+		wrote(v, w, q, n);
+		return e;
+	}
+	/* begun in an agenda's hour margin: writing there is writing in its free time */
+	const struct vfield *m = view_margin_at(v, q[0].x, q[0].y);
+	if (!m)
+		return NULL;
+	struct vfield ff = *m;
+	struct pl_point *r = malloc(n * sizeof *r);
+	if (!r)
+		return NULL;
+	for (int i = 0; i < n; i++)
+		r[i] = (struct pl_point){ (float)(q[i].x - ff.x), (float)(q[i].y - ff.y), q[i].p, q[i].t };
+	bool kept;
+	e = view_free_stroke(v, s, &ff, 0, r, n, relayout, ud, &kept);
+	free(r);
+	if (e)
+		*o = (struct vpen_out){ kept ? VP_NEW : VP_BLOCK, 0 };
+	wrote(v, e && kept ? e->id : 0, q, n);
+	return e;
 }
 
 /* ---- FR-001: without writing regions (board start.refused) ---- */
