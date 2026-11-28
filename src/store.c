@@ -564,6 +564,7 @@ static long long x_dur(const struct entry *x);
 static long long x_start(const struct entry *x);
 static int todo_delta(const struct entry *m);
 static void base_snapshot(struct entry *x);
+static bool exc_own(struct store *s, struct entry *m);
 static void rule_sync(struct entry *x);
 static void ev_local(struct store *s, struct entry *x);
 static void ev_sync(struct store *s, struct entry *x);
@@ -2465,9 +2466,10 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 	if (!m)
 		return id;
 	int pi = ph_index(s, id);
+	bool dirty = pi >= 0 && ph_dirty(x); /* before ev_sync takes its new times as its own */
 	ev_sync(s, x);
 	if (scope == SCOPE_THIS) {
-		if (pi >= 0 && ph_dirty(x))
+		if (dirty)
 			x = ph_promote(s, pi);
 		if (x && x->has_rid)
 			base_snapshot(x); /* answered: a later change is measured from here */
@@ -2604,6 +2606,25 @@ out:
 	for (int i = 0; i < EF_N; i++)
 		free(old[i]);
 	return t ? t->id : 0;
+}
+
+bool store_scope_revert(struct store *s, uint32_t id)
+{
+	struct entry *x = store_get(s, id);
+	struct entry *m = x && x->has_rid ? store_series_of(s, x, NULL) : NULL;
+	if (!m || ph_index(s, id) >= 0)
+		return false;
+	ev_sync(s, x);
+	if (x_start(x) != x->rid || x_dur(x) != x_dur(m) || x->done || exc_own(s, x))
+		return false;
+	for (int k = 0; k < EF_N; k++) { /* its ink too: only the words were compared */
+		struct field *a = entry_sub(x, k), *b = entry_sub(m, k);
+		if (a && b && a->ns != b->ns)
+			return false;
+	}
+	entry_remove(s, x);
+	ph_drop(s, m->id, true);
+	return true;
 }
 
 bool store_scope_delete(struct store *s, uint32_t id, int scope)

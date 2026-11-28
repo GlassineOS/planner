@@ -513,6 +513,32 @@ int main(void)
 				CHECK(l[i] != l[j]);
 		store_free(&s);
 
+		/* a drag answered This event, nothing kept before: written as its exception */
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Desktop//EN\r\n"
+					 "BEGIN:VEVENT\r\nUID:drag@desktop.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "DTSTART:20270104T090000\r\nDTEND:20270104T100000\r\nRRULE:FREQ=WEEKLY\r\n"
+					 "SUMMARY:yoga\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"));
+		o = occ(&s, D(2027, 1, 11), "yoga");
+		o->start += 60, o->end += 60;
+		store_scope_change(&s, o->id, SCOPE_THIS);
+		t = store_ics(&s), u = unfold(t);
+		CHECK_INT(count(u, "RECURRENCE-ID:"), 1);
+		free(t), free(u);
+		/* kept while the card was open, then a tap outside: no exception left */
+		o = occ(&s, D(2027, 1, 18), "yoga");
+		o->start += 60, o->end += 60;
+		CHECK(store_note(&s, o->id));
+		o->start -= 60, o->end -= 60;
+		CHECK(store_scope_revert(&s, o->id));
+		t = store_ics(&s), u = unfold(t);
+		CHECK_INT(count(u, "RECURRENCE-ID:"), 1);
+		free(t), free(u);
+		CHECK_INT(on(&s, D(2027, 1, 18), "yoga"), 9 * 60);
+		o = occ(&s, D(2027, 1, 11), "yoga");
+		CHECK(!store_scope_revert(&s, o->id)); /* one with a time of its own stays */
+		store_free(&s);
+
 		/* an all-day exception of a timed series: its day shows it, not also the occurrence */
 		store_init(&s, NULL);
 		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Desktop//EN\r\n"

@@ -328,6 +328,10 @@ enum { SCOPE_THIS, SCOPE_FOLLOWING, SCOPE_ALL };
 /* x's series when x is an occurrence of one (shown, or an exception); else NULL. *first: x is
  * its first occurrence (This and following is then All, spec 002 edge cases) */
 struct entry *store_series_of(struct store *s, const struct entry *x, bool *first);
+/* exception id, its time put back and nothing else of its own: it goes, the occurrence is the
+ * series' again (a scope card answered by a tap outside); false: it stays */
+bool store_scope_revert(struct store *s, uint32_t id);
+
 /* store_scope_change and store_scope_delete change more than one entry (the series, its
  * exceptions, a new series): the caller saves (store_save), a note isn't enough.
  * The changes the views made to occurrence id (its times, day, fields) applied to scope

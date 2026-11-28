@@ -84,6 +84,8 @@ void regions_sync(struct region **list, const struct region_env *e, const struct
 		}
 		rg->live = true;
 		rg->f = *f;
+		if (f->k == F_ENTRY && f->entry && rg->entry != f->entry && store_get(e->s, f->entry))
+			rg->entry = f->entry; /* the same field of another entry now (an occurrence made anew) */
 		struct entry *me = f->k == F_ENTRY ? store_get(e->s, f->entry) : NULL;
 		if (me) { /* struck out and deleted, its row makes the same entry again */
 			rg->mk = (struct fmake){ me->kind == E_EVENT ? E_NKINDS : me->kind, me->per, "", me->rank };
