@@ -238,8 +238,17 @@ static void open_accounts(void)
 	posix_spawn_file_actions_t fa;
 	posix_spawn_file_actions_init(&fa);
 	signal(SIGCHLD, SIG_IGN); /* nothing waits for it */
-	if (posix_spawnp(&pid, a1[0], &fa, NULL, a1, environ) != 0 && posix_spawnp(&pid, a2[0], &fa, NULL, a2, environ) != 0)
+	/* its own children are waited for as usual: SIGCHLD back to the default in it */
+	posix_spawnattr_t at;
+	posix_spawnattr_init(&at);
+	sigset_t def;
+	sigemptyset(&def);
+	sigaddset(&def, SIGCHLD);
+	posix_spawnattr_setsigdefault(&at, &def);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGDEF);
+	if (posix_spawnp(&pid, a1[0], &fa, &at, a1, environ) != 0 && posix_spawnp(&pid, a2[0], &fa, &at, a2, environ) != 0)
 		fprintf(stderr, "glassine-planner: could not open Settings\n");
+	posix_spawnattr_destroy(&at);
 	posix_spawn_file_actions_destroy(&fa);
 }
 
@@ -868,8 +877,16 @@ static void keep_edit(void)
 		t->autograph = P.v.tm_autograph ? SHOW_ON : SHOW_OFF;
 }
 
+/* a read-only calendar's entry: nothing is typed into it */
+static bool field_ro(const struct vfield *f)
+{
+	return f && f->k == F_ENTRY && f->entry && store_read_only(&P.s, store_get(&P.s, f->entry));
+}
+
 static void tm_focus(const struct vfield *f)
 {
+	if (field_ro(f))
+		f = NULL;
 	keep_edit();
 	P.v.tm_name[0] = 0;
 	if (f) {
@@ -895,6 +912,8 @@ static void tm_focus(const struct vfield *f)
 /* a finger tap on a field (f), or the cog's text mode for the whole view (f NULL) */
 static void tm_open(const struct vfield *f)
 {
+	if (field_ro(f))
+		return;
 	P.tm_left_ms = 0;
 	P.v.tm = f ? 1 : 2;
 	P.v.text_of = text_of;
