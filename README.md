@@ -53,9 +53,21 @@ outside event moved in the planner keeps its own zone: a zoned one is written in
 UTC one in UTC, a floating one in floating time. A `TZID` is read with the file's `VTIMEZONE`
 of that name, else the system's zoneinfo (`$TZDIR`, else `/usr/share/zoneinfo`), also for
 vendor-prefixed names (`/freeassociation.sourceforge.net/Europe/Berlin`) and the common
-Windows names; a time in a zone neither knows is read as floating. The device's zone is `TZ`,
+Windows names; a time in a zone neither knows shows its clock time and keeps its `TZID`. The device's zone is `TZ`,
 else `/etc/localtime`; `GLASSINE_PLANNER_TZ` overrides both (tests). When it changes, zoned
 events keep their moment and floating ones their clock time.
+
+Repeats follow spec 002 FR-030 to FR-037. A series (`RRULE` in full, RFC 5545, with `EXDATE`
+and `RDATE`) is never shown itself: each occurrence is an event of its own in the views, made
+when a day is drawn and never written while unchanged. An occurrence changed on its own is an
+exception: a calendar object with the series' `UID` and its `RECURRENCE-ID`, carrying what the
+planner doesn't model of the series (attendees, other apps' properties). This and following
+events ends the series (`UNTIL`, or its `COUNT` split) and starts a new one with a new `UID`;
+All events changes the series, its weekdays turned with a move, and each exception keeps what
+it changed on its own. Deleting one occurrence adds an `EXDATE`. Repeating to-dos show their
+open occurrence; search lists a series once, at its next occurrence. The page's Repeat writes
+`FREQ=…` and keeps another app's rule while it isn't changed. A series and its exceptions are
+told apart by `UID` and `RECURRENCE-ID` everywhere, the journal too.
 
 An entry the planner didn't write (no `X-GLASSINE-KIND`: made by another calendar app) is an
 outside entry (spec 002); once the planner has written it, `X-GLASSINE-ORIGIN:elsewhere` says so. Its text is shown typed in the voice's text face, beside the

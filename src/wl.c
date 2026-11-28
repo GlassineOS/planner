@@ -103,6 +103,15 @@ static struct {
 	int drag_s0, drag_e0, drag_mode; /* 1 move (its title), 2 its end, 3 its start (the handles) */
 	double drag_y0, drag_mpp;
 	struct hold hold; /* a finger held still on an event: the card that deletes it (FR-018) */
+	/* the scope card (spec 002 FR-032): the occurrence's times and day before the change (a
+	 * tap outside puts them back); an occurrence whose text the pen changes (asked at the
+	 * pause), and the one whose field was answered for (not asked again while it is written) */
+	int sc_s0, sc_e0, sc_day0;
+	uint32_t sc_text, sc_answered;
+	char sc_all[PL_UID + 40]; /* the occurrence (uid@rid) whose writing was answered All events */
+	bool sc_back; /* the scope card came from the event's page: Keep goes back to it */
+	/* the event whose page is open: its times and day when it opened */
+	int pg_s0, pg_e0, pg_day0;
 	/* the pen outside every field: its points (page coordinates), for a strike-through or
 	 * a bracket drawn down the hour margin */
 	struct pl_point *xpt;
@@ -133,7 +142,7 @@ static struct {
 	char tm_buf[TEXT_MAX];
 	int tm_cur;
 	struct tedit {
-		char name[PL_UID + 16];
+		char name[PL_UID + 40];
 		uint32_t entry;
 		int sub;           /* which of its fields (EF_*) */
 		char *text;
@@ -214,6 +223,10 @@ static struct buffer *get_buffer(int w, int h)
 
 /* ---- regions ---- */
 
+static void scope_text_ask(void);
+static void scope_done(int sc);
+static void scope_open(uint32_t id, int kind, int s0, int e0, int day0);
+
 static void save(void)
 {
 	if (!store_save(&P.s))
@@ -224,8 +237,24 @@ static void save(void)
 
 /* an entry changed by the pen: journalled at once (FR-024), planner.ics written after the
  * idle time, on the way out, or with the next whole save */
+static void occ_key(const struct entry *e, char *o, size_t n)
+{
+	snprintf(o, n, "%s@%lld", e->uid, e->rid);
+}
+
 static void note(uint32_t id)
 {
+	struct entry *e = store_get(&P.s, id);
+	char k[PL_UID + 40] = "";
+	if (e)
+		occ_key(e, k, sizeof k);
+	if (e && e->kind == E_EVENT && store_series_of(&P.s, e, NULL) && (P.v.ov == OV_NONE || P.v.ov == OV_PAGE) &&
+	    id != P.sc_answered)
+		P.sc_text = id; /* asked at the pause which occurrences it changes (All: changed again) */
+	else if (id != P.sc_answered)
+		P.sc_answered = 0; /* another field: the answer was for the one before */
+	if (P.sc_all[0] && strcmp(k, P.sc_all))
+		P.sc_all[0] = 0;
 	if (!store_note(&P.s, id)) {
 		save();
 		return;
@@ -318,6 +347,8 @@ static void writing_end(const char *why)
 		return;
 	PL_TR("%s: event %u's title is written", why, P.v.wr);
 	view_pen_pause(&P.v);
+	if (P.sc_text == P.v.wr) /* only the title written now: an older change is asked where it was made */
+		scope_text_ask();
 }
 static void writing_pause(uint32_t t0, bool tool)
 {
@@ -893,6 +924,7 @@ static void tm_close(void)
 	free(P.tedits);
 	P.tedits = NULL;
 	P.nted = 0;
+	uint32_t asked = P.sc_text; /* an occurrence's text changed in text mode: asked as it closes */
 	if (P.v.tm == 2 && P.pen)
 		ghw_pen_set_mode(P.pen, GHW_MODE_INK);
 	else
@@ -908,6 +940,8 @@ static void tm_close(void)
 	P.dirty = true;
 	if (made)
 		relayout_later(); /* a new row to write in */
+	if (asked && P.v.ov == OV_NONE)
+		scope_text_ask();
 }
 
 /* the keyboard's text into the field (or the search) with the focus; before and after are
@@ -1114,6 +1148,11 @@ static void tap_(double x, double y, bool finger)
 		relayout_later();
 		return;
 	}
+	if (v->ov == OV_SCOPE) { /* the scope card: a choice, else (Keep, a tap outside) its default */
+		if (h && h->a == A_SC)
+			scope_done(h->arg);
+		return;
+	}
 	if (v->ov == OV_DELETE) { /* the asking card: Delete event, else (Keep, a tap outside) as it was */
 		if (h && (h->a == A_DEL_YES || h->a == A_DEL_KEEP))
 			delete_done(h->a == A_DEL_YES);
@@ -1263,6 +1302,8 @@ static void tap_(double x, double y, bool finger)
 		break;
 	case A_EV_OPEN: /* the card's Open: the event's own page */
 		v->ov = OV_PAGE, v->page_ask = false;
+		if ((e = store_get(&P.s, h->id)))
+			P.pg_s0 = e->start, P.pg_e0 = e->end, P.pg_day0 = e->per.start;
 		relayout_later();
 		break;
 	case A_EV_ASK: /* the card's Delete event: it asks */
@@ -1273,6 +1314,19 @@ static void tap_(double x, double y, bool finger)
 		if ((e = store_get(&P.s, h->id)) && !(v->per.kind == P_DAY && v->per.start == e->per.start) &&
 		    !(e->per.start >= v->per.start && e->per.start <= period_end(v->per)))
 			choose_period((struct period){ P_DAY, e->per.start });
+		if (e && store_series_of(&P.s, e, NULL) &&
+		    (e->start != P.pg_s0 || e->end != P.pg_e0 || e->per.start != P.pg_day0)) {
+			/* an occurrence's day or times changed on its page: asked when it is left */
+			P.sc_text = 0; /* its text goes with the same answer */
+			layout();
+			scope_open(e->id, SC_TIME, P.pg_s0, P.pg_e0, P.pg_day0);
+			break;
+		}
+		if (e && P.sc_text == e->id) { /* its text changed on the page */
+			layout();
+			scope_text_ask();
+			break;
+		}
 		relayout_later();
 		break;
 	case A_PG_DAY: /* the day: picked in the month */
@@ -1305,7 +1359,12 @@ static void tap_(double x, double y, bool finger)
 			relayout_later();
 		}
 		break;
-	case A_PG_DELETE: /* the page's Delete event: it asks first */
+	case A_PG_DELETE: /* the page's Delete event: it asks first; an occurrence, which ones */
+		if ((e = store_get(&P.s, h->id)) && store_series_of(&P.s, e, NULL)) {
+			P.sc_back = true;
+			delete_ask(e->id, false);
+			break;
+		}
 		v->page_ask = true;
 		relayout_later();
 		break;
@@ -1464,7 +1523,9 @@ static void tap(double x, double y, bool finger)
 static void delete_ask(uint32_t id, bool struck)
 {
 	struct view *v = &P.v;
-	v->ov = OV_DELETE;
+	struct entry *e = store_get(&P.s, id);
+	v->ov = e && store_series_of(&P.s, e, NULL) ? OV_SCOPE : OV_DELETE; /* an occurrence: which ones go */
+	v->sc_kind = SC_DELETE;
 	v->title = id;
 	v->xout = struck ? P.xpt : NULL;
 	v->nxout = struck ? P.nxs : 0;
@@ -1492,6 +1553,88 @@ static void delete_done(bool del)
 	v->ov = OV_NONE;
 	v->xout = NULL, v->nxout = 0;
 	P.nxs = 0;
+	relayout_later();
+}
+
+/* the scope card for occurrence id (spec 002 FR-032): after a time change (s0, e0, day0 its
+ * times and day before: shown dashed where it is now), a text change or on the delete card */
+static void scope_open(uint32_t id, int kind, int s0, int e0, int day0)
+{
+	struct view *v = &P.v;
+	v->ov = OV_SCOPE;
+	v->title = id;
+	v->sc_kind = kind;
+	v->sc_was = s0;
+	P.sc_s0 = s0, P.sc_e0 = e0, P.sc_day0 = day0;
+	if (kind == SC_TIME)
+		v->drag = id, v->drag_s0 = s0, v->drag_e0 = e0; /* dashed until the answer */
+	settle_done(&P.st);
+	layout();
+	P.dirty = true;
+	content_tap(&P.said);
+}
+
+/* the pen paused after writing into an occurrence: the card asks (This event, All events) */
+static void scope_text_ask(void)
+{
+	uint32_t id = P.sc_text;
+	if (P.v.ov != OV_NONE || P.v.tm)
+		return; /* asked when its page or text mode is left */
+	P.sc_text = 0;
+	struct entry *e = id ? store_get(&P.s, id) : NULL;
+	if (!e)
+		return;
+	char k[PL_UID + 40];
+	occ_key(e, k, sizeof k);
+	if (P.sc_all[0] && !strcmp(k, P.sc_all)) { /* answered All for this writing: All again */
+		store_scope_change(&P.s, id, SCOPE_ALL);
+		save();
+		relayout_later();
+		return;
+	}
+	scope_open(id, SC_TEXT, e->start, e->end, e->per.start);
+}
+
+/* the scope card answered (sc: SCOPE_*, -1 Keep or a tap outside) */
+static void scope_done(int sc)
+{
+	struct view *v = &P.v;
+	struct region *rg = P.strike_rg;
+	struct entry *e = store_get(&P.s, v->title);
+	int kind = v->sc_kind;
+	bool back = P.sc_back;
+	P.sc_back = false;
+	v->ov = back && !(kind == SC_DELETE && sc >= 0) ? OV_PAGE : OV_NONE; /* Keep: back to the page */
+	v->drag = 0, v->drag_end = 0;
+	v->xout = NULL, v->nxout = 0;
+	if (kind == SC_DELETE) {
+		P.strike_rg = NULL;
+		P.nxs = 0;
+		if (sc >= 0 && e) {
+			store_scope_delete(&P.s, v->title, sc);
+			save();
+		} else if (rg && e) {
+			for (struct region *r = P.regions; r; r = r->next)
+				if (r == rg)
+					restore(rg, e);
+		}
+	} else if (e) {
+		if (sc < 0 && kind == SC_TIME) { /* a time change doesn't happen */
+			e->start = P.sc_s0, e->end = P.sc_e0, e->per.start = P.sc_day0;
+			store_scope_revert(&P.s, e->id); /* kept while the card was open: nothing of its own now */
+		} else {
+			/* a text change answered (or tapped outside: This event) is kept for the field
+			 * until another is written */
+			if (kind == SC_TEXT) {
+				P.sc_answered = sc == SCOPE_ALL ? 0 : v->title;
+				P.sc_all[0] = 0;
+				if (sc == SCOPE_ALL)
+					occ_key(e, P.sc_all, sizeof P.sc_all);
+			}
+			store_scope_change(&P.s, v->title, sc < 0 ? SCOPE_THIS : sc);
+		}
+		save();
+	}
 	relayout_later();
 }
 
@@ -1660,6 +1803,10 @@ static void finger_up(double x, double y)
 		bool moved = e && (e->start != P.drag_s0 || e->end != P.drag_e0), lifted = P.v.drag != 0;
 		P.drag = 0;
 		P.v.drag = 0, P.v.drag_end = 0;
+		if (moved && store_series_of(&P.s, e, NULL)) { /* an occurrence: which ones move */
+			scope_open(e->id, SC_TIME, P.drag_s0, P.drag_e0, e->per.start);
+			return;
+		}
 		if (moved) {
 			save();
 			relayout_later();

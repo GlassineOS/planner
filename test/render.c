@@ -504,6 +504,68 @@ int main(int argc, char **argv)
 				n++;
 				store_free(&o);
 			}
+	/* the scope card (spec 002 FR-032; boards sync.scope.drag, .write, .delete): the team call
+	 * repeating every Thursday; moved to 11:00 (on the series' first: two choices), written
+	 * into, struck through */
+	static const char *const SC_N[] = { "sync.scope.drag", "sync.scope.first", "sync.scope.write", "sync.scope.delete",
+					    "sync.scope.delete-first" };
+	static const char T11[] = "DTSTART:20270311T100000\r\nDTEND:20270311T110000\r\n";
+	for (int vi = 0; vi < 3; vi++)
+		for (int k = 0; k < 5; k++)
+			for (int land = 0; land < 2; land++) {
+				bool first = k == 1 || k == 4;
+				char ics[2048];
+				const char *src = OUTSIDE_DAY11, *at = strstr(src, T11);
+				snprintf(ics, sizeof ics, "%.*s%s%s", (int)(at - src), src,
+					 first ? T11 : "DTSTART:20270304T100000\r\nDTEND:20270304T110000\r\n", at + strlen(T11));
+				char *rr = strstr(ics, "SUMMARY:team call");
+				memmove(rr + 28, rr, strlen(rr) + 1);
+				memcpy(rr, "RRULE:FREQ=WEEKLY;BYDAY=TH\r\n", 28);
+				struct store o;
+				store_init(&o, NULL);
+				sample_fill(&o);
+				for (int i = 0; i < o.n; i++)
+					if (o.e[i]->f.value && !strcmp(o.e[i]->f.value, "team call") && o.e[i]->per.start == today) {
+						store_delete(&o, o.e[i]->id);
+						break;
+					}
+				store_parse_ics(&o, ics);
+				struct period d = period_of(P_DAY, today);
+				store_choose(&o, d, d.start, "day-agenda");
+				struct view v = { .per = d, .today = today, .W = land ? 936 : 702, .H = land ? 662 : 896 };
+				struct look L;
+				look_init(&L, VOICES[vi]);
+				cairo_surface_t *ms = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
+				cairo_t *mc = cairo_create(ms);
+				view_layout(&v, &o, &L, mc);
+				struct entry *tc = NULL;
+				for (int i = 0; i < v.nev; i++) {
+					struct entry *e = store_get(&o, v.ev[i].id);
+					if (e && e->f.value && !strcmp(e->f.value, "team call"))
+						tc = e;
+				}
+				if (tc) {
+					v.ov = OV_SCOPE, v.title = tc->id, v.sc_was = tc->start;
+					if (k < 2) {
+						v.sc_kind = SC_TIME;
+						v.drag = tc->id, v.drag_s0 = tc->start, v.drag_e0 = tc->end;
+						tc->start += 60, tc->end += 60;
+					} else if (k == 2) {
+						v.sc_kind = SC_TEXT;
+						const struct pl_word *w = tc->f.nw ? &tc->f.w[tc->f.nw - 1] : NULL;
+						sample_ink(&tc->f, "room 3", w ? w->box[0] + w->box[2] + 5 : 60, 20, 78);
+						field_set_value(&tc->f, "team call room 3", NULL, 0);
+					} else
+						v.sc_kind = SC_DELETE;
+				}
+				cairo_destroy(mc);
+				cairo_surface_destroy(ms);
+				char name[64];
+				snprintf(name, sizeof name, "%s%s", SC_N[k], land ? ".landscape" : "");
+				shot(&o, VOICES[vi], &v, name);
+				n++;
+				store_free(&o);
+			}
 	for (int vi = 0; vi < 3; vi++) {
 		char p[128];
 		snprintf(p, sizeof p, "%s/tmp.%s.png", DIR, VOICES[vi]);
