@@ -2082,6 +2082,9 @@ static const struct wl_registry_listener reg_listener = { global, global_remove 
 
 static void pen_caps(void *d, uint32_t caps)
 {
+	/* another hand for outside words (spec 002 FR-016): the pen interface doesn't announce it
+	 * yet (handwriting 007 FR-004), so it is never ready and outside words are typed */
+	P.s.hand_ready = false;
 	bool ok = caps & GHW_CAP_REGIONS;
 	if (ok == !P.refused)
 		return;

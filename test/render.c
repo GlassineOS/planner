@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 
 #include "../src/view.h"
+#include "outside.h"
 #include "sample.h"
 
 static const char *VOICES[] = { "white", "editorial", "stationery" };
@@ -462,6 +463,47 @@ int main(int argc, char **argv)
 		cairo_surface_destroy(sf);
 		n += 2;
 	}
+	/* outside entries (planner spec 002, board sync.outside): "team call" from a phone and the
+	 * all-day "Spring holiday" typed beside the handwritten ones, then words written after the
+	 * typed title with the pen */
+	for (int vi = 0; vi < 3; vi++)
+		for (int inked = 0; inked < 2; inked++)
+			for (int land = 0; land < 2; land++) {
+				struct store o;
+				store_init(&o, NULL);
+				sample_fill(&o);
+				for (int i = 0; i < o.n; i++) /* the board drops the sample's own team call that day */
+					if (o.e[i]->f.value && !strcmp(o.e[i]->f.value, "team call") && o.e[i]->per.start == today) {
+						store_delete(&o, o.e[i]->id);
+						break;
+					}
+				store_parse_ics(&o, OUTSIDE_DAY11);
+				struct period d = period_of(P_DAY, today);
+				store_choose(&o, d, d.start, "day-agenda");
+				struct view v = { .per = d, .today = today, .W = land ? 936 : 702, .H = land ? 662 : 896 };
+				if (inked) {
+					struct look L;
+					look_init(&L, VOICES[vi]);
+					cairo_surface_t *ms = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
+					cairo_t *mc = cairo_create(ms);
+					view_layout(&v, &o, &L, mc); /* the typed words laid out */
+					cairo_destroy(mc);
+					cairo_surface_destroy(ms);
+					for (int i = 0; i < o.n; i++) {
+						struct field *f = &o.e[i]->f;
+						if (!f->nout || !f->nw || strcmp(f->value, "team call"))
+							continue;
+						const struct pl_word *w = &f->w[f->nw - 1];
+						sample_ink(f, "bring notes", w->box[0] + w->box[2] + 5, 20, 77);
+						field_set_value(f, "team call bring notes", NULL, 0);
+					}
+				}
+				char name[64];
+				snprintf(name, sizeof name, "sync.outside%s%s", inked ? ".inked" : "", land ? ".landscape" : "");
+				shot(&o, VOICES[vi], &v, name);
+				n++;
+				store_free(&o);
+			}
 	for (int vi = 0; vi < 3; vi++) {
 		char p[128];
 		snprintf(p, sizeof p, "%s/tmp.%s.png", DIR, VOICES[vi]);

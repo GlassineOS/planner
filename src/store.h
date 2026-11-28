@@ -57,6 +57,10 @@ struct pl_word {
 };
 /* the person's display opt-ins (FR-011): a field's own choice, else the settings' */
 enum { SHOW_FOLLOW, SHOW_OFF, SHOW_ON };
+/* bytes start to start + len of a field's value */
+struct pl_span {
+	uint32_t start, len;
+};
 struct field {
 	struct pl_stroke *s;
 	int ns;
@@ -69,6 +73,11 @@ struct field {
 	int nneat;
 	uint8_t neaten, autograph; /* SHOW_* */
 	uint32_t gen; /* its ink's version: new on every change to strokes, neat strokes or words (0: none yet) */
+	/* the words of the value that came from elsewhere (spec 002 FR-010, FR-017): an outside
+	 * entry's text as it arrived, less each word the person has changed since. Shown typed,
+	 * or in another hand (FR-016), never as the person's ink or font */
+	struct pl_span *out;
+	int nout;
 };
 void field_free(struct field *f);
 void field_add_stroke(struct field *f, uint32_t k, const struct pl_point *p, int n);
@@ -82,15 +91,24 @@ const struct pl_stroke *field_neat(const struct field *f, uint32_t k);
 /* the word an ink stroke belongs to, or -1 (ink that is no word: a drawing) */
 int field_word_of(const struct field *f, uint32_t k);
 bool field_empty(const struct field *f);
+/* every word of the value is from elsewhere (an outside entry's field as it arrived) */
+void field_mark_outside(struct field *f);
+/* the bytes start..start+len of the value are one word from elsewhere, or inside one */
+bool field_outside(const struct field *f, uint32_t start, uint32_t len);
 /* the ink's extent (right, bottom) in field coordinates; 0 when empty */
 void field_extent(const struct field *f, double *right, double *bottom);
 
 /* ---- entries ---- */
 enum ekind { E_EVENT, E_TODO, E_NOTE, E_PRIO, E_HABIT, E_MARK, E_NKINDS };
 
+/* an entry's uid as the file has it: other calendar apps write long ones */
+#define PL_UID 256
+/* what of an entry the planner doesn't model, kept as it came (store.c) */
+struct keep;
+
 struct entry {
 	uint32_t id;     /* local; the file keeps uid */
-	char uid[48];
+	char uid[PL_UID];
 	enum ekind kind;
 	struct period per; /* to-do, note, priority: their period; event, mark: their day (P_DAY) */
 	int start, end;    /* timed event: minutes from per.start's midnight, end may pass 24:00 */
@@ -109,6 +127,11 @@ struct entry {
 	 * scope): REP_*, and minutes before the start (-1: none) */
 	int repeat;
 	int remind;
+	/* the entry's lines the planner doesn't model (an outside entry's links, attendees,
+	 * exceptions, more reminders, time zones), and the lines of those it does as they came:
+	 * written back unchanged (spec 002 FR-011, SC-003), each modelled one while the planner
+	 * hasn't changed what it read from it. NULL: an entry made here */
+	struct keep *keep;
 };
 /* an entry's handwriting fields: its title or text, and an event's page's */
 enum { EF_TITLE, EF_WHERE, EF_NOTES, EF_WITH, EF_N };
@@ -135,11 +158,18 @@ struct store {
 	bool neaten, autograph;
 	float strength;    /* neatening, 0..1 */
 	int min_lane;      /* the day agenda's smallest lane, logical px (BK_MIN_LANE) */
+	/* spec 002 FR-016: outside entries typed (0, the default) or in another hand (1), the
+	 * person's choice; hand_ready: the system announces another hand available (handwriting
+	 * 007 FR-004). Another hand is used only with both */
+	int outside_hand;
+	bool hand_ready;
+	/* the file's time zones (VTIMEZONE), as they came: outside entries' times name them */
+	char *zones;
 	/* the entries' file as this store last read or wrote it: a save finds another writer's
 	 * entries (another instance) by a change of it, and keeps them */
 	bool seen;
 	long long seen_ino, seen_size, seen_mtime;
-	char (*deleted)[48]; /* uids deleted here: another writer's copy of them stays deleted */
+	char (*deleted)[PL_UID]; /* uids deleted here: another writer's copy of them stays deleted */
 	int ndel;
 	/* the journal (store_note): this instance's is planner.journal.<jid> (jid: the process
 	 * id unless set); the journals of instances that ended without saving, replayed at load */
@@ -209,6 +239,8 @@ bool store_save(struct store *s);
 bool store_note(struct store *s, uint32_t id);
 bool store_save_choices(struct store *s);
 bool store_save_settings(struct store *s);
+/* outside words are shown in another hand: chosen, and available (spec 002 FR-016) */
+bool store_outside_hand(const struct store *s);
 /* the entries' file as text (tests: a template switch must leave it byte for byte) */
 char *store_ics(const struct store *s);
 bool store_parse_ics(struct store *s, const char *text);

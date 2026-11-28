@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* Outside entries (spec 002 FR-010, FR-011, FR-016 to FR-018): entries the planner didn't write
+ * keep every line it doesn't model; their words are marked as from elsewhere until the person
+ * changes them, through closing and opening; they are drawn typed, never as the person's font,
+ * and in another hand only while it is chosen and available, the stored text the same either way. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/view.h"
+#include "outside.h"
+#include "sample.h"
+#include "t.h"
+
+/* the text unfolded, without CRs: one content line per '\n' */
+static char *unfold(const char *t)
+{
+	size_t n = strlen(t);
+	char *o = malloc(n + 1), *q = o;
+	for (const char *p = t; *p; p++) {
+		if (*p == '\r')
+			continue;
+		if (*p == '\n' && (p[1] == ' ' || p[1] == '\t')) {
+			p++;
+			continue;
+		}
+		*q++ = *p;
+	}
+	*q = 0;
+	return o;
+}
+
+/* line is a whole line of the unfolded text u */
+static bool has_line(const char *u, const char *line)
+{
+	size_t n = strlen(line);
+	for (const char *p = u; (p = strstr(p, line)); p++)
+		if ((p == u || p[-1] == '\n') && p[n] == '\n')
+			return true;
+	return false;
+}
+
+/* every line of in (unfolded) but those named in skip is a line of out */
+static int lines_kept(const char *in, const char *out, const char *const *skip)
+{
+	char *a = unfold(in), *b = unfold(out);
+	int missing = 0;
+	for (char *l = strtok(a, "\n"); l; l = strtok(NULL, "\n")) {
+		bool sk = false;
+		for (int i = 0; skip && skip[i]; i++)
+			sk |= !strncmp(l, skip[i], strlen(skip[i]));
+		if (!sk && !has_line(b, l)) {
+			fprintf(stderr, "  not kept: %s\n", l);
+			missing++;
+		}
+	}
+	free(a), free(b);
+	return missing;
+}
+
+/* the entry with that title; one from elsewhere first */
+static struct entry *by_text(struct store *s, const char *v)
+{
+	struct entry *own = NULL;
+	for (int i = 0; i < s->n; i++)
+		if (s->e[i]->f.value && !strcmp(s->e[i]->f.value, v)) {
+			if (s->e[i]->f.nout || s->e[i]->keep)
+				return s->e[i];
+			own = own ? own : s->e[i];
+		}
+	return own;
+}
+
+/* the words of f's value marked from elsewhere, as "a|b|c" */
+static const char *marked(const struct field *f)
+{
+	static char o[256];
+	o[0] = 0;
+	for (int i = 0; i < f->nout; i++)
+		snprintf(o + strlen(o), sizeof o - strlen(o), "%s%.*s", i ? "|" : "", (int)f->out[i].len, f->value + f->out[i].start);
+	return o;
+}
+
+/* the stand-in generator (spec 002 Acceptance): one stroke across each word's box */
+static int hand_calls;
+static const struct pl_stroke *stand_in(void *ud, const char *text, size_t len, double px, int *n)
+{
+	static struct pl_point pt[2];
+	static struct pl_stroke st = { 0, pt, 2 };
+	hand_calls++;
+	pt[0] = (struct pl_point){ 0, (float)(px * 0.6), 0.6f, 0 };
+	pt[1] = (struct pl_point){ (float)(len * px * 0.5), (float)(px * 0.6), 0.6f, 10 };
+	*n = 1;
+	return &st;
+}
+static const struct pl_stroke *not_ready(void *ud, const char *text, size_t len, double px, int *n)
+{
+	hand_calls++;
+	return NULL;
+}
+
+/* the ink pixels (darker than mid grey) in a rectangle */
+static int dark(cairo_surface_t *sf, int x0, int y0, int x1, int y1)
+{
+	cairo_surface_flush(sf);
+	const unsigned char *d = cairo_image_surface_get_data(sf);
+	int st = cairo_image_surface_get_stride(sf), n = 0;
+	for (int y = y0; y < y1; y++)
+		for (int x = x0; x < x1; x++) {
+			uint32_t p = ((const uint32_t *)(d + y * st))[x];
+			n += ((p >> 16 & 255) + (p >> 8 & 255) + (p & 255)) < 3 * 128;
+		}
+	return n;
+}
+
+/* the day agenda of the sample's Thursday painted; the outside "team call"'s title field on it */
+static cairo_surface_t *paint_day(struct store *s, struct view *v, const struct look *L, const struct vfield **tf)
+{
+	cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 702, 896);
+	cairo_t *cr = cairo_create(sf);
+	view_layout(v, s, L, cr);
+	view_paint(v, s, L, cr);
+	cairo_destroy(cr);
+	struct entry *x = by_text(s, "team call");
+	*tf = NULL;
+	for (int i = 0; x && i < v->nf; i++)
+		if (v->f[i].k == F_ENTRY && v->f[i].entry == x->id && v->f[i].sub == EF_TITLE)
+			*tf = &v->f[i];
+	return sf;
+}
+
+int main(void)
+{
+	setenv("GLASSINE_PLANNER_TODAY", SAMPLE_TODAY, 1);
+	setenv("GLASSINE_PLANNER_NOW", "860", 1);
+
+	/* ---- the set from elsewhere: every line the planner doesn't model kept, also after an edit ---- */
+	{
+		struct store s;
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, OUTSIDE_SET));
+		CHECK_INT(s.n, 3);
+		struct entry *ev = by_text(&s, "weekly review"), *td = by_text(&s, "send the invoice"),
+			     *jn = by_text(&s, "long walk by the river");
+		CHECK(ev && ev->kind == E_EVENT && td && td->kind == E_TODO && jn && jn->kind == E_NOTE);
+		/* a long uid stays whole (another app knows the entry by it) */
+		CHECK(ev && strlen(ev->uid) > 100 && strstr(ev->uid, "@calendar.example.org"));
+		/* its place and notes are its page's (FR-011) */
+		CHECK(ev && ev->xf[EF_WHERE - 1].value && !strcmp(ev->xf[EF_WHERE - 1].value, "Room 3, second floor"));
+		CHECK(ev && ev->xf[EF_NOTES - 1].value && !strncmp(ev->xf[EF_NOTES - 1].value, "Agenda: numbers, then", 21));
+		/* the text came from elsewhere: every word marked (FR-010) */
+		CHECK_STR(marked(&ev->f), "weekly|review");
+		CHECK_STR(marked(&ev->xf[EF_WHERE - 1]), "Room|3,|second|floor");
+		CHECK_STR(marked(&td->f), "send|the|invoice");
+		CHECK_STR(marked(&jn->f), "long|walk|by|the|river");
+		static const char *const HEAD[] = { "BEGIN:VCALENDAR", "VERSION:", "PRODID:", "END:VCALENDAR", NULL };
+		char *out = store_ics(&s);
+		CHECK_INT(lines_kept(OUTSIDE_SET, out, HEAD), 0);
+		/* the planner's data added: its kind, and the marks */
+		CHECK(strstr(out, "X-GLASSINE-KIND:event\r\n") && strstr(out, "X-GLASSINE-OUTSIDE:0+6 7+6\r\n"));
+		/* written and read again: the same text, the same marks (closed and opened, FR-017) */
+		struct store r;
+		store_init(&r, NULL);
+		CHECK(store_parse_ics(&r, out));
+		char *out2 = store_ics(&r);
+		CHECK_STR(out2, out);
+		struct entry *rev = by_text(&r, "weekly review");
+		CHECK(rev && !strcmp(marked(&rev->f), "weekly|review"));
+		free(out2);
+		store_free(&r);
+
+		/* the person writes after the title with the pen: the title is the region's value, the
+		 * typed words stay typed (marked), the new ones are ink; every other line is kept */
+		uint32_t id = ev->id;
+		struct pl_point pt[3] = { { 150, 10, 0.5f, 0 }, { 160, 14, 0.5f, 8 }, { 170, 10, 0.5f, 16 } };
+		field_stroke(&s, &id, EF_TITLE, NULL, 7, pt, 3);
+		uint32_t ks[] = { 7 };
+		struct pl_word w[3] = { { .start = 0, .len = 6, .set = true, .box = { 0, 4, 60, 20 } },
+					{ .start = 7, .len = 6, .set = true, .box = { 66, 4, 60, 20 } },
+					{ .start = 14, .len = 5, .ks = ks, .nks = 1 } };
+		CHECK(!field_value(&s, &id, EF_TITLE, "weekly review notes", w, 3, NULL, 0, NULL, 0));
+		CHECK_STR(marked(&ev->f), "weekly|review");
+		char *out3 = store_ics(&s);
+		static const char *const EDITED[] = { "BEGIN:VCALENDAR", "VERSION:", "PRODID:", "END:VCALENDAR", "SUMMARY", NULL };
+		CHECK_INT(lines_kept(OUTSIDE_SET, out3, EDITED), 0);
+		char *u3 = unfold(out3);
+		CHECK(has_line(u3, "SUMMARY:weekly review notes"));
+		CHECK(!strstr(u3, "SUMMARY;LANGUAGE=en:weekly review\n"));
+		free(u3);
+		/* moved to another time: the planner's times replace the event's (and its duration lines) */
+		ev->start += 60, ev->end += 60;
+		char *out4 = store_ics(&s), *u4 = unfold(out4);
+		CHECK(has_line(u4, "DTSTART:20270311T100000") && !strstr(u4, "DTSTART;TZID=Europe/Berlin:20270311T090000"));
+		CHECK(has_line(u4, "RRULE:FREQ=WEEKLY;BYDAY=TH,FR;COUNT=10")); /* its repeat rule unchanged */
+		/* the file's time zone stays for the entries that name it */
+		CHECK(has_line(u4, "TZID:Europe/Berlin") && has_line(u4, "TZNAME:CEST"));
+		free(out4), free(u4), free(out3), free(out);
+		store_free(&s);
+	}
+
+	/* ---- the marks follow the person's changes (FR-017) ---- */
+	{
+		struct store s;
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, OUTSIDE_DAY11));
+		struct entry *x = by_text(&s, "team call");
+		CHECK(x != NULL);
+		uint32_t id = x ? x->id : 0;
+		/* a word changed in text mode is the person's from then on; the others stay */
+		CHECK(field_typed(&s, &id, EF_TITLE, NULL, "team meeting") == x);
+		CHECK_STR(marked(&x->f), "team");
+		/* the region's value of that text: still only "team" */
+		struct pl_word w[2] = { { .start = 0, .len = 4, .set = true, .box = { 0, 4, 40, 20 } },
+					{ .start = 5, .len = 7, .set = true, .box = { 46, 4, 70, 20 } } };
+		field_value(&s, &id, EF_TITLE, "team meeting", w, 2, NULL, 0, NULL, 0);
+		CHECK_STR(marked(&x->f), "team");
+		/* a word added before it shifts it; the mark goes with the word */
+		field_value(&s, &id, EF_TITLE, "big team meeting", NULL, 0, NULL, 0, NULL, 0);
+		CHECK_STR(marked(&x->f), "team");
+		/* the word written over in ink (it has strokes in the region's layout): the person's */
+		uint32_t ks[] = { 3 };
+		struct pl_word wi[1] = { { .start = 4, .len = 4, .ks = ks, .nks = 1 } };
+		field_value(&s, &id, EF_TITLE, "big team meeting", wi, 1, NULL, 0, NULL, 0);
+		CHECK_STR(marked(&x->f), "");
+		/* the same word typed again is not from elsewhere again */
+		field_value(&s, &id, EF_TITLE, "team call", NULL, 0, NULL, 0, NULL, 0);
+		CHECK_STR(marked(&x->f), "");
+		/* the planner's own entries have no marks, nor does text typed into an empty row */
+		struct store m;
+		store_init(&m, NULL);
+		sample_fill(&m);
+		int marks = 0;
+		for (int i = 0; i < m.n; i++)
+			for (int f = 0; f < EF_N; f++)
+				marks += entry_sub(m.e[i], f) ? entry_sub(m.e[i], f)->nout : 0;
+		CHECK_INT(marks, 0);
+		uint32_t nid = 0;
+		struct fmake mk = { E_TODO, period_of(P_DAY, day_today()), "", 1 };
+		struct entry *t = field_typed(&m, &nid, EF_TITLE, &mk, "typed here");
+		CHECK(t && t->f.nout == 0);
+		char *a = store_ics(&m);
+		CHECK(!strstr(a, "OUTSIDE"));
+		/* and the planner's own file reads back byte for byte */
+		struct store r;
+		store_init(&r, NULL);
+		store_parse_ics(&r, a);
+		char *b = store_ics(&r);
+		CHECK_STR(b, a);
+		free(a), free(b);
+		store_free(&r), store_free(&m), store_free(&s);
+	}
+
+	/* ---- the choice (FR-016): typed by default, another hand only while available ---- */
+	{
+		char dir[] = "/tmp/pl-outside-XXXXXX";
+		CHECK(mkdtemp(dir) != NULL);
+		struct store s;
+		store_init(&s, dir);
+		CHECK_INT(s.outside_hand, 0);
+		CHECK(!store_outside_hand(&s));
+		s.outside_hand = 1;
+		CHECK(!store_outside_hand(&s)); /* chosen, not available: typed */
+		s.hand_ready = true;
+		CHECK(store_outside_hand(&s));
+		CHECK(store_save_settings(&s));
+		struct store r;
+		store_init(&r, dir);
+		CHECK(store_load(&r));
+		CHECK_INT(r.outside_hand, 1);
+		CHECK(!r.hand_ready); /* the system says so again in each run */
+		r.outside_hand = 0;
+		CHECK(store_save_settings(&r));
+		struct store q;
+		store_init(&q, dir);
+		store_load(&q);
+		CHECK_INT(q.outside_hand, 0);
+		store_free(&q), store_free(&r), store_free(&s);
+		char p[64];
+		snprintf(p, sizeof p, "%s/settings.conf", dir);
+		remove(p);
+		remove(dir);
+	}
+
+	/* ---- drawn typed: never the person's font, also with Set in Autograph (FR-017) ---- */
+	{
+		struct store s;
+		store_init(&s, NULL);
+		sample_fill(&s);
+		for (int i = 0; i < s.n; i++) /* the board drops the sample's own team call that day */
+			if (s.e[i]->f.value && !strcmp(s.e[i]->f.value, "team call") && s.e[i]->per.start == day_today()) {
+				store_delete(&s, s.e[i]->id);
+				break;
+			}
+		CHECK(store_parse_ics(&s, OUTSIDE_DAY11));
+		int today = day_today();
+		struct period d = period_of(P_DAY, today);
+		store_choose(&s, d, d.start, "day-agenda");
+		struct look L;
+		look_init(&L, "white");
+		struct view v = { .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1 };
+		const struct vfield *tf;
+		cairo_surface_t *a = paint_day(&s, &v, &L, &tf);
+		struct entry *x = by_text(&s, "team call");
+		CHECK(tf != NULL);
+		/* laid out typed on its first line, from the left */
+		CHECK(x && x->f.nw == 2 && x->f.w[0].set && !x->f.w[0].nks && !x->f.w[0].npath && x->f.w[1].box[0] > x->f.w[0].box[2]);
+		int ta = tf ? dark(a, (int)tf->x, (int)tf->y, (int)(tf->x + fmin(tf->w, 120)), (int)(tf->y + 28)) : 0;
+		CHECK(ta > 20); /* its words are drawn */
+		/* the region's layout for it, as a set word in the person's font would come: a filled square.
+		 * A word from elsewhere never takes that outline, with Set in Autograph on or off */
+		float sq[] = { 0, 0, 4, 1, 30, 4, 1, 30, 18, 1, 0, 18, 4 };
+		struct pl_word w[2] = { { .start = 0, .len = 4, .set = true, .box = { 0, 4, 34, 18 }, .path = sq, .npath = 13 },
+					{ .start = 5, .len = 4, .set = true, .box = { 40, 4, 34, 18 } } };
+		field_set_words(&x->f, w, 2);
+		for (int ag = 0; ag < 2; ag++) {
+			s.autograph = ag;
+			cairo_surface_t *b = paint_day(&s, &v, &L, &tf);
+			/* the square's middle stays mostly paper: typed letters, not a filled outline */
+			int in = tf ? dark(b, (int)tf->x + 4, (int)tf->y + 8, (int)tf->x + 26, (int)tf->y + 18) : 999;
+			CHECK(in < 22 * 10 * 6 / 10);
+			cairo_surface_destroy(b);
+		}
+		/* the person's word in that title (not marked) does take its outline */
+		x->f.nout = 1; /* "team" no longer from elsewhere */
+		x->f.out[0] = (struct pl_span){ 5, 4 };
+		field_set_words(&x->f, w, 2); /* a new version of its ink: the painted one isn't kept */
+		cairo_surface_t *c = paint_day(&s, &v, &L, &tf);
+		int filled = tf ? dark(c, (int)tf->x + 4, (int)tf->y + 8, (int)tf->x + 26, (int)tf->y + 18) : 0;
+		CHECK(filled > 22 * 10 * 8 / 10);
+		cairo_surface_destroy(c);
+		field_mark_outside(&x->f);
+		s.autograph = false;
+
+		/* another hand (FR-016, FR-018): the hook is asked only while it is chosen and available */
+		v.hand = (struct pl_hand){ stand_in, NULL };
+		hand_calls = 0;
+		s.outside_hand = 1, s.hand_ready = false;
+		cairo_surface_t *t1 = paint_day(&s, &v, &L, &tf);
+		CHECK_INT(hand_calls, 0);
+		s.outside_hand = 0, s.hand_ready = true;
+		cairo_surface_t *t2 = paint_day(&s, &v, &L, &tf);
+		CHECK_INT(hand_calls, 0);
+		/* typed either way: the same pixels */
+		CHECK(!memcmp(cairo_image_surface_get_data(t1), cairo_image_surface_get_data(t2),
+			      (size_t)cairo_image_surface_get_stride(t1) * 896));
+		char *typed = store_ics(&s);
+		s.outside_hand = 1;
+		cairo_surface_t *h = paint_day(&s, &v, &L, &tf);
+		CHECK(hand_calls >= 2); /* each outside word in view */
+		CHECK(memcmp(cairo_image_surface_get_data(t1), cairo_image_surface_get_data(h),
+			     (size_t)cairo_image_surface_get_stride(t1) * 896));
+		/* the entry's stored text the same with either choice (FR-018) */
+		char *hand = store_ics(&s);
+		CHECK_STR(hand, typed);
+		/* not ready yet: typed, as without it */
+		v.hand = (struct pl_hand){ not_ready, NULL };
+		cairo_surface_t *nr = paint_day(&s, &v, &L, &tf);
+		CHECK(!memcmp(cairo_image_surface_get_data(t1), cairo_image_surface_get_data(nr),
+			      (size_t)cairo_image_surface_get_stride(t1) * 896));
+		free(typed), free(hand);
+		cairo_surface_destroy(nr), cairo_surface_destroy(h), cairo_surface_destroy(t2), cairo_surface_destroy(t1);
+		cairo_surface_destroy(a);
+		store_free(&s);
+	}
+	return t_done("outside");
+}

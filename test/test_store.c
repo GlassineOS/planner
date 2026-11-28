@@ -110,7 +110,7 @@ int main(void)
 		CHECK(store_load(&a) && store_load(&b)); /* both start on an empty directory */
 		struct entry *t = store_add(&a, E_TODO, period_of(P_DAY, d));
 		sample_ink(&t->f, "buy milk", 2, 27, 5);
-		char uid[48];
+		char uid[PL_UID];
 		snprintf(uid, sizeof uid, "%s", t->uid);
 		CHECK(store_save(&a));       /* a's first stroke, kept at once */
 		CHECK(store_save(&b));       /* b, with nothing of its own, saves later */

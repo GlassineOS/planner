@@ -157,6 +157,7 @@ void field_free(struct field *f)
 	words_free(f);
 	free(f->value);
 	free(f->state);
+	free(f->out);
 	memset(f, 0, sizeof *f);
 }
 
@@ -167,11 +168,14 @@ struct field *entry_sub(struct entry *e, int sub)
 	return sub ? &e->xf[sub - 1] : &e->f;
 }
 
+static void keep_free(struct keep *k);
 void entry_fields_free(struct entry *e)
 {
 	field_free(&e->f);
 	for (int i = 0; i < EF_N - 1; i++)
 		field_free(&e->xf[i]);
+	keep_free(e->keep);
+	e->keep = NULL;
 }
 
 /* the fields of x now belong to another entry (a copy of x) */
@@ -179,6 +183,7 @@ static void entry_fields_given(struct entry *x)
 {
 	memset(&x->f, 0, sizeof x->f);
 	memset(x->xf, 0, sizeof x->xf);
+	x->keep = NULL;
 }
 
 static void strokes_remove(struct pl_stroke *s, int *n, uint32_t k)
@@ -337,6 +342,109 @@ void field_extent(const struct field *f, double *right, double *bottom)
 	*bottom = b;
 }
 
+/* ---- words from elsewhere (spec 002 FR-010, FR-016 to FR-018) ---- */
+
+static bool is_space(char c)
+{
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/* the words of t (runs without white space), at most max */
+static int words_of(const char *t, struct pl_span *o, int max)
+{
+	int n = 0;
+	for (uint32_t i = 0; t && t[i] && n < max;) {
+		while (t[i] && is_space(t[i]))
+			i++;
+		if (!t[i])
+			break;
+		uint32_t a = i;
+		while (t[i] && !is_space(t[i]))
+			i++;
+		o[n++] = (struct pl_span){ a, i - a };
+	}
+	return n;
+}
+
+#define OUT_WORDS 256
+
+void field_mark_outside(struct field *f)
+{
+	free(f->out);
+	f->out = NULL;
+	f->nout = 0;
+	struct pl_span w[OUT_WORDS];
+	int n = words_of(f->value, w, OUT_WORDS);
+	if (n && (f->out = malloc(n * sizeof *f->out))) {
+		memcpy(f->out, w, n * sizeof *w);
+		f->nout = n;
+	}
+}
+
+bool field_outside(const struct field *f, uint32_t start, uint32_t len)
+{
+	for (int i = 0; i < f->nout; i++)
+		if (start >= f->out[i].start && start + len <= f->out[i].start + f->out[i].len)
+			return true;
+	return false;
+}
+
+/* the field's value becomes text: a word keeps its mark from elsewhere while it stands
+ * unchanged in the new text, in the same order (the longest common run of words), and has no
+ * ink of its own in the region's layout w; a changed or added word is the person's (FR-017) */
+static void outside_follow(struct field *f, const char *text, const struct pl_word *w, int nw)
+{
+	if (!f->nout)
+		return;
+	const char *old = f->value ? f->value : "";
+	text = text ? text : "";
+	struct pl_span a[OUT_WORDS], b[OUT_WORDS];
+	int na = words_of(old, a, OUT_WORDS), nb = words_of(text, b, OUT_WORDS);
+	bool ma[OUT_WORDS];
+	for (int i = 0; i < na; i++)
+		ma[i] = field_outside(f, a[i].start, a[i].len);
+	/* the longest common subsequence of the two word lists */
+	int *t = calloc((size_t)(na + 1) * (nb + 1), sizeof *t);
+	struct pl_span *o = nb ? malloc(nb * sizeof *o) : NULL;
+	int no = 0;
+	if (t && (o || !nb)) {
+#define T(i, j) t[(i) * (nb + 1) + (j)]
+		for (int i = na - 1; i >= 0; i--)
+			for (int j = nb - 1; j >= 0; j--)
+				T(i, j) = a[i].len == b[j].len && !memcmp(old + a[i].start, text + b[j].start, a[i].len)
+						  ? T(i + 1, j + 1) + 1
+						  : (T(i + 1, j) > T(i, j + 1) ? T(i + 1, j) : T(i, j + 1));
+		for (int i = 0, j = 0; i < na && j < nb;) {
+			if (a[i].len == b[j].len && !memcmp(old + a[i].start, text + b[j].start, a[i].len)) {
+				bool ink = false;
+				for (int k = 0; k < nw && !ink; k++)
+					ink = w[k].nks && w[k].start < b[j].start + b[j].len && w[k].start + w[k].len > b[j].start;
+				if (ma[i] && !ink)
+					o[no++] = b[j];
+				i++, j++;
+			} else if (T(i + 1, j) >= T(i, j + 1))
+				i++;
+			else
+				j++;
+		}
+#undef T
+	}
+	free(t);
+	bool same = no == f->nout && (!no || !memcmp(o, f->out, no * sizeof *o));
+	free(f->out);
+	f->out = no ? o : NULL;
+	f->nout = no;
+	if (!no)
+		free(o);
+	if (!same) /* drawn otherwise: painted ink of it isn't kept */
+		field_changed(f);
+}
+
+bool store_outside_hand(const struct store *s)
+{
+	return s->outside_hand && s->hand_ready;
+}
+
 /* ---- entries ---- */
 
 void store_init(struct store *s, const char *dir)
@@ -359,6 +467,7 @@ void store_free(struct store *s)
 	free(s->dir);
 	free(s->deleted);
 	free(s->replayed);
+	free(s->zones);
 	memset(s, 0, sizeof *s);
 }
 
@@ -407,10 +516,10 @@ void store_delete(struct store *s, uint32_t id)
 {
 	for (int i = 0; i < s->n; i++)
 		if (s->e[i]->id == id) {
-			char (*d)[48] = realloc(s->deleted, (s->ndel + 1) * sizeof *d);
+			char (*d)[PL_UID] = realloc(s->deleted, (s->ndel + 1) * sizeof *d);
 			if (d) {
 				s->deleted = d;
-				snprintf(d[s->ndel++], 48, "%s", s->e[i]->uid);
+				snprintf(d[s->ndel++], PL_UID, "%s", s->e[i]->uid);
 			}
 			entry_fields_free(s->e[i]);
 			free(s->e[i]);
@@ -541,6 +650,7 @@ bool field_value(struct store *s, uint32_t *entry, int sub, const char *text, co
 		return false;
 	for (size_t i = 0; i < ngone; i++)
 		field_remove_stroke(f, gone[i]);
+	outside_follow(f, text, w, nw);
 	field_set_value(f, text, state, len);
 	field_set_words(f, w, nw);
 	if (!sub && e->kind != E_EVENT && field_empty(f)) {
@@ -568,6 +678,7 @@ struct entry *field_typed(struct store *s, uint32_t *entry, int sub, const struc
 	struct field *f = entry_sub(e, sub);
 	if (!f)
 		return NULL;
+	outside_follow(f, text, NULL, 0);
 	free(f->value);
 	f->value = *text ? strdup(text) : NULL;
 	return e;
@@ -667,28 +778,113 @@ static void bput(struct buf *b, const char *s, size_t n)
 	b->p[b->n] = 0;
 }
 
-/* one content line, folded at 75 octets (RFC 5545 3.1), never inside a UTF-8 sequence */
+/* a content line as it is (unfolded), folded at 75 octets (RFC 5545 3.1), never inside a
+ * UTF-8 sequence */
+static void fold(struct buf *b, const char *p, size_t n)
+{
+	size_t i = 0, col = 0;
+	while (i < n) {
+		size_t k = 1;
+		while (i + k < n && ((unsigned char)p[i + k] & 0xc0) == 0x80)
+			k++;
+		if (col + k > 75) {
+			bput(b, "\r\n ", 3);
+			col = 1;
+		}
+		bput(b, p + i, k);
+		col += k;
+		i += k;
+	}
+	bput(b, "\r\n", 2);
+}
+
+/* one content line */
 static void line(struct buf *b, const char *name, const char *value)
 {
 	struct buf l = { 0 };
 	bput(&l, name, strlen(name));
 	bput(&l, ":", 1);
 	bput(&l, value, strlen(value));
-	size_t i = 0, col = 0;
-	while (i < l.n) {
-		size_t k = 1;
-		while (i + k < l.n && ((unsigned char)l.p[i + k] & 0xc0) == 0x80)
-			k++;
-		if (col + k > 75) {
-			bput(b, "\r\n ", 3);
-			col = 1;
-		}
-		bput(b, l.p + i, k);
-		col += k;
-		i += k;
-	}
-	bput(b, "\r\n", 2);
+	fold(b, l.p ? l.p : "", l.n);
 	free(l.p);
+}
+
+/* lines kept as they came ('\n' after each, unfolded), folded again */
+static void lines_out(struct buf *b, const char *ls)
+{
+	for (const char *p = ls; p && *p;) {
+		const char *e = strchr(p, '\n');
+		size_t n = e ? (size_t)(e - p) : strlen(p);
+		fold(b, p, n);
+		p += n + (e != NULL);
+	}
+}
+
+static void lines_add(char **ls, const char *l)
+{
+	size_t a = *ls ? strlen(*ls) : 0, n = strlen(l);
+	char *p = realloc(*ls, a + n + 2);
+	if (!p)
+		return;
+	memcpy(p + a, l, n);
+	p[a + n] = '\n';
+	p[a + n + 1] = 0;
+	*ls = p;
+}
+
+/* ---- what the planner doesn't model, kept (spec 002 FR-011, SC-003) ----
+ * An entry's lines fall into what the planner models and what it doesn't. The second kind
+ * (links, attendees, categories, exceptions, a duration, another app's X- properties, any
+ * component inside it but a reminder) is written back as it came. Of the first, each group's
+ * lines as they came are written back while what the planner read from them is unchanged
+ * (a time zone, a repeat rule the planner can't show, a status, a text's language). */
+enum { K_DT, K_RRULE, K_STATUS, K_ALARM, K_REL, K_TEXT, K_N = K_TEXT + EF_N };
+struct keep {
+	char *lines;
+	char *g[K_N];
+	/* what the planner read from the groups */
+	struct period per;
+	int start, end, repeat, remind;
+	bool allday, done;
+	char *val[EF_N];
+};
+
+static void keep_free(struct keep *k)
+{
+	if (!k)
+		return;
+	free(k->lines);
+	for (int i = 0; i < K_N; i++)
+		free(k->g[i]);
+	for (int i = 0; i < EF_N; i++)
+		free(k->val[i]);
+	free(k);
+}
+
+static bool same_str(const char *a, const char *b)
+{
+	return !strcmp(a ? a : "", b ? b : "");
+}
+
+/* group g's lines as they came, when the planner hasn't changed what it read from them */
+static const char *kept(const struct entry *x, int g)
+{
+	const struct keep *k = x->keep;
+	if (!k || !k->g[g])
+		return NULL;
+	switch (g) {
+	case K_DT:
+		return period_eq(x->per, k->per) && x->start == k->start && x->end == k->end && x->allday == k->allday ? k->g[g]
+															: NULL;
+	case K_RRULE: return x->repeat == k->repeat ? k->g[g] : NULL;
+	case K_STATUS: return x->kind != E_TODO && x->kind != E_PRIO ? k->g[g] : x->done == k->done ? k->g[g] : NULL;
+	case K_ALARM: return x->kind != E_EVENT || x->remind == k->remind ? k->g[g] : NULL;
+	case K_REL: return x->kind != E_MARK ? k->g[g] : NULL;
+	default: {
+		const struct field *f = entry_sub((struct entry *)x, g - K_TEXT);
+		return f && same_str(f->value, k->val[g - K_TEXT]) ? k->g[g] : NULL;
+	}
+	}
 }
 
 static char *esc_text(const char *s)
@@ -933,10 +1129,12 @@ static const char *REP_FREQ[] = { "", "DAILY", "WEEKLY", "MONTHLY", "YEARLY" };
 
 /* a handwriting field: its text as txt, its ink, neat ink, words, display and state as
  * X-GLASSINE-<pre>INK and so on (pre "" for an entry's own field) */
-static void field_ics(struct buf *b, const struct field *f, const char *txt, const char *pre)
+static void field_ics(struct buf *b, const struct field *f, const char *txt, const char *pre, const char *raw)
 {
 	char n[48], v[64];
-	if (f->value) {
+	if (raw)
+		lines_out(b, raw);
+	else if (f->value) {
 		char *t = esc_text(f->value);
 		line(b, txt, t);
 		free(t);
@@ -965,6 +1163,18 @@ static void field_ics(struct buf *b, const struct field *f, const char *txt, con
 		snprintf(v, sizeof v, "neaten=%s\\;autograph=%s", SH[f->neaten % 3], SH[f->autograph % 3]);
 		snprintf(n, sizeof n, "X-GLASSINE-%sSHOW", pre);
 		line(b, n, v);
+	}
+	if (f->nout) {
+		/* the words from elsewhere: start+length of each, in bytes of the value */
+		struct buf o = { 0 };
+		bput(&o, "", 0);
+		for (int i = 0; i < f->nout; i++) {
+			snprintf(v, sizeof v, "%s%u+%u", i ? " " : "", f->out[i].start, f->out[i].len);
+			bput(&o, v, strlen(v));
+		}
+		snprintf(n, sizeof n, "X-GLASSINE-%sOUTSIDE", pre);
+		line(b, n, o.p ? o.p : "");
+		free(o.p);
 	}
 	if (f->state_len) {
 		char *t = b64(f->state, f->state_len);
@@ -1005,6 +1215,24 @@ static bool field_prop(struct field *f, const char *name, const char *val)
 	} else if (!strcmp(name, "STATE")) {
 		free(f->state);
 		f->state = unb64(val, &f->state_len);
+	} else if (!strcmp(name, "OUTSIDE")) {
+		free(f->out);
+		f->out = NULL;
+		f->nout = 0;
+		int n = 1;
+		for (const char *p = val; *p; p++)
+			n += *p == ' ';
+		f->out = calloc(n, sizeof *f->out);
+		for (const char *p = val; f->out && *p;) {
+			unsigned a, l;
+			int used = 0;
+			if (sscanf(p, "%u+%u%n", &a, &l, &used) != 2 || !used)
+				break;
+			f->out[f->nout++] = (struct pl_span){ a, l };
+			p += used;
+			while (*p == ' ')
+				p++;
+		}
 	} else
 		return false;
 	return true;
@@ -1019,8 +1247,11 @@ static void entry_ics(struct buf *b, const struct entry *x)
 	snprintf(v, sizeof v, "%lld", x->age);
 	line(b, "X-GLASSINE-CREATED", v);
 	line(b, "X-GLASSINE-KIND", KIND[x->kind]);
+	const char *dt = kept(x, K_DT);
 	if (x->kind == E_EVENT) {
-		if (x->allday) {
+		if (dt)
+			lines_out(b, dt);
+		else if (x->allday) {
 			fmt_date(v, sizeof v, x->per.start);
 			line(b, "DTSTART;VALUE=DATE", v);
 			fmt_date(w, sizeof w, x->per.start + (x->end > x->start ? x->end : 1));
@@ -1032,16 +1263,26 @@ static void entry_ics(struct buf *b, const struct entry *x)
 			line(b, "DTEND", w);
 		}
 	} else if (x->kind != E_HABIT) {
-		fmt_date(v, sizeof v, x->per.start);
-		line(b, "DTSTART;VALUE=DATE", v);
+		if (dt)
+			lines_out(b, dt);
+		else {
+			fmt_date(v, sizeof v, x->per.start);
+			line(b, "DTSTART;VALUE=DATE", v);
+		}
 		if (x->kind != E_MARK)
 			line(b, "X-GLASSINE-PERIOD", pkind_name(x->per.kind));
-	}
+	} else if (dt)
+		lines_out(b, dt);
+	const char *st = kept(x, K_STATUS);
 	if (x->kind == E_TODO || x->kind == E_PRIO) {
-		line(b, "STATUS", x->done ? "COMPLETED" : "NEEDS-ACTION");
+		if (st)
+			lines_out(b, st);
+		else
+			line(b, "STATUS", x->done ? "COMPLETED" : "NEEDS-ACTION");
 		snprintf(v, sizeof v, "%d", x->rank);
 		line(b, "X-GLASSINE-RANK", v);
-	}
+	} else if (st)
+		lines_out(b, st);
 	if (x->kind == E_NOTE) {
 		char *t = esc_text(x->slot); /* a template's name for it: TEXT, any character */
 		line(b, "X-GLASSINE-SLOT", t);
@@ -1051,18 +1292,24 @@ static void entry_ics(struct buf *b, const struct entry *x)
 		snprintf(v, sizeof v, "%u", x->habit);
 		line(b, "X-GLASSINE-HABIT", v);
 	}
-	field_ics(b, &x->f, x->kind == E_NOTE ? "DESCRIPTION" : "SUMMARY", "");
+	field_ics(b, &x->f, x->kind == E_NOTE ? "DESCRIPTION" : "SUMMARY", "", kept(x, K_TEXT + EF_TITLE));
+	if (kept(x, K_REL))
+		lines_out(b, kept(x, K_REL));
 	if (x->kind == E_EVENT) {
 		/* its page: where (LOCATION), notes (DESCRIPTION), with (X-GLASSINE-WITH: the
 		 * participants as written, no addresses), each with its own ink */
 		static const char *TXT[] = { "LOCATION", "DESCRIPTION", "X-GLASSINE-WITH" }, *PRE[] = { "WHERE-", "NOTES-", "WITH-" };
 		for (int i = 0; i < EF_N - 1; i++)
-			field_ics(b, &x->xf[i], TXT[i], PRE[i]);
-		if (x->repeat > REP_NEVER && x->repeat < REP_N) {
+			field_ics(b, &x->xf[i], TXT[i], PRE[i], kept(x, K_TEXT + i + 1));
+		if (kept(x, K_RRULE))
+			lines_out(b, kept(x, K_RRULE));
+		else if (x->repeat > REP_NEVER && x->repeat < REP_N) {
 			snprintf(v, sizeof v, "FREQ=%s", REP_FREQ[x->repeat]);
 			line(b, "RRULE", v);
 		}
-		if (x->remind >= 0) {
+		if (kept(x, K_ALARM))
+			lines_out(b, kept(x, K_ALARM));
+		else if (x->remind >= 0) {
 			line(b, "BEGIN", "VALARM");
 			line(b, "ACTION", "DISPLAY");
 			line(b, "DESCRIPTION", "Reminder");
@@ -1077,7 +1324,14 @@ static void entry_ics(struct buf *b, const struct entry *x)
 			line(b, "TRIGGER", v);
 			line(b, "END", "VALARM");
 		}
+	} else {
+		if (kept(x, K_RRULE))
+			lines_out(b, kept(x, K_RRULE));
+		if (kept(x, K_ALARM))
+			lines_out(b, kept(x, K_ALARM));
 	}
+	if (x->keep)
+		lines_out(b, x->keep->lines);
 	line(b, "END", comp);
 }
 
@@ -1087,6 +1341,7 @@ char *store_ics(const struct store *s)
 	line(&b, "BEGIN", "VCALENDAR");
 	line(&b, "VERSION", "2.0");
 	line(&b, "PRODID", "-//GlassineOS//Planner//EN");
+	lines_out(&b, s->zones);
 	for (int i = 0; i < s->n; i++) {
 		const struct entry *x = s->e[i];
 		if (x->kind == E_MARK) /* marks name their habit by its local id: written after it */
@@ -1137,6 +1392,51 @@ static int parse_dt(const char *v, int *day, int *min)
 	return 0;
 }
 
+/* a time zone's TZID in its kept lines */
+static bool zone_has(const char *zones, const char *tzid)
+{
+	if (!zones || !*tzid)
+		return false;
+	size_t n = strlen(tzid);
+	for (const char *p = zones; (p = strstr(p, "TZID:")); p += 5)
+		if (!strncmp(p + 5, tzid, n) && (p[5 + n] == '\n' || !p[5 + n]))
+			return true;
+	return false;
+}
+
+/* a VTIMEZONE's lines added to s->zones, unless one of its TZID is there already */
+static void zone_add(struct store *s, const char *lines)
+{
+	const char *t = strstr(lines, "\nTZID:");
+	char id[256] = "";
+	if (t)
+		sscanf(t + 6, "%255[^\n]", id);
+	if (zone_has(s->zones, id))
+		return;
+	size_t a = s->zones ? strlen(s->zones) : 0, n = strlen(lines);
+	char *p = realloc(s->zones, a + n + 1);
+	if (!p)
+		return;
+	memcpy(p + a, lines, n + 1);
+	s->zones = p;
+}
+
+/* the time zones of o that s doesn't have */
+static void zones_take(struct store *s, const struct store *o)
+{
+	for (const char *p = o->zones; p && *p;) {
+		const char *e = strstr(p, "END:VTIMEZONE\n");
+		if (!e)
+			break;
+		e += sizeof "END:VTIMEZONE\n" - 1;
+		char *one = strndup(p, e - p);
+		if (one)
+			zone_add(s, one);
+		free(one);
+		p = e;
+	}
+}
+
 bool store_parse_ics(struct store *s, const char *text)
 {
 	/* unfold */
@@ -1153,38 +1453,79 @@ bool store_parse_ics(struct store *s, const char *text)
 	if (!u.p)
 		return true;
 	struct entry *x = NULL;
-	char rel[48] = "";
-	struct mark { struct entry *e; char uid[48]; } *marks = NULL;
+	char rel[PL_UID] = "";
+	struct mark { struct entry *e; char uid[PL_UID]; } *marks = NULL;
 	int nm = 0;
 	int sday = 0, smin = 0, stimed = 0, eday = 0, emin = 0, etimed = -1;
 	bool alarm = false; /* inside an event's VALARM */
+	bool planner = false; /* the entry has the planner's data (else it came from elsewhere) */
+	int depth = 0;        /* inside a component of the entry the planner doesn't model */
+	char *zone = NULL;    /* a VTIMEZONE's lines, while it is read */
 	for (char *l = strtok(u.p, "\n"); l; l = strtok(NULL, "\n")) {
 		char *c = strchr(l, ':');
 		if (!c)
 			continue;
+		/* the line as it came, for what the planner keeps of it */
+		char *raw = (x || zone || !strncmp(l, "BEGIN:VTIMEZONE", 15)) ? strdup(l) : NULL;
 		*c = 0;
 		char *name = l, *val = c + 1, *semi = strchr(name, ';');
 		if (semi)
 			*semi = 0;
-		if (!strcmp(name, "BEGIN") && (!strcmp(val, "VEVENT") || !strcmp(val, "VTODO") || !strcmp(val, "VJOURNAL"))) {
+		if (!x && (zone || (!strcmp(name, "BEGIN") && !strcmp(val, "VTIMEZONE")))) {
+			/* a time zone of the file: kept whole, for the entries that name it */
+			if (raw)
+				lines_add(&zone, raw);
+			if (!strcmp(name, "END") && !strcmp(val, "VTIMEZONE")) {
+				if (zone)
+					zone_add(s, zone);
+				free(zone);
+				zone = NULL;
+			}
+			free(raw);
+			continue;
+		}
+		if (!x && !strcmp(name, "BEGIN") && (!strcmp(val, "VEVENT") || !strcmp(val, "VTODO") || !strcmp(val, "VJOURNAL"))) {
+			free(raw);
 			x = store_put(s);
 			if (!x)
 				break;
 			x->kind = !strcmp(val, "VEVENT") ? E_EVENT : !strcmp(val, "VTODO") ? E_TODO : E_NOTE;
 			x->per.kind = P_DAY;
 			x->remind = -1;
+			x->keep = calloc(1, sizeof *x->keep);
 			rel[0] = 0;
 			etimed = -1;
 			alarm = false;
+			planner = false;
+			depth = 0;
 			continue;
 		}
-		if (!x)
+		if (!x) {
+			free(raw);
 			continue;
+		}
+		struct keep *K = x->keep;
+		/* where the line is kept: with the lines the planner doesn't model (the default), with
+		 * a group it does, or nowhere (what the planner writes from its own data) */
+		char **to = K ? &K->lines : NULL;
+		if (depth) { /* a component inside the entry the planner doesn't know: kept whole */
+			if (!strcmp(name, "BEGIN"))
+				depth++;
+			else if (!strcmp(name, "END"))
+				depth--;
+			goto keep;
+		}
+		if (!strcmp(name, "BEGIN") && strcmp(val, "VALARM")) {
+			depth = 1;
+			goto keep;
+		}
 		if (!strcmp(name, "BEGIN") && !strcmp(val, "VALARM")) {
 			alarm = true;
-			continue;
+			to = K ? &K->g[K_ALARM] : NULL;
+			goto keep;
 		}
 		if (alarm) { /* its reminder: minutes before the start */
+			to = K ? &K->g[K_ALARM] : NULL;
 			if (!strcmp(name, "END"))
 				alarm = false;
 			else if (!strcmp(name, "TRIGGER")) {
@@ -1211,9 +1552,10 @@ bool store_parse_ics(struct store *s, const char *text)
 					x->remind = before || !m ? m : 0;
 				}
 			}
-			continue;
+			goto keep;
 		}
 		if (!strcmp(name, "END")) {
+			free(raw);
 			if (x->kind == E_EVENT) {
 				x->per = (struct period){ P_DAY, sday };
 				if (!stimed) {
@@ -1235,55 +1577,98 @@ bool store_parse_ics(struct store *s, const char *text)
 					nm++;
 				}
 			}
+			for (int f = 0; f < EF_N; f++) {
+				struct field *ff = entry_sub(x, f);
+				if (!ff)
+					continue;
+				if (!planner) /* an outside entry: its text came from elsewhere (FR-010) */
+					field_mark_outside(ff);
+				else { /* marks that don't fit the value are none */
+					size_t vl = ff->value ? strlen(ff->value) : 0;
+					int k = 0;
+					for (int i = 0; i < ff->nout; i++)
+						if (ff->out[i].len && ff->out[i].start + ff->out[i].len <= vl)
+							ff->out[k++] = ff->out[i];
+					ff->nout = k;
+				}
+			}
+			if (K) { /* what the planner read from the lines it keeps */
+				K->per = x->per, K->start = x->start, K->end = x->end, K->allday = x->allday;
+				K->done = x->done, K->repeat = x->repeat, K->remind = x->remind;
+				for (int f = 0; f < EF_N; f++) {
+					struct field *ff = entry_sub(x, f);
+					K->val[f] = ff && ff->value ? strdup(ff->value) : NULL;
+				}
+			}
 			x = NULL;
 			continue;
 		}
-		if (!strcmp(name, "UID"))
+		if (!strcmp(name, "UID")) {
 			snprintf(x->uid, sizeof x->uid, "%s", val);
-		else if (!strcmp(name, "X-GLASSINE-KIND")) {
+			to = NULL;
+		} else if (!strcmp(name, "X-GLASSINE-KIND")) {
 			for (int k = 0; k < E_NKINDS; k++)
 				if (!strcmp(val, KIND[k]))
 					x->kind = k;
-		} else if (!strcmp(name, "X-GLASSINE-CREATED"))
+			planner = true;
+			to = NULL;
+		} else if (!strcmp(name, "X-GLASSINE-CREATED")) {
 			x->age = atoll(val);
-		else if (!strcmp(name, "DTSTART"))
-			stimed = parse_dt(val, &sday, &smin) == 1;
-		else if (!strcmp(name, "DTEND"))
-			etimed = parse_dt(val, &eday, &emin);
-		else if (!strcmp(name, "X-GLASSINE-PERIOD")) {
+			to = NULL;
+		} else if (!strcmp(name, "DTSTART") || !strcmp(name, "DTEND") || !strcmp(name, "DURATION") || !strcmp(name, "DUE")) {
+			if (!strcmp(name, "DTSTART"))
+				stimed = parse_dt(val, &sday, &smin) == 1;
+			else if (!strcmp(name, "DTEND"))
+				etimed = parse_dt(val, &eday, &emin);
+			to = K ? &K->g[K_DT] : NULL;
+		} else if (!strcmp(name, "X-GLASSINE-PERIOD")) {
 			int k = pkind_parse(val);
 			if (k >= 0)
 				x->per.kind = k;
-		} else if (!strcmp(name, "STATUS"))
+			to = NULL;
+		} else if (!strcmp(name, "STATUS")) {
 			x->done = !strcmp(val, "COMPLETED");
-		else if (!strcmp(name, "X-GLASSINE-RANK"))
+			to = K ? &K->g[K_STATUS] : NULL;
+		} else if (!strcmp(name, "X-GLASSINE-RANK")) {
 			x->rank = atoi(val);
-		else if (!strcmp(name, "X-GLASSINE-SLOT")) {
+			to = NULL;
+		} else if (!strcmp(name, "X-GLASSINE-SLOT")) {
 			char *t = unesc_text(val);
 			snprintf(x->slot, sizeof x->slot, "%s", t ? t : "");
 			free(t);
-		} else if (!strcmp(name, "RELATED-TO"))
+			to = NULL;
+		} else if (!strcmp(name, "X-GLASSINE-HABIT"))
+			to = NULL; /* a mark's habit: its RELATED-TO names it */
+		else if (!strcmp(name, "RELATED-TO")) {
 			snprintf(rel, sizeof rel, "%s", val);
-		else if (!strcmp(name, "SUMMARY") || !strcmp(name, "DESCRIPTION") || !strcmp(name, "LOCATION") ||
-			 !strcmp(name, "X-GLASSINE-WITH")) {
-			/* an event's DESCRIPTION is its page's notes; a note's is its text */
+			to = K ? &K->g[K_REL] : NULL;
+		} else if (!strcmp(name, "SUMMARY") || !strcmp(name, "DESCRIPTION") || !strcmp(name, "LOCATION") ||
+			   !strcmp(name, "X-GLASSINE-WITH")) {
+			/* an event's DESCRIPTION is its page's notes; a note's is its text, the others'
+			 * SUMMARY (as the planner writes them); the rest is kept as it came */
 			int sub = EF_TITLE;
 			if (x->kind == E_EVENT)
 				sub = !strcmp(name, "SUMMARY") ? EF_TITLE : !strcmp(name, "LOCATION") ? EF_WHERE
 				      : !strcmp(name, "DESCRIPTION")                            ? EF_NOTES
 										: EF_WITH;
-			else if (strcmp(name, "SUMMARY") && strcmp(name, "DESCRIPTION"))
+			else if (strcmp(name, x->kind == E_NOTE ? "DESCRIPTION" : "SUMMARY"))
 				sub = -1;
 			struct field *f = entry_sub(x, sub);
 			if (f) {
 				free(f->value);
 				f->value = unesc_text(val);
+				if (K) {
+					free(K->g[K_TEXT + sub]);
+					K->g[K_TEXT + sub] = NULL;
+					to = &K->g[K_TEXT + sub];
+				}
 			}
 		} else if (!strcmp(name, "RRULE")) {
 			const char *fq = strstr(val, "FREQ=");
 			for (int r = REP_DAILY; fq && r < REP_N; r++)
 				if (!strncmp(fq + 5, REP_FREQ[r], strlen(REP_FREQ[r])))
 					x->repeat = r;
+			to = K ? &K->g[K_RRULE] : NULL;
 		} else if (!strncmp(name, "X-GLASSINE-", 11)) {
 			static const char *PRE[] = { "WHERE-", "NOTES-", "WITH-" };
 			const char *rest = name + 11;
@@ -1293,9 +1678,15 @@ bool store_parse_ics(struct store *s, const char *text)
 					f = &x->xf[i];
 					rest += strlen(PRE[i]);
 				}
-			field_prop(f, rest, val);
+			if (field_prop(f, rest, val))
+				to = NULL;
 		}
+	keep:
+		if (to && raw)
+			lines_add(to, raw);
+		free(raw);
 	}
+	free(zone);
 	for (int i = 0; i < nm; i++)
 		for (int j = 0; j < s->n; j++)
 			if (s->e[j]->kind == E_HABIT && !strcmp(s->e[j]->uid, marks[i].uid))
@@ -1377,7 +1768,7 @@ static struct entry *by_uid(struct store *s, const char *uid)
 	return NULL;
 }
 
-static bool has_uid(char (*l)[48], int n, const char *uid)
+static bool has_uid(char (*l)[PL_UID], int n, const char *uid)
 {
 	for (int i = 0; i < n; i++)
 		if (!strcmp(l[i], uid))
@@ -1389,6 +1780,7 @@ static bool has_uid(char (*l)[48], int n, const char *uid)
  * habits they name, by uid) */
 static void take_foreign(struct store *s, struct store *o)
 {
+	zones_take(s, o);
 	for (int pass = 0; pass < 2; pass++)
 		for (int i = 0; i < o->n; i++) {
 			struct entry *x = o->e[i];
@@ -1432,6 +1824,7 @@ static void replay(struct store *s, const char *text)
 	struct store o;
 	store_init(&o, NULL);
 	store_parse_ics(&o, text);
+	zones_take(s, &o);
 	for (int i = 0; i < o.n; i++) {
 		struct entry *x = o.e[i], *y = by_uid(s, x->uid);
 		if (x->kind == E_MARK || has_uid(s->deleted, s->ndel, x->uid))
@@ -1658,8 +2051,8 @@ bool store_save_settings(struct store *s)
 		return true;
 	mkdirs(s->dir);
 	char b[256];
-	snprintf(b, sizeof b, "# the planner's settings\nneaten %d\nstrength %.2f\nautograph %d\nmin_lane %d\n", s->neaten,
-		 s->strength, s->autograph, s->min_lane);
+	snprintf(b, sizeof b, "# the planner's settings\nneaten %d\nstrength %.2f\nautograph %d\nmin_lane %d\n%s", s->neaten,
+		 s->strength, s->autograph, s->min_lane, s->outside_hand ? "outside hand\n" : "");
 	return write_atomic(s->dir, "settings.conf", b);
 }
 
@@ -1705,6 +2098,8 @@ bool store_load(struct store *s)
 				s->strength = f;
 			else if (sscanf(l, "min_lane %d", &v) == 1 && v >= 80 && v <= 800)
 				s->min_lane = v; /* the agenda's smallest lane, logical px */
+			else if (!strcmp(l, "outside hand"))
+				s->outside_hand = 1; /* spec 002 FR-016: Another hand (else Typed) */
 		}
 		free(t);
 	}
