@@ -61,12 +61,15 @@ and if even about 70 % of its written size doesn't fit, it is cut with a fade be
 a tap on it opens the event's card, which shows the whole title. **When** a call to the bank
 from 14:30 to 15:30 is added, **Then** both events stand side by side in two equal lanes for
 as long as either runs, the dentist in the first, and a stroke belongs to the lane its
-pen-down point is in. **When** a title written in free time on one line is moved beside the
-dentist, **Then** its words are placed again onto the lines of its lane, each word's ink as
-written; moved back into free time, it is one line again. **When** five events run at once
-and their lanes would be narrower than about 4 cm, **Then** each gets a row of its own across
-the width and those hours are drawn at least twice as tall, marked in the hour margin; no
-event is hidden.
+pen-down point is in. **When** the person writes "call lab" into empty free time just after
+14:30, its `l`s begun above the half hour and its last letters past the time, **Then** one
+event from 14:30 to 15:30 exists with all of "call lab" as its title; a word written outside
+it after a pause, or far from it, is an event of its own. **When** a title written in free
+time on one line is moved beside the dentist, **Then** its words are placed again onto the
+lines of its lane, each word's ink as written; moved back into free time, it is one line
+again. **When** five events run at once and their lanes would be narrower than about 4 cm,
+**Then** each gets a row of its own across the width and those hours are drawn at least
+twice as tall, marked in the hour margin; no event is hidden.
 
 ### Scenario 2 – Move and stretch an event without writing (Priority: P1)
 
@@ -239,7 +242,19 @@ it says that it needs the handwriting service and why, and doesn't start.
     30-minute steps and the stroke goes. Any other stroke is writing: the event starts at the
     half hour the stroke starts in and lasts an hour, the stroke stays where it was written
     as the first ink of the event's title, and the title takes the next stroke at once, so
-    writing into an empty slot is writing from the first stroke;
+    writing into an empty slot is writing from the first stroke. A stroke begun in the hour
+    margin that is no bracket, no strike-through and no tap is writing too, as in the free
+    time beside it: no stroke written into an agenda is dropped. One written title is one
+    event: until the pen pauses (the pause after which the page settles), the title being
+    written takes every stroke whose pen-down lies near the strokes it took since the last
+    pause, up to about a line above or below them or a word's gap before or after them,
+    wherever that is: above the event's top (an ascender, a dot), below its end (a
+    descender), past its title's field, the time or the `]`, in the hour margin (there never
+    a bracket or a tap), the next word on the line, and also in the field or the lane of the
+    event above or below unless on that event's own ink. Its ink stays where it was
+    written. A block drawn there is still a block, with an event of its own. The writing
+    ends when the page settles, or at a tap or a drag. Writing after the pause, or farther
+    away, is new writing: in free time it makes a new event;
   - a finger on an event's title that moves more than 8 px moves the event, and one on the
     handle at the top or the bottom of its `[` moves that end, both in steps of 30 minutes
     and at least 30 minutes long. While moved, the brackets are dashed; while an end is
@@ -264,8 +279,9 @@ it says that it needs the handwriting service and why, and doesn't start.
   in rows instead. Each lane holds one event's brackets and its title at its start;
   neighbours meet as `] [` 12 px apart, and the hour lines run on across. In a lane under
   about 190 px the time stands under the title, and is left out when the event has no room
-  for it. A stroke belongs to the event whose lane holds its pen-down point, never to two. A
-  stroke whose pen-down point is in the gap between one lane's `]` and the next lane's `[`
+  for it. A stroke belongs to one event, never to two: the title being written when it is
+  near that writing (above), else the event whose lane holds its pen-down point. A stroke
+  whose pen-down point is in the gap between one lane's `]` and the next lane's `[`
   belongs to the nearer bracket's event (the `[` when both are as near), its ink where it
   was written. A lane's empty space inside a group (where its event has ended and the group
   goes on) is free time: a line or a stroke there makes a new event as in any free time,
@@ -553,6 +569,12 @@ Host level:
   a smaller smallest-lane setting puts the same group in lanes;
 - a pen-down in the gap between two lanes writes into the nearer bracket's event; one in a
   lane's empty space inside a group is free time;
+- writing begun in empty free time or in the hour margin makes one event whose title holds
+  every stroke of it until the pause, shown where it was written: ascenders begun above the
+  event's top, descenders below its end, letters past its field, the time and the `]`, a
+  second word on the line, an ascender in the title of the event ending just above; after
+  the pause, or far from the writing, a stroke makes a new event, and a block is always one
+  of its own;
 - the now line's pieces never overlap an event's brackets or title ink, nor a fold bar, at
   its height, and in a group in rows only its dot is left;
 - a small widget that can't fit a group's rows shows one fold bar, names the fold in its
@@ -651,6 +673,11 @@ Hardware: ink latency and refresh counts on a device, supervised.
   ink where it was written. In a lane's empty space inside a group, a line or a stroke makes
   a new event that joins the group; in free time, where no event runs, a stroke writes a new
   event (FR-018).
+- **A letter of a title being written that comes down outside it** (an ascender above the
+  event's top, a descender below its end, a letter past the `]` or in the hour margin, one
+  in the field of the event just above): it is that title's, and the written title stays one
+  event, its ink where it was written; once the pen has paused, a stroke there is new
+  writing (FR-018).
 - **A title that crosses lanes and rows**: its stored strokes never change; only where its
   words are drawn does.
 - **A strike-through, then Keep**: the stroke goes and the title is as it was before it.

@@ -49,6 +49,17 @@ int main(void)
 	CHECK(!settle_due(&s, false, 1500, 1000, PAUSE));
 	CHECK(settle_due(&s, false, 2300, 1000, PAUSE));
 
+	/* the pause between two strokes (FR-018): by the pen's times when both came the same way */
+	CHECK(!settle_paused(true, 2100, 1000, 9000, 1000, PAUSE));
+	CHECK(settle_paused(true, 2300, 1000, 1100, 1000, PAUSE)); /* a busy planner: the pen's time */
+	CHECK(!settle_paused(true, 5, 0xfffffc00u, 1, 0, PAUSE));   /* across the wrap: 1029 ms */
+	CHECK(settle_paused(true, 300, 0xfffffc00u, 1, 0, PAUSE));  /* 1324 ms */
+	CHECK(!settle_paused(true, 1000, 2000, 1, 0, PAUSE));       /* out of order: not a pause */
+	CHECK(settle_paused(true, 0, 1000, 2300, 1000, PAUSE));     /* no time: the planner's clock */
+	CHECK(!settle_paused(true, 2300, 0, 1500, 1000, PAUSE));
+	CHECK(settle_paused(false, 1100, 1000, 2300, 1000, PAUSE)); /* another way: the planner's clock */
+	CHECK(!settle_paused(false, 9000, 1000, 1500, 1000, PAUSE));
+
 	/* a tap that asks for nothing, nothing asked before: nothing asked after */
 	settle_tap_begin(&s);
 	CHECK(!settle_tap_end(&s));

@@ -109,6 +109,14 @@ static struct {
 	int nxs, xs_cap;
 	bool xs_on;
 	struct vfield draw_f; /* the free time whose margin the pen draws down */
+	bool xs_join;         /* its pen-down near the title being written: writing, no bracket, no tap */
+	double tool_p;        /* the pen's pressure (0..1), for the points kept outside the fields */
+	int xs_timed;         /* those points up to here have their time (the tool's frames) */
+	/* the title being written (view.h wr): the pen's time and the planner's when it last took
+	 * a stroke, to see the pause (PAUSE_MS) between it and the next */
+	uint32_t wr_t;
+	long long wr_ms;
+	bool wr_tool;         /* that stroke came by the tablet (outside the fields), not a region */
 	struct region *strike_rg; /* the title's region whose stroke struck it through: its reading waits */
 	/* the event the pen is in: its cluster's other brackets grey until BK_QUIET_MS after the
 	 * pen lifts or leaves; hover: the pen reports where it is before it touches */
@@ -268,6 +276,7 @@ static void relayout_later(void)
 
 static void layout(void);
 static void restore(struct region *rg, struct entry *e);
+static void restore_(struct region *rg, struct entry *e, bool live, bool empty);
 static void delete_ask(uint32_t id, bool struck);
 static void delete_done(bool del);
 
@@ -286,26 +295,39 @@ static bool xs_page(const struct ghw_point *p, size_t n, double dx, double dy)
 	return true;
 }
 
-/* a stroke the free time took whose pen-down lies in an event's lane, outside its title's
- * field, or in the gap between two lanes: that event's title's ink where it was written
- * (FR-018), under a number of its own (view_lane_stroke), and handed back to its region */
-static bool to_lane(uint32_t k, const struct pl_point *q, int n)
+/* a stroke kept in event e's title that its title's region didn't take (FR-018): handed back
+ * to that region, so its reading has it */
+static void to_title(struct entry *e)
 {
-	uint32_t as;
-	bool gap;
-	struct entry *e = view_lane_stroke(&P.v, &P.s, q, n, &as, &gap);
-	if (!e)
-		return false;
-	PL_TR("stroke %u of the free time in %s of event %u: its title's stroke %u", k, gap ? "the gap" : "the lane", e->id, as);
 	for (struct region *r2 = P.regions; r2; r2 = r2->next)
 		if (r2->entry == e->id && r2->f.sub == 0)
 			restore(r2, e);
 	note(e->id);
-	return true;
 }
 static void free_relayout(void *ud)
 {
 	layout();
+}
+
+/* the title being written (FR-018): its writing ends at the pen's pause, from the last stroke
+ * it took to this one's pen-down (t0, 0: none; tool: it comes by the tablet), and when the page
+ * settles (the main loop) */
+static void writing_end(const char *why)
+{
+	if (!P.v.wr)
+		return;
+	PL_TR("%s: event %u's title is written", why, P.v.wr);
+	view_pen_pause(&P.v);
+}
+static void writing_pause(uint32_t t0, bool tool)
+{
+	if (P.v.wr && settle_paused(tool == P.wr_tool, t0, P.wr_t, now_ms(), P.wr_ms, PAUSE_MS))
+		writing_end("the pen paused");
+}
+/* a stroke was kept (its last point at pen time t): the writing, if any, goes on from it */
+static void writing_on(uint32_t t, bool tool)
+{
+	P.wr_t = t, P.wr_ms = now_ms(), P.wr_tool = tool;
 }
 
 static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct ghw_point *p, size_t n)
@@ -325,6 +347,7 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 		P.dirty = true;
 		return;
 	}
+	writing_pause(p[0].time, false);
 	if (rg->f.k == F_FREE) {
 		/* a block drawn in the free time: an event over that time, in 30-minute steps; a
 		 * stroke written there: an event at that time, the stroke its title's first ink, its
@@ -338,16 +361,6 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 				delete_ask(id, true);
 				return;
 			}
-			/* also one in the gap between one lane's "]" and the next one's "[": the nearest
-			 * bracket's event's, its ink where it was written (board event.route); one in a
-			 * lane's empty space is free time below: it makes an event, which joins the group */
-			if (to_lane(k, P.xpt, P.nxs)) {
-				P.nxs = 0;
-				P.dirty = true;
-				relayout_later();
-				wl_display_flush(P.dpy); /* the ink back to the service before the page is painted */
-				return;
-			}
 			P.nxs = 0;
 		}
 		struct pl_point *q = malloc(n * sizeof *q);
@@ -355,11 +368,25 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 			return;
 		for (size_t i = 0; i < n; i++)
 			q[i] = (struct pl_point){ (float)p[i].x, (float)p[i].y, (float)p[i].pressure, p[i].time };
-		bool kept;
+		/* also one in the gap between one lane's "]" and the next one's "[": the nearest
+		 * bracket's event's, its ink where it was written (board event.route); one in a
+		 * lane's empty space is free time below: it makes an event, which joins the group */
+		struct vpen_out o;
 		struct vfield f = rg->f;
-		struct entry *x = view_free_stroke(&P.v, &P.s, &f, k, q, (int)n, free_relayout, NULL, &kept);
+		struct entry *x = view_free_pen(&P.v, &P.s, &f, k, q, (int)n, free_relayout, NULL, &o);
 		free(q);
-		if (x && kept) {
+		if (x)
+			writing_on(p[n - 1].time, false);
+		if (x && (o.how == VP_LANE || o.how == VP_GAP || o.how == VP_WRITING)) {
+			PL_TR("stroke %u of the free time in %s of event %u: its title's stroke %u", k,
+			      o.how == VP_GAP ? "the gap" : o.how == VP_LANE ? "the lane" : "the writing", x->id, o.k);
+			to_title(x);
+			P.dirty = true;
+			relayout_later();
+			wl_display_flush(P.dpy); /* the ink back to the service before the page is painted */
+			return;
+		}
+		if (x && o.how == VP_NEW) {
 			for (struct region *r2 = P.regions; r2; r2 = r2->next)
 				if (r2->entry == x->id)
 					restore(r2, x); /* read anew: the stroke is its first writing */
@@ -391,10 +418,25 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 	for (size_t i = 0; i < n; i++)
 		q[i] = (struct pl_point){ (float)p[i].x, (float)p[i].y, (float)p[i].pressure, p[i].time };
 	bool made = !rg->entry || !store_get(&P.s, rg->entry);
-	struct entry *e = field_stroke(&P.s, &rg->entry, rg->f.sub, &rg->mk, k, q, (int)n);
+	struct vpen_out o;
+	struct entry *e = view_field_pen(&P.v, &P.s, &rg->f, &rg->entry, &rg->mk, k, q, (int)n, &o);
 	free(q);
 	if (!e)
 		return;
+	writing_on(p[n - 1].time, false);
+	if (o.how == VP_WRITING) {
+		/* the title being written's, come down in this event's title: that region is given its
+		 * own ink back without it, the title being written its ink with it */
+		PL_TR("stroke %u of %s near the writing of event %u: its title's stroke %u", k, rg->name, e->id, o.k);
+		struct entry *own = rg->entry ? store_get(&P.s, rg->entry) : NULL;
+		if (own)
+			restore_(rg, own, true, true);
+		to_title(e);
+		P.dirty = true;
+		relayout_later();
+		wl_display_flush(P.dpy);
+		return;
+	}
 	note(e->id); /* FR-024: kept at once */
 	if (handback_again(&P.hb, rg)) {
 		/* given to the service before a restore of its region reached it: gone there */
@@ -501,10 +543,10 @@ static const struct wl_callback_listener hb_listener = { hb_done };
 /* the entry's ink back to its region; replaces what the region holds in the service, so a
  * stroke already given to it there but not yet here is handed back again when it comes
  * (handback, regions.h). A new region's first restore needs none: its rectangle follows */
-static void restore_(struct region *rg, struct entry *e, bool live)
+static void restore_(struct region *rg, struct entry *e, bool live, bool empty)
 {
 	const struct field *f = entry_sub(e, rg->f.sub);
-	if (!f || (!f->ns && !f->value))
+	if (!f || (!f->ns && !f->value && !empty))
 		return;
 	PL_TR("restore %s: %d strokes", rg->name, f->ns);
 	struct ghw_stored_stroke *st = calloc(f->ns ? f->ns : 1, sizeof *st);
@@ -542,7 +584,7 @@ static void restore_(struct region *rg, struct entry *e, bool live)
 }
 static void restore(struct region *rg, struct entry *e)
 {
-	restore_(rg, e, true);
+	restore_(rg, e, true, false);
 }
 
 /* a new region for a field: what only a new one needs (the rest regions_sync sets) */
@@ -561,7 +603,7 @@ static struct ghw_region *region_make(void *ud, struct region *rg)
 	ghw_region_set_display(rg->r, (rg->display = regions_display(&P.s, rg)) ? GHW_DISPLAY_SET : GHW_DISPLAY_INK);
 	struct entry *e = rg->entry ? store_get(&P.s, rg->entry) : NULL;
 	if (e)
-		restore_(rg, e, false);
+		restore_(rg, e, false, false);
 	return rg->r;
 }
 
@@ -1386,6 +1428,7 @@ static void tap(double x, double y, bool finger)
 {
 	struct view *v = &P.v;
 	settle_tap_begin(&P.st); /* a relayout the writing asked for keeps its pause */
+	view_pen_pause(&P.v);     /* a tap: no title is being written on (FR-018) */
 	/* what is shown before: a popover opened or closed over the same page repaints only
 	 * its rectangle and the bar (FR-061), not the whole page */
 	enum overlay ov0 = v->ov;
@@ -1544,6 +1587,7 @@ static void finger_motion(double x, double y)
 	hold_move(&P.hold, x, y);
 	int mode = P.drag_mode == 1 ? 0 : P.drag_mode == 3 ? 1 : 2;
 	if (P.v.drag != P.drag && (fabs(x - P.tx) > HOLD_SLOP || fabs(y - P.ty) > HOLD_SLOP)) {
+		writing_end("an event dragged"); /* the event moves: no title is written on */
 		/* past the slop: a drag; moved, its brackets turn dashed, an end held, its serifs
 		 * thicken */
 		P.v.drag = P.drag, P.v.drag_end = mode;
@@ -1721,7 +1765,7 @@ static void xs_add(double x, double y)
 			return;
 		P.xpt = n, P.xs_cap = cap;
 	}
-	P.xpt[P.nxs++] = (struct pl_point){ (float)x, (float)(y + P.v.scroll), 0.5f, 0 };
+	P.xpt[P.nxs++] = (struct pl_point){ (float)x, (float)(y + P.v.scroll), (float)P.tool_p, 0 };
 }
 
 /* the event the pen is in (down, or hovering): the other brackets of its cluster grey; none,
@@ -1785,10 +1829,45 @@ static void tt_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t s)
 	P.nxs = 0;
 	P.v.draw_on = false;
 	P.xs_on = !P.v.tm && P.v.ov == OV_NONE && !P.v.ed && !in_field(down_x, down_y);
-	const struct vfield *mf = P.xs_on ? view_margin_at(&P.v, down_x, down_y + P.v.scroll) : NULL;
+	P.xs_timed = 0;
+	/* near the title being written: writing, never a bracket or a tap (FR-018) */
+	writing_pause(0, true); /* its time comes with the frame: the planner's clock */
+	P.xs_join = P.xs_on && view_writing_at(&P.v, down_x, down_y + P.v.scroll);
+	const struct vfield *mf = P.xs_on && !P.xs_join ? view_margin_at(&P.v, down_x, down_y + P.v.scroll) : NULL;
 	P.draw_f = mf ? *mf : (struct vfield){ 0 };
 	if (P.xs_on)
 		xs_add(P.tool_x, P.tool_y);
+}
+/* a stroke outside every field that is no strike-through, bracket or tap (FR-018): the title
+ * being written's when it began near it, else writing in an agenda's hour margin makes an
+ * event as in its free time; never dropped while it is writing there */
+static void out_stroke(void)
+{
+	uint32_t last = P.xs_timed > 0 ? P.xpt[P.xs_timed - 1].t : 0;
+	for (int i = P.xs_timed; i < P.nxs; i++) /* the points since the last frame: its time */
+		P.xpt[i].t = last;
+	struct vpen_out o;
+	struct entry *x = view_out_pen(&P.v, &P.s, P.xpt, P.nxs, free_relayout, NULL, &o);
+	if (!x) {
+		PL_TR("stroke outside the fields, %d points: nowhere", P.nxs);
+		return;
+	}
+	writing_on(P.xpt[P.nxs - 1].t, true);
+	if (o.how == VP_WRITING) {
+		PL_TR("stroke outside the fields, %d points, near the writing of event %u: its title's stroke %u", P.nxs, x->id, o.k);
+		to_title(x);
+		relayout_later();
+	} else {
+		PL_TR("stroke outside the fields, %d points, in the hour margin: event %u", P.nxs, x->id);
+		if (o.how == VP_NEW)
+			for (struct region *r2 = P.regions; r2; r2 = r2->next)
+				if (r2->entry == x->id)
+					restore(r2, x); /* read anew: the stroke is its first writing */
+		save();
+		relayout_later();
+	}
+	P.dirty = true;
+	wl_display_flush(P.dpy);
 }
 static void tt_up(void *d, struct zwp_tablet_tool_v2 *t)
 {
@@ -1819,8 +1898,11 @@ static void tt_up(void *d, struct zwp_tablet_tool_v2 *t)
 		layout();
 		P.dirty = true;
 		content_tap(&P.said);
+	} else if (xs && P.nxs > 0 && (P.xs_join || fabs(P.tool_x - down_x) >= 8 || fabs(P.tool_y - down_y) >= 8)) {
+		out_stroke();
 	} else if (fabs(P.tool_x - down_x) < 8 && fabs(P.tool_y - down_y) < 8 && !in_field(down_x, down_y) && !P.v.tm)
 		tap(down_x, down_y, false);
+	P.xs_join = false;
 }
 static void tt_motion(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fixed_t y)
 {
@@ -1834,18 +1916,25 @@ static void tt_motion(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fi
 		xs_add(P.tool_x, P.tool_y);
 		/* down the margin, more down than across: a bracket being drawn */
 		double dy = fabs(P.tool_y - down_y), dx = fabs(P.tool_x - down_x);
-		if (P.draw_f.k == F_FREE && P.draw_f.mpp > 0 && (P.v.draw_on || (dy >= 12 && dy > 2 * dx)))
+		if (P.draw_f.k == F_FREE && P.draw_f.mpp > 0 && (P.v.draw_on || view_margin_line(dx, dy)))
 			draw_step();
 	}
 }
-static void tt_pressure(void *d, struct zwp_tablet_tool_v2 *t, uint32_t p) {}
+static void tt_pressure(void *d, struct zwp_tablet_tool_v2 *t, uint32_t p)
+{
+	P.tool_p = p / 65535.0;
+}
 static void tt_distance(void *d, struct zwp_tablet_tool_v2 *t, uint32_t p) {}
 static void tt_tilt(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t a, wl_fixed_t b) {}
 static void tt_rot(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t a) {}
 static void tt_slider(void *d, struct zwp_tablet_tool_v2 *t, int32_t a) {}
 static void tt_wheel(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t a, int32_t b) {}
 static void tt_button(void *d, struct zwp_tablet_tool_v2 *t, uint32_t s, uint32_t b, uint32_t st) {}
-static void tt_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) {}
+static void tt_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time)
+{
+	for (; P.xs_on && P.xs_timed < P.nxs; P.xs_timed++)
+		P.xpt[P.xs_timed].t = time; /* the points outside the fields: the pen's time, as a region's have */
+}
 static const struct zwp_tablet_tool_v2_listener tool_listener = { tt_type, tt_serial, tt_wacom, tt_cap, tt_done,
 	tt_removed, tt_in, tt_out, tt_down, tt_up, tt_motion, tt_pressure, tt_distance, tt_tilt, tt_rot, tt_slider,
 	tt_wheel, tt_button, tt_frame };
@@ -2248,10 +2337,16 @@ int main(int argc, char **argv)
 	xdg_toplevel_set_app_id(P.top, "glassine-planner");
 	xdg_toplevel_set_title(P.top, "Planner");
 	P.W = 702, P.H = 884;
+	P.tool_p = 0.5;
 	wl_surface_commit(P.surf);
 	watch_voice();
 
 	while (P.running && !stop) {
+		/* the page settles: the title being written is written (FR-018); its layout rewraps it */
+		if (P.v.wr && !P.pen_down && now_ms() - P.pen_up_ms >= PAUSE_MS) {
+			writing_end("the page settles");
+			P.dirty = true;
+		}
 		if (P.configured && settle_due(&P.st, P.pen_down, now_ms(), P.pen_up_ms, PAUSE_MS)) {
 			PL_TR("relayout after the pen's pause");
 			if (!P.refused)
@@ -2296,7 +2391,7 @@ int main(int argc, char **argv)
 		wl_display_flush(P.dpy);
 		struct pollfd fds[2] = { { wl_display_get_fd(P.dpy), POLLIN, 0 }, { P.ino, POLLIN, 0 } };
 		int timeout = -1;
-		if (P.st.asked) {
+		if (P.st.asked || P.v.wr) {
 			long long left = PAUSE_MS - (now_ms() - P.pen_up_ms);
 			timeout = left > 0 ? (int)left + 5 : 50;
 		}

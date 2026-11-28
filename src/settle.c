@@ -23,6 +23,13 @@ bool settle_due(struct settle *s, bool pen_down, long long now, long long pen_up
 	return true;
 }
 
+bool settle_paused(bool same_way, uint32_t t0, uint32_t t1, long long now, long long last, long long pause)
+{
+	if (same_way && t0 && t1)
+		return (int32_t)(t0 - t1) >= pause;
+	return now - last >= pause;
+}
+
 void settle_done(struct settle *s)
 {
 	s->asked = false;
