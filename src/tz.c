@@ -41,7 +41,8 @@ static int rule_day(const struct tz_rule *r, int y)
 			d += 7;
 		return d;
 	}
-	int md = r->mday < 1 ? 1 : r->mday > dl - d1 + 1 ? dl - d1 + 1 : r->mday;
+	int dim = dl - d1 + 1, md = r->mday < 0 ? dim + 1 + r->mday : r->mday;
+	md = md < 1 ? 1 : md > dim ? dim : md;
 	int d = d1 + md - 1;
 	if (r->wday >= 0)
 		d += (r->wday - sunday_wday(d) + 7) % 7;
@@ -192,7 +193,7 @@ int tz_parse_value(const char *v, long long *wall)
 	if (sscanf(v + 9, "%2d%2d%2d", &hh, &mi, &ss) < 2)
 		return -1;
 	*wall = day * 86400 + hh * 3600 + mi * 60 + ss;
-	return strchr(v + 9, 'Z') ? 2 : 1;
+	return v[15] == 'Z' ? 2 : 1;
 }
 
 static const char *WD[] = { "SU", "MO", "TU", "WE", "TH", "FR", "SA" };
@@ -206,7 +207,7 @@ static bool obs_rule(struct tz_obs *o, const char *v)
 	o->r.week = 0;
 	o->r.mday = 0;
 	o->r.wday = -1;
-	int sd = -1, minmd = 0;
+	int sd = -1, minmd = 0, negmd = 0;
 	if (o->start != LLONG_MIN) {
 		int y, m, d;
 		day_to_ymd((int)fdiv(o->start, 86400), &y, &m, &d);
@@ -235,6 +236,8 @@ static bool obs_rule(struct tz_obs *o, const char *v)
 				int md = atoi(q);
 				if (md > 0 && (!minmd || md < minmd))
 					minmd = md;
+				if (md < 0 && (!negmd || md < negmd))
+					negmd = md;
 				while (*q && *q != ',' && *q != ';')
 					q++;
 				if (*q == ',')
@@ -250,7 +253,7 @@ static bool obs_rule(struct tz_obs *o, const char *v)
 		}
 	}
 	if (o->r.wday >= 0 && !o->r.week) /* BYDAY=SU;BYMONTHDAY=8,...: the first Sunday on or after */
-		o->r.mday = minmd ? minmd : 1;
+		o->r.mday = minmd ? minmd : negmd ? negmd : 1;
 	else if (o->r.wday < 0)
 		o->r.mday = minmd ? minmd : sd > 0 ? sd : 1;
 	return true;
@@ -469,7 +472,8 @@ struct tz *tz_from_tzif(const char *id, const unsigned char *d, unsigned long le
 		long long isut = be(h + 20, 4), isstd = be(h + 24, 4), leap = be(h + 28, 4), timecnt = be(h + 32, 4),
 			  typecnt = be(h + 36, 4), charcnt = be(h + 40, 4);
 		unsigned long body = timecnt * sz + timecnt + typecnt * 6 + charcnt + leap * (sz + 4) + isstd + isut;
-		if (timecnt < 0 || typecnt <= 0 || off + 44 + body > len)
+		if (timecnt < 0 || typecnt <= 0 || isut < 0 || isstd < 0 || leap < 0 || charcnt < 0 || timecnt > 100000 ||
+		    typecnt > 256 || leap > 100000 || charcnt > 100000 || isut > 256 || isstd > 256 || off + 44 + body > len)
 			return NULL;
 		if (pass == 0 && ver >= '2') {
 			off += 44 + body;
@@ -675,15 +679,24 @@ char *tz_vtimezone(const struct tz *z)
 	if (nr == 2 && z->no == 2) {
 		for (int i = 0; i < 2; i++) {
 			const struct tz_obs *o = &z->o[i];
-			int day = rule_day(&o->r, 1970), y, m, d;
+			/* a change time past midnight either way (POSIX "/26", "/-1"): on the day it falls on */
+			int sh = o->r.at >= 0 ? o->r.at / 86400 : -((-o->r.at + 86399) / 86400), at = o->r.at - sh * 86400;
+			int day = rule_day(&o->r, 1970) + sh, y, m, d;
 			day_to_ymd(day, &y, &m, &d);
 			char f[16], t[16];
 			fmt_off(f, o->from);
 			fmt_off(t, o->to);
 			add(&b, &n, "BEGIN:%s\n", o->dst ? "DAYLIGHT" : "STANDARD");
-			add(&b, &n, "DTSTART:%04d%02d%02dT%02d%02d%02d\n", y, m, d, o->r.at / 3600 % 24, o->r.at / 60 % 60,
-			    o->r.at % 60);
-			if (o->r.wday >= 0 && o->r.week)
+			add(&b, &n, "DTSTART:%04d%02d%02dT%02d%02d%02d\n", y, m, d, at / 3600, at / 60 % 60, at % 60);
+			if (sh && o->r.wday >= 0 && o->r.week) {
+				/* the nth weekday, a day or more on: that weekday among the month days it can be */
+				int wd = ((o->r.wday + sh) % 7 + 7) % 7, lo = o->r.week > 0 ? 7 * (o->r.week - 1) + 1 + sh : 7 * o->r.week + sh;
+				char md[64] = "";
+				for (int k = lo; k < lo + 7; k++)
+					if (k && k >= -31 && k <= 31)
+						snprintf(md + strlen(md), sizeof md - strlen(md), "%s%d", *md ? "," : "", k);
+				add(&b, &n, "RRULE:FREQ=YEARLY;BYMONTH=%d;BYDAY=%s;BYMONTHDAY=%s\n", o->r.month, WD[wd], md);
+			} else if (o->r.wday >= 0 && o->r.week)
 				add(&b, &n, "RRULE:FREQ=YEARLY;BYMONTH=%d;BYDAY=%d%s\n", o->r.month, o->r.week, WD[o->r.wday]);
 			else if (o->r.wday >= 0)
 				add(&b, &n, "RRULE:FREQ=YEARLY;BYMONTH=%d;BYDAY=%s;BYMONTHDAY=%d,%d,%d,%d,%d,%d,%d\n", o->r.month,

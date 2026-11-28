@@ -58,7 +58,7 @@ else `/etc/localtime`; `GLASSINE_PLANNER_TZ` overrides both (tests). When it cha
 events keep their moment and floating ones their clock time.
 
 An entry the planner didn't write (no `X-GLASSINE-KIND`: made by another calendar app) is an
-outside entry (spec 002). Its text is shown typed in the voice's text face, beside the
+outside entry (spec 002); once the planner has written it, `X-GLASSINE-ORIGIN:elsewhere` says so. Its text is shown typed in the voice's text face, beside the
 handwritten entries; the person can write after it with the pen or change it in text mode. The
 words that came from elsewhere are listed in `X-GLASSINE-<field>OUTSIDE` (a TEXT value:
 `start+length` in bytes of the field's text for each word, separated by spaces, such as

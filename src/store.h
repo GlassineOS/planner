@@ -150,7 +150,12 @@ struct entry {
 	long long u0, u1;
 	int lday, lstart, lend;
 	bool lset;
-	bool outside; /* it came from elsewhere (no X-GLASSINE-KIND): it keeps its zone */
+	bool outside; /* it came from elsewhere (X-GLASSINE-ORIGIN): it keeps its zone */
+	/* an outside to-do's DTSTART (0) and DUE (1) as they came: their kind (tz_parse_value's,
+	 * -1 none), wall time and TZID, so a move to another day keeps both, shifted */
+	int8_t tdk[2];
+	long long tdw[2];
+	char tdz[2][64];
 };
 enum { Z_FLOAT, Z_UTC, Z_TZ };
 /* an entry's handwriting fields: its title or text, and an event's page's */

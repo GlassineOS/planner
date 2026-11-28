@@ -296,6 +296,58 @@ int main(void)
 		store_free(&r);
 		store_free(&s);
 	}
+	/* ---- change times past midnight: a VTIMEZONE others can read, the same offsets ---- */
+	{
+		const char *zs[] = { "<-02>2<-01>,M3.5.0/-1,M10.5.0/0", "IST-2IDT,M3.4.4/26,M10.5.0" };
+		for (int i = 0; i < 2; i++) {
+			struct tz *a = tz_from_posix(zs[i]);
+			char *v = a ? tz_vtimezone(a) : NULL;
+			CHECK(v && !strstr(v, "T-0") && !strstr(v, "T-1") && !strstr(v, "T24") && !strstr(v, "T25") && !strstr(v, "T26"));
+			struct tz *b = v ? tz_from_vtimezone(v) : NULL;
+			CHECK(b != NULL);
+			for (long long t = W(2027, 1, 1, 0, 0); a && b && t < W(2029, 1, 1, 0, 0); t += 1800)
+				if (tz_offset(a, t) != tz_offset(b, t)) {
+					CHECK_INT(tz_offset(b, t), tz_offset(a, t));
+					break;
+				}
+			free(v);
+			tz_free(a), tz_free(b);
+		}
+	}
+
+	/* ---- outside stays outside after a save; its to-do's due date; a zone nobody knows ---- */
+	{
+		setenv("GLASSINE_PLANNER_TZ", BERLIN, 1);
+		struct store s;
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, EDS_NY));
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:todo-1@server.example.org\r\n"
+					 "DUE;VALUE=DATE:20270312\r\nSUMMARY:pay the rent\r\nEND:VTODO\r\n"
+					 "BEGIN:VEVENT\r\nUID:odd-1@server.example.org\r\nDTSTART;TZID=Mars/Olympus:20270311T100000\r\n"
+					 "DTEND;TZID=Mars/Olympus:20270311T110000\r\nSUMMARY:somewhere\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"));
+		char *o1 = store_ics(&s);
+		struct store r;
+		store_init(&r, NULL);
+		CHECK(store_parse_ics(&r, o1));
+		struct entry *ny = by_title(&r, "call with the New York team"), *td = by_title(&r, "pay the rent"),
+			     *od = by_title(&r, "somewhere");
+		CHECK(ny && td && od);
+		if (ny && td && od) {
+			CHECK(ny->outside && td->per.start == day_from_ymd(2027, 3, 12));
+			CHECK(od->start == 10 * 60);
+			ny->start += 60, ny->end += 60;
+			store_move(&r, td->id, day_from_ymd(2027, 3, 15));
+			od->start += 60, od->end += 60;
+			char *o2 = store_ics(&r), *u = unfold(o2);
+			CHECK(has_line(u, "DTSTART;TZID=/freeassociation.sourceforge.net/America/New_York:20270311T100000"));
+			CHECK(has_line(u, "DUE;VALUE=DATE:20270315") && !strstr(u, "DTSTART;VALUE=DATE:20270315"));
+			CHECK(has_line(u, "DTSTART;TZID=Mars/Olympus:20270311T110000"));
+			free(o2), free(u);
+		}
+		free(o1);
+		store_free(&r);
+		store_free(&s);
+	}
 	unsetenv("GLASSINE_PLANNER_TZ");
 	return t_done("tz");
 }
