@@ -79,6 +79,10 @@ struct field {
 	 * or in another hand (FR-016), never as the person's ink or font */
 	struct pl_span *out;
 	int nout;
+	/* read with it: X-GLASSINE-<field>SUM, the text the planner wrote beside its ink (a hash);
+	 * another text means another app changed it (001 FR-025a) */
+	bool hassum;
+	unsigned long long sum;
 };
 void field_free(struct field *f);
 void field_add_stroke(struct field *f, uint32_t k, const struct pl_point *p, int n);
@@ -166,6 +170,7 @@ struct entry {
 	int lday, lstart, lend;
 	bool lset;
 	bool outside; /* it came from elsewhere (X-GLASSINE-ORIGIN): it keeps its zone */
+	bool sumtext; /* a journal entry with a SUMMARY and no DESCRIPTION: its text is its SUMMARY */
 	/* an outside to-do's DTSTART (0) and DUE (1) as they came: their kind (tz_parse_value's,
 	 * -1 none), wall time and TZID, so a move to another day keeps both, shifted */
 	int8_t tdk[2];

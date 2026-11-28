@@ -652,6 +652,24 @@ int main(int argc, char **argv)
 		setenv("GLASSINE_PLANNER_TZ", tzk, 1);
 	else
 		unsetenv("GLASSINE_PLANNER_TZ");
+	/* a long outside title beside another event: its typed words wrapped to its lane (spec 001
+	 * FR-018 as board event.wrap shows it for ink) */
+	for (int vi = 0; vi < 3; vi++) {
+		struct store o;
+		store_init(&o, NULL);
+		sample_fill(&o);
+		store_parse_ics(&o, OUTSIDE_DAY11);
+		store_parse_ics(&o, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Calendar Server//EN\r\n"
+				    "BEGIN:VEVENT\r\nUID:long-1@cloud.example.org\r\nDTSTAMP:20270301T080000Z\r\n"
+				    "DTSTART:20270311T100000\r\nDTEND:20270311T113000\r\n"
+				    "SUMMARY:quarterly planning review with the whole team\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+		struct period d = period_of(P_DAY, today);
+		store_choose(&o, d, d.start, "day-agenda");
+		struct view v = { .per = d, .today = today, .W = 702, .H = 896 };
+		shot(&o, VOICES[vi], &v, "sync.outside.lane");
+		n++;
+		store_free(&o);
+	}
 	for (int vi = 0; vi < 3; vi++) {
 		char p[128];
 		snprintf(p, sizeof p, "%s/tmp.%s.png", DIR, VOICES[vi]);
