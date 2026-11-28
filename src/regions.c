@@ -126,3 +126,19 @@ void regions_sync(struct region **list, const struct region_env *e, const struct
 			drop(list, x, ops);
 	}
 }
+
+uint32_t handback_sent(struct handback *h, struct region *rg)
+{
+	return rg->hb = ++h->sent;
+}
+
+void handback_back(struct handback *h, uint32_t m)
+{
+	if (m > h->back && m <= h->sent)
+		h->back = m;
+}
+
+bool handback_again(const struct handback *h, const struct region *rg)
+{
+	return rg->hb > h->back;
+}

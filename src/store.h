@@ -69,10 +69,18 @@ struct field {
 	int nneat;
 	uint8_t neaten, autograph; /* SHOW_* */
 	uint32_t gen; /* its ink's version: new on every change to strokes, neat strokes or words (0: none yet) */
+	uint32_t ktop; /* one past the highest stroke number it has held (also of strokes gone since) */
 };
 void field_free(struct field *f);
 void field_add_stroke(struct field *f, uint32_t k, const struct pl_point *p, int n);
 void field_remove_stroke(struct field *f, uint32_t k);
+/* strokes a field's region may have numbered that the planner hasn't had yet (on their way,
+ * or not kept): a number taken for ink from elsewhere stays this far past what it has held */
+#define PL_K_AHEAD 256
+/* a number for a stroke that comes into the field from another region (that region counts
+ * apart): past every number the field held and every one its own region may still give
+ * before the stroke is handed back to it (a region numbers on above what it is handed) */
+uint32_t field_fresh_k(const struct field *f);
 void field_set_value(struct field *f, const char *text, const void *state, size_t len);
 /* the word layout (copied); n 0 clears it */
 void field_set_words(struct field *f, const struct pl_word *w, int n);
