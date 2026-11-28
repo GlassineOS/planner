@@ -156,10 +156,27 @@ struct entry {
 	int8_t tdk[2];
 	long long tdw[2];
 	char tdz[2][64];
+	/* a series (spec 002 FR-030 to FR-037): its RRULE's value (NULL: none), its EXDATEs and
+	 * RDATEs. An exception (an occurrence changed on its own, RECURRENCE-ID): has_rid, rid.
+	 * Starts and occurrences are keys: moments (UTC seconds) for a series in a zone, clock
+	 * seconds for a floating or all-day one */
+	char *rule;
+	long long *exd, *rdt;
+	int nexd, nrdt;
+	bool has_rid;
+	long long rid;
+	/* an occurrence shown and not stored (a "phantom", store_events): its series' id; what it
+	 * was made with, so a change by the views is seen (and kept as an exception) */
+	uint32_t series;
+	unsigned long long pval[4]; /* EF_N: its fields' text and strokes, hashed */
+	unsigned long long psig;
+	bool pdone;
+	int premind;
 };
 enum { Z_FLOAT, Z_UTC, Z_TZ };
 /* an entry's handwriting fields: its title or text, and an event's page's */
 enum { EF_TITLE, EF_WHERE, EF_NOTES, EF_WITH, EF_N };
+_Static_assert(EF_N == 4, "entry.pval");
 enum { REP_NEVER, REP_DAILY, REP_WEEKLY, REP_MONTHLY, REP_YEARLY, REP_N };
 /* field sub of e (EF_*): NULL when e has no such field (only an event has more than its title) */
 struct field *entry_sub(struct entry *e, int sub);
@@ -169,6 +186,13 @@ struct choice {
 	struct period from; /* a single period: from == to */
 	int to;             /* the last day it covers, or -1: onwards */
 	char tmpl[40];
+};
+
+/* an entry by its uid and, for an exception, its RECURRENCE-ID */
+struct pl_del {
+	char uid[PL_UID];
+	bool has_rid;
+	long long rid;
 };
 
 struct store {
@@ -198,13 +222,17 @@ struct store {
 	 * entries (another instance) by a change of it, and keeps them */
 	bool seen;
 	long long seen_ino, seen_size, seen_mtime;
-	char (*deleted)[PL_UID]; /* uids deleted here: another writer's copy of them stays deleted */
+	struct pl_del *deleted; /* entries deleted here: another writer's copy of them stays deleted */
 	int ndel;
 	/* the journal (store_note): this instance's is planner.journal.<jid> (jid: the process
 	 * id unless set); the journals of instances that ended without saving, replayed at load */
 	int jid;
 	char (*replayed)[64];
 	int nrep;
+	/* the occurrences of series the views were given (store_events): entries of their own,
+	 * found by store_get, never written; one the views changed becomes an exception */
+	struct entry **ph;
+	int nph, cph;
 };
 
 void store_init(struct store *s, const char *dir);
@@ -285,6 +313,22 @@ bool store_tz_check(struct store *s);
 /* an event whose zone isn't the device's (FR-042): its zone's name for people ("New York")
  * and its start and end there, minutes from the start day's midnight there. false: none */
 bool store_event_zone(struct store *s, struct entry *x, char *name, size_t n, int *start, int *end);
+
+/* repeating events (spec 002 FR-030 to FR-037) */
+enum { SCOPE_THIS, SCOPE_FOLLOWING, SCOPE_ALL };
+/* x's series when x is an occurrence of one (shown, or an exception); else NULL. *first: x is
+ * its first occurrence (This and following is then All, spec 002 edge cases) */
+struct entry *store_series_of(struct store *s, const struct entry *x, bool *first);
+/* the changes the views made to occurrence id (its times, day, fields) applied to scope
+ * (FR-033): This makes or changes its exception; This and following ends the series before it
+ * and starts a new one from it; All changes the series, its exceptions keeping their own
+ * changes. Without a call, a changed occurrence is kept as This (store_note, store_save).
+ * Returns the id that now holds the change (an exception, or a series) */
+uint32_t store_scope_change(struct store *s, uint32_t id, int scope);
+/* occurrence id deleted for scope; store_delete of an occurrence is This */
+bool store_scope_delete(struct store *s, uint32_t id, int scope);
+/* each occurrence start (key) of series m in [from, to], in order, without the removed ones */
+int store_occurrences(struct store *s, const struct entry *m, long long from, long long to, long long *out, int max);
 
 /* search (FR-050): entries whose current text (an event's: its title and its page's fields)
  * contains every word of q, newest first */
