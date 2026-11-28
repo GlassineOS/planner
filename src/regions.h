@@ -13,7 +13,7 @@ struct ghw_region;
 
 struct region {
 	struct ghw_region *r;
-	char name[PL_UID + 16];
+	char name[PL_UID + 40];
 	uint32_t entry;       /* 0 until its first stroke makes one (an empty row) */
 	struct vfield f;      /* the field it was made for (its kind, what to make) */
 	struct fmake mk;      /* what a stroke makes when it has no entry (an empty row, or its

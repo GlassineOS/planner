@@ -23,8 +23,12 @@
 double pl_ink_width(double pressure);
 
 /* OV_CARD: an event's card (a tap on its title); OV_DELETE: the card that asks before an event
- * is deleted; OV_PAGE: the event's own page, the whole screen (board event.open) */
-enum overlay { OV_NONE, OV_INFO, OV_MENU, OV_HIDDEN, OV_PICKER, OV_SETTINGS, OV_TITLE, OV_MOVE, OV_CARD, OV_DELETE, OV_PAGE };
+ * is deleted; OV_PAGE: the event's own page, the whole screen (board event.open); OV_SCOPE: the
+ * card that asks which occurrences of a repeating event a change applies to (spec 002 FR-032;
+ * boards sync.scope.drag, sync.scope.write, sync.scope.delete) */
+enum overlay { OV_NONE, OV_INFO, OV_MENU, OV_HIDDEN, OV_PICKER, OV_SETTINGS, OV_TITLE, OV_MOVE, OV_CARD, OV_DELETE, OV_PAGE, OV_SCOPE };
+/* what the scope card asks about */
+enum { SC_TIME, SC_TEXT, SC_DELETE };
 
 /* a handwriting field: one writing region */
 enum fkind {
@@ -36,7 +40,7 @@ enum fkind {
 };
 struct vfield {
 	enum fkind k;
-	char name[PL_UID + 16]; /* the region's name, unique on the surface (an entry's uid, for a page's field with its sub) */
+	char name[PL_UID + 40]; /* the region's name, unique on the surface (an entry's uid, for a page's field with its sub) */
 	uint32_t entry;     /* F_ENTRY */
 	int sub;            /* F_ENTRY: which of the entry's fields (EF_*: an event's page has more) */
 	enum ekind ekind;   /* F_NEW: what to make */
@@ -75,6 +79,7 @@ enum act {
 	A_PG_BACK, A_PG_DAY, A_PG_TIME, A_PG_REPEAT, A_PG_REMIND, A_PG_DELETE,
 	A_FOLD, /* a small agenda's fold bar, arg its day: the whole day, every event in it (board event.more) */
 	A_WHOLE_BACK, /* Back in the bar of the whole day opened from a fold bar: the page it was opened from */
+	A_SC, /* the scope card: arg SCOPE_THIS, SCOPE_FOLLOWING, SCOPE_ALL, or -1 (Keep, a tap outside) */
 };
 struct vhit {
 	double x, y, w, h;
@@ -181,10 +186,13 @@ struct view {
 	const struct pl_point *xout;
 	int nxout;
 	bool page_ask;
+	/* OV_SCOPE, for event title: a time change (its old start, minutes), a text change, or a
+	 * delete (with xout) */
+	int sc_kind, sc_was;
 	/* text mode (FR-012 to FR-017): the layout stays; the keyboard covers the screen below
 	 * vis_h and the page moves up by scroll (whole rows) to reach a field under it */
 	int tm;             /* 0 ink mode, 1 one field, 2 the whole view */
-	char tm_name[PL_UID + 16]; /* the field being edited (its name), "" none */
+	char tm_name[PL_UID + 40]; /* the field being edited (its name), "" none */
 	const char *tm_text; /* its text, the caret at tm_cur (bytes); owned by the caller */
 	int tm_cur;
 	bool tm_neaten, tm_autograph; /* its two switches as shown */

@@ -12,6 +12,7 @@
 #include "trace.h"
 #include "view.h"
 #include "rewrap.h"
+#include "rrule.h"
 
 int pl_trace;
 double pl_tr_text_ms, pl_tr_ink_ms, pl_tr_paint_ms, pl_tr_diff_ms;
@@ -143,7 +144,11 @@ static struct vfield *entry_field(struct ctx *c, const struct entry *e, double x
 	struct vfield *f = field(c, F_ENTRY, x, y, w, h);
 	if (f) {
 		f->entry = e->id;
-		snprintf(f->name, sizeof f->name, "%s", e->uid);
+		/* an occurrence of a series: its uid and its occurrence (they share the uid) */
+		if (e->has_rid)
+			snprintf(f->name, sizeof f->name, "%s@%lld", e->uid, e->rid);
+		else
+			snprintf(f->name, sizeof f->name, "%s", e->uid);
 		f->guide = guide;
 		f->first = first;
 	}
@@ -3474,6 +3479,7 @@ static void ed_run(struct ctx *c);
 
 static void run_(struct ctx *c);
 static void event_card(struct ctx *c);
+static void scope_card(struct ctx *c);
 static void event_page(struct ctx *c);
 static void page_ask(struct ctx *c);
 static void run(struct view *v, struct store *s, const struct look *L, cairo_t *cr, int paint)
@@ -3552,6 +3558,8 @@ static void run_(struct ctx *c_)
 			tbar(&c);
 		if (v->ov == OV_CARD || v->ov == OV_DELETE)
 			event_card(&c);
+		if (v->ov == OV_SCOPE)
+			scope_card(&c);
 		if (v->ov == OV_TITLE)
 			title_card(&c);
 		if (v->ov == OV_MOVE)
@@ -3582,6 +3590,8 @@ static void run_(struct ctx *c_)
 		sheet_move(&c);
 	if (v->ov == OV_CARD || v->ov == OV_DELETE)
 		event_card(&c);
+	if (v->ov == OV_SCOPE)
+		scope_card(&c);
 	if (v->tm)
 		text_fields(&c);
 	cairo_restore(cr);
@@ -4124,6 +4134,122 @@ static void event_card(struct ctx *c)
 	hit(c, 0, 0, v->W, v->H + v->scroll, ask ? A_DEL_KEEP : A_CLOSE, 0, v->title);
 }
 
+/* the scope card (spec 002 FR-032; boards sync.scope.*): its question, the title as written,
+ * its time ("11:00–12:00, was 10:00"), day and repeat, a note, then its choices, each a whole
+ * line; This and following only when it isn't the series' first (edge cases), Keep on the
+ * delete card. Under the title, above it when there is no room below */
+static void scope_card(struct ctx *c)
+{
+	const struct look *L = c->L;
+	struct view *v = c->v;
+	struct entry *e = store_get(c->s, v->title);
+	const struct vev *ve = view_ev(v, v->title);
+	bool first = false;
+	struct entry *m = e ? store_series_of(c->s, e, &first) : NULL;
+	const char *q = v->sc_kind == SC_DELETE ? "Delete this event?" : "Change which events?";
+	int na = 0, ac[4];
+	ac[na++] = SCOPE_THIS;
+	if (!first && v->sc_kind != SC_TEXT)
+		ac[na++] = SCOPE_FOLLOWING;
+	ac[na++] = SCOPE_ALL;
+	if (v->sc_kind == SC_DELETE)
+		ac[na++] = -1;
+	static const char *const AT[] = { "This event", "This and following events", "All events" };
+	UiFont qf = fpx(L->h1, 17), ff = fam(L->mono, 400, 0, 12), nf = fpx(L->body, L->voice == V_STATIONERY ? 16 : 13.5);
+	double r = 0, bt = 0, top = 0;
+	if (e) {
+		field_extent(&e->f, &r, &bt);
+		top = ink_top(&e->f);
+	}
+	double CW = fmax(EC_W, fmin(v->W - 16, r + 24)), k = r + 24 > CW ? (CW - 24) / fmax(r, 1) : 1;
+	char note[96] = "", was[8];
+	hm(was, sizeof was, v->sc_was);
+	if (v->sc_kind == SC_TIME)
+		snprintf(note, sizeof note, "A tap outside: it goes back to %s.", was);
+	else if (v->sc_kind == SC_TEXT)
+		snprintf(note, sizeof note, "Keep writing; a tap outside changes this event only.");
+	else
+		snprintf(note, sizeof note, "Which ones go:");
+	double nlh = 0, nw = ui_text_w(&c->g, &nf, note, &nlh), noteh = (nw > CW - 24 ? 2 : 1) * nlh * 1.35 + 15;
+	double inkh = fmax(30, (bt - top) * k + 4), acth = na * 40 + (na - 1) * 6;
+	/* its fact, on two lines when one is too narrow */
+	char t[160] = "";
+	if (e) {
+		char w1[8], w2[8], rep[40] = "";
+		int yr, mo, d;
+		day_to_ymd(e->per.start, &yr, &mo, &d);
+		hm(w1, sizeof w1, e->start);
+		hm(w2, sizeof w2, e->end);
+		struct rrule rr;
+		static const char *const FQ[] = { [RR_DAILY] = "daily", [RR_WEEKLY] = "weekly", [RR_MONTHLY] = "monthly", [RR_YEARLY] = "yearly" };
+		if (m && m->rule && rrule_parse(m->rule, &rr) && rr.freq >= RR_DAILY && rr.freq <= RR_YEARLY && FQ[rr.freq])
+			snprintf(rep, sizeof rep, "%s%s", rr.interval > 1 ? "custom" : FQ[rr.freq], first ? ", its first" : "");
+		else
+			snprintf(rep, sizeof rep, "repeating%s", first ? ", its first" : "");
+		if (e->allday)
+			snprintf(t, sizeof t, "All day · %s %d %s · %s", DOW[day_weekday(e->per.start)], d, MON[mo - 1], rep);
+		else
+			snprintf(t, sizeof t, "%s–%s%s%s · %s %d %s · %s", w1, w2, v->sc_kind == SC_TIME ? ", was " : "",
+				 v->sc_kind == SC_TIME ? was : "", DOW[day_weekday(e->per.start)], d, MON[mo - 1], rep);
+	}
+	double flh = 0, fw = ui_text_w(&c->g, &ff, t, &flh), facth = fw > CW - 24 ? 2 * flh * 1.3 + 14 : 31;
+	double hgt = 8 + 28 + inkh + 8 + facth + noteh + 10 + acth + 12;
+	double x = ve ? ve->tx : v->W - 8 - CW, y = ve ? ve->y + fmax(ve->h, ve->th) + 6 : v->H / 3;
+	if (ve && y + hgt > v->H - 8)
+		y = ve->y - 6 - hgt;
+	x = fmax(8, fmin(x, v->W - 8 - CW));
+	y = fmax(BAR + 4, fmin(y, v->H - 8 - hgt));
+	v->pop_x = x, v->pop_y = y, v->pop_w = CW, v->pop_h = hgt;
+	if (v->sc_kind == SC_DELETE)
+		xout_paint(c);
+	pop_frame(c, x, y, CW, hgt);
+	double yy = y + 8, th;
+	if (c->paint)
+		ui_text(&c->g, &qf, q, x + 10, yy - 2, 0, CW - 20, L->ink, &th);
+	yy += 28;
+	if (e && c->paint && bt > top) {
+		cairo_save(c->cr);
+		cairo_rectangle(c->cr, x + 8, yy, CW - 16, inkh);
+		cairo_clip(c->cr);
+		ink(c, &e->f, x + 10, yy + 2 - top * k, k);
+		cairo_restore(c->cr);
+	}
+	yy += inkh + 8;
+	if (c->paint)
+		lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
+	if (facth == 31)
+		tc(c, &ff, t, x + 12, yy + 16, 0, CW - 24, L->ink);
+	else if (c->paint)
+		ui_text_wrap(&c->g, &ff, t, x + 12, yy + 7, CW - 24, 2, 1.3, L->ink);
+	yy += facth;
+	if (c->paint) {
+		lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
+		ui_text_wrap(&c->g, &nf, note, x + 12, yy + 7, CW - 24, 2, 1.35, L->ink);
+	}
+	yy += noteh + 10;
+	UiFont bf = btn_font(L);
+	for (int i = 0; i < na; i++, yy += 46) {
+		if (ac[i] < 0) { /* Keep: quiet, underlined, at the right */
+			double w = tw(c, &bf, "Keep") + 12, bx = x + CW - 12 - w;
+			tc(c, &bf, "Keep", bx + w / 2, yy + 20, 1, 0, L->ink);
+			if (c->paint)
+				lk_rule(c->cr, bx + 6, yy + 29, w - 12, 1, L->ink, 0);
+			hit(c, bx, yy, w, 40, A_SC, -1, v->title);
+			continue;
+		}
+		double bx = x + 12, bw = CW - 24;
+		bool pri = i == 0 && v->sc_kind != SC_TEXT;
+		if (pri)
+			box(c, bx, yy, bw, 40, L->ui_r, 0, 0, L->ink);
+		else
+			box(c, bx, yy, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
+		tc(c, &bf, AT[ac[i]], bx + bw / 2, yy + 20, 1, 0, pri ? L->paper : L->ink);
+		hit(c, bx, yy, bw, 40, A_SC, ac[i], v->title);
+	}
+	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
+	hit(c, 0, 0, v->W, v->H + v->scroll, A_SC, -1, v->title); /* a tap outside */
+}
+
 /* ---- the event's own page (board event.open) ---- */
 
 static const char *const REPEAT[] = { "Never", "Daily", "Weekly", "Monthly", "Yearly" };
@@ -4156,7 +4282,10 @@ static void pg_field(struct ctx *c, struct entry *e, int sub, double x, double y
 		static const char *const NM[] = { "title", "where", "notes", "with" };
 		vf->entry = e->id;
 		vf->sub = sub;
-		snprintf(vf->name, sizeof vf->name, "%s:%s", NM[sub], e->uid);
+		if (e->has_rid)
+			snprintf(vf->name, sizeof vf->name, "%s:%s@%lld", NM[sub], e->uid, e->rid);
+		else
+			snprintf(vf->name, sizeof vf->name, "%s:%s", NM[sub], e->uid);
 		if (lines > 1)
 			vf->guide = row, vf->first = row - 6;
 	}
@@ -4475,6 +4604,8 @@ bool view_covered(const struct view *v, const struct vfield *f)
 		return false; /* the editor's only field is its name */
 	if (v->ov == OV_PICKER || v->ov == OV_TITLE || v->ov == OV_SETTINGS || v->ov == OV_DELETE || v->ov == OV_CARD)
 		return true;
+	if (v->ov == OV_SCOPE) /* the pen may go on writing in the field the card asks about */
+		return !(v->sc_kind == SC_TEXT && f->k == F_ENTRY && f->entry == v->title);
 	if (v->ov == OV_PAGE)
 		return v->page_ask;
 	if (v->ov == OV_INFO || v->ov == OV_MENU)
