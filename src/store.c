@@ -15,6 +15,13 @@
 #include <unistd.h>
 
 #include "store.h"
+#include "tz.h"
+
+struct tzc {
+	char id[128];
+	const struct tz *z; /* NULL: none of that name */
+	struct tz *own;
+};
 
 /* ---- dates (H. Hinnant's public-domain civil-day algorithms) ---- */
 
@@ -465,6 +472,7 @@ void store_init(struct store *s, const char *dir)
 	s->strength = 0.65f;
 	s->min_lane = 160; /* BK_MIN_LANE */
 	s->dir = dir ? strdup(dir) : NULL;
+	s->devz = tz_local(NULL);
 }
 
 void store_free(struct store *s)
@@ -479,6 +487,9 @@ void store_free(struct store *s)
 	free(s->deleted);
 	free(s->replayed);
 	free(s->zones);
+	for (int i = 0; i < s->ntzc; i++)
+		tz_free(s->tzc[i].own);
+	free(s->tzc);
 	memset(s, 0, sizeof *s);
 }
 
@@ -863,6 +874,9 @@ struct keep {
 	int start, end, repeat, remind;
 	bool allday, done;
 	char *val[EF_N];
+	uint8_t zk;
+	char tzid[128];
+	long long u0, u1;
 };
 
 static void keep_free(struct keep *k)
@@ -890,6 +904,8 @@ static const char *kept(const struct entry *x, int g)
 		return NULL;
 	switch (g) {
 	case K_DT:
+		if (x->kind == E_EVENT && !x->allday && !k->allday) /* a timed event: its moments, in its zone */
+			return x->u0 == k->u0 && x->u1 == k->u1 && x->zk == k->zk && !strcmp(x->tzid, k->tzid) ? k->g[g] : NULL;
 		return period_eq(x->per, k->per) && x->start == k->start && x->end == k->end && x->allday == k->allday ? k->g[g]
 															: NULL;
 	case K_RRULE: return x->repeat == k->repeat ? k->g[g] : NULL;
@@ -1131,15 +1147,6 @@ static void fmt_date(char *o, size_t n, int day)
 	snprintf(o, n, "%04d%02d%02d", y, m, d);
 }
 
-static void fmt_time(char *o, size_t n, int day, int min)
-{
-	day += min >= 0 ? min / 1440 : -((-min + 1439) / 1440);
-	min -= (min >= 0 ? min / 1440 : -((-min + 1439) / 1440)) * 1440;
-	int y, m, d;
-	day_to_ymd(day, &y, &m, &d);
-	snprintf(o, n, "%04d%02d%02dT%02d%02d00", y, m, d, min / 60, min % 60);
-}
-
 static const char *KIND[] = { "event", "todo", "note", "priority", "habit", "habit-mark" };
 static const char *REP_FREQ[] = { "", "DAILY", "WEEKLY", "MONTHLY", "YEARLY" };
 
@@ -1254,7 +1261,12 @@ static bool field_prop(struct field *f, const char *name, const char *val)
 	return true;
 }
 
-static void entry_ics(struct buf *b, const struct entry *x)
+static void ev_sync(struct store *s, struct entry *x);
+static void fmt_wall(char *o, size_t n, long long w);
+static long long fdiv_ll(long long a, long long b);
+static void zones_needed(struct store *s, const struct entry *x);
+static void dt_line(struct store *s, struct buf *b, const struct entry *x, const char *name, long long u);
+static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 {
 	const char *comp = x->kind == E_EVENT ? "VEVENT" : x->kind == E_TODO || x->kind == E_PRIO ? "VTODO" : "VJOURNAL";
 	char v[64], w[64];
@@ -1263,6 +1275,8 @@ static void entry_ics(struct buf *b, const struct entry *x)
 	snprintf(v, sizeof v, "%lld", x->age);
 	line(b, "X-GLASSINE-CREATED", v);
 	line(b, "X-GLASSINE-KIND", KIND[x->kind]);
+	if (x->outside) /* made elsewhere: its times stay in its own zone (spec 002 FR-041) */
+		line(b, "X-GLASSINE-ORIGIN", "elsewhere");
 	const char *dt = kept(x, K_DT);
 	if (x->kind == E_EVENT) {
 		if (dt)
@@ -1273,15 +1287,36 @@ static void entry_ics(struct buf *b, const struct entry *x)
 			fmt_date(w, sizeof w, x->per.start + (x->end > x->start ? x->end : 1));
 			line(b, "DTEND;VALUE=DATE", w);
 		} else {
-			fmt_time(v, sizeof v, x->per.start, x->start);
-			line(b, "DTSTART", v);
-			fmt_time(w, sizeof w, x->per.start, x->end);
-			line(b, "DTEND", w);
+			dt_line(s, b, x, "DTSTART", x->u0);
+			dt_line(s, b, x, "DTEND", x->u1);
 		}
 	} else if (x->kind != E_HABIT) {
 		if (dt)
 			lines_out(b, dt);
-		else {
+		else if (x->kind == E_TODO && (x->tdk[0] >= 0 || x->tdk[1] >= 0) && x->keep) {
+			/* an outside to-do moved: its start and due date shifted by the same days */
+			long long dd = (x->per.start - x->keep->per.start) * 86400LL;
+			for (int i = 0; i < 2; i++) {
+				if (x->tdk[i] < 0)
+					continue;
+				char nm[120];
+				if (x->tdk[i] == 0) {
+					fmt_date(v, sizeof v, (int)fdiv_ll(x->tdw[i] + dd, 86400));
+					snprintf(nm, sizeof nm, "%s;VALUE=DATE", i ? "DUE" : "DTSTART");
+				} else {
+					fmt_wall(v, sizeof v, x->tdw[i] + dd);
+					if (x->tdk[i] == 2)
+						strcat(v, "Z");
+					bool q = strpbrk(x->tdz[i], ":;,") != NULL;
+					if (x->tdz[i][0] && x->tdk[i] == 1)
+						snprintf(nm, sizeof nm, "%s;TZID=%s%s%s", i ? "DUE" : "DTSTART", q ? "\"" : "", x->tdz[i],
+							 q ? "\"" : "");
+					else
+						snprintf(nm, sizeof nm, "%s", i ? "DUE" : "DTSTART");
+				}
+				line(b, nm, v);
+			}
+		} else {
 			fmt_date(v, sizeof v, x->per.start);
 			line(b, "DTSTART;VALUE=DATE", v);
 		}
@@ -1357,12 +1392,16 @@ char *store_ics(const struct store *s)
 	line(&b, "BEGIN", "VCALENDAR");
 	line(&b, "VERSION", "2.0");
 	line(&b, "PRODID", "-//GlassineOS//Planner//EN");
+	for (int i = 0; i < s->n; i++) { /* times changed here: into their moments, their zones written */
+		ev_sync((struct store *)s, s->e[i]);
+		zones_needed((struct store *)s, s->e[i]);
+	}
 	lines_out(&b, s->zones);
 	for (int i = 0; i < s->n; i++) {
 		const struct entry *x = s->e[i];
 		if (x->kind == E_MARK) /* marks name their habit by its local id: written after it */
 			continue;
-		entry_ics(&b, x);
+		entry_ics((struct store *)s, &b, x);
 	}
 	for (int i = 0; i < s->n; i++)
 		if (s->e[i]->kind == E_MARK) {
@@ -1374,7 +1413,7 @@ char *store_ics(const struct store *s)
 			(void)v;
 			y.habit = 0;
 			struct buf t = { 0 };
-			entry_ics(&t, &y);
+			entry_ics((struct store *)s, &t, &y);
 			if (h) {
 				/* insert RELATED-TO before END */
 				char *end = strstr(t.p, "END:VJOURNAL");
@@ -1453,6 +1492,296 @@ static void zones_take(struct store *s, const struct store *o)
 	}
 }
 
+/* ---- the entries' zones (spec 002 FR-040 to FR-044) ---- */
+
+static long long fdiv_ll(long long a, long long b)
+{
+	return a >= 0 ? a / b : -((-a + b - 1) / b);
+}
+
+/* the VTIMEZONE of tzid in zones, its lines; NULL: none */
+static char *zone_block(const char *zones, const char *tzid)
+{
+	size_t n = strlen(tzid);
+	for (const char *p = zones; p && (p = strstr(p, "BEGIN:VTIMEZONE\n"));) {
+		const char *e = strstr(p, "END:VTIMEZONE\n");
+		if (!e)
+			return NULL;
+		e += sizeof "END:VTIMEZONE\n" - 1;
+		for (const char *t = p; (t = strstr(t, "\nTZID")) && t < e; t++) {
+			const char *v = strchr(t, ':');
+			if (v && v < e && !strncmp(v + 1, tzid, n) && (v[1 + n] == '\n' || v[1 + n] == '\r'))
+				return strndup(p, e - p);
+			break;
+		}
+		p = e;
+	}
+	return NULL;
+}
+
+const struct tz *store_zone(struct store *s, const char *tzid)
+{
+	if (!tzid || !*tzid)
+		return NULL;
+	for (int i = 0; i < s->ntzc; i++)
+		if (!strcmp(s->tzc[i].id, tzid))
+			return s->tzc[i].z;
+	struct tzc c = { .z = NULL, .own = NULL };
+	snprintf(c.id, sizeof c.id, "%s", tzid);
+	/* the device's own zone from the system's data (the VTIMEZONE written for it has only
+	 * today's rules); any other by the file's VTIMEZONE, else the system's */
+	if (s->devz && !strcmp(s->devz->id, tzid))
+		c.z = s->devz;
+	else {
+		char *b = zone_block(s->zones, tzid);
+		if (b)
+			c.own = tz_from_vtimezone(b);
+		free(b);
+		if (!c.own)
+			c.own = tz_system(tzid);
+		c.z = c.own;
+	}
+	if (!c.z) /* not known (yet: a VTIMEZONE may come with another file) */
+		return NULL;
+	struct tzc *l = realloc(s->tzc, (s->ntzc + 1) * sizeof *l);
+	if (!l) {
+		tz_free(c.own);
+		return NULL;
+	}
+	s->tzc = l;
+	l[s->ntzc++] = c;
+	return c.z;
+}
+
+/* the device's zone is UTC: its times are written as UTC */
+static bool zone_utc(const struct tz *z)
+{
+	if (!z)
+		return true;
+	for (int i = 0; i < z->ntt; i++)
+		if (z->toff[i])
+			return false;
+	return !z->no && !z->off0;
+}
+
+/* its times are moments (UTC, or a zone known here); else clock times */
+static bool ev_moment(struct store *s, const struct entry *x)
+{
+	return x->zk == Z_UTC || (x->zk == Z_TZ && store_zone(s, x->tzid));
+}
+
+/* a timed event's local times from its moments (or its floating clock times) */
+static void ev_local(struct store *s, struct entry *x)
+{
+	if (x->kind != E_EVENT || x->allday)
+		return;
+	long long w0 = x->u0, w1 = x->u1;
+	if (ev_moment(s, x)) {
+		w0 = tz_to_wall(s->devz, x->u0);
+		w1 = tz_to_wall(s->devz, x->u1);
+	}
+	int day = (int)fdiv_ll(w0, 86400);
+	x->per = (struct period){ P_DAY, day };
+	x->start = (int)fdiv_ll(w0 - day * 86400LL, 60);
+	x->end = (int)fdiv_ll(w1 - day * 86400LL, 60);
+	if (x->end < x->start)
+		x->end = x->start;
+	x->lday = day, x->lstart = x->start, x->lend = x->end, x->lset = true;
+}
+
+/* local times changed here (a new event, a drag, its page) written into its moments: in its
+ * own zone when it came from elsewhere (FR-041), else in the device's */
+static void ev_sync(struct store *s, struct entry *x)
+{
+	if (x->kind != E_EVENT || x->allday)
+		return;
+	if (x->lset && x->per.start == x->lday && x->start == x->lstart && x->end == x->lend)
+		return;
+	long long w0 = x->per.start * 86400LL + x->start * 60LL, w1 = x->per.start * 86400LL + x->end * 60LL;
+	if (!x->outside || !x->lset) {
+		if (zone_utc(s->devz)) {
+			x->zk = Z_UTC;
+			x->tzid[0] = 0;
+		} else {
+			x->zk = Z_TZ;
+			snprintf(x->tzid, sizeof x->tzid, "%s", s->devz->id);
+		}
+	}
+	if (!ev_moment(s, x))
+		x->u0 = w0, x->u1 = w1;
+	else
+		x->u0 = tz_to_utc(s->devz, w0), x->u1 = tz_to_utc(s->devz, w1);
+	x->lday = x->per.start, x->lstart = x->start, x->lend = x->end, x->lset = true;
+}
+
+bool store_tz_check(struct store *s)
+{
+	const struct tz *z = tz_local(NULL);
+	if (z == s->devz)
+		return false;
+	for (int i = 0; i < s->n; i++)
+		ev_sync(s, s->e[i]); /* changes not yet written, in the zone they were made in */
+	const struct tz *old = s->devz;
+	s->devz = z;
+	for (int i = 0; i < s->ntzc; i++)
+		if (s->tzc[i].z == old && !s->tzc[i].own) { /* the old device zone by name: looked up again */
+			memmove(&s->tzc[i], &s->tzc[i + 1], (s->ntzc - i - 1) * sizeof *s->tzc);
+			s->ntzc--, i--;
+		}
+	for (int i = 0; i < s->n; i++)
+		if (s->e[i]->kind == E_EVENT && !s->e[i]->allday && ev_moment(s, s->e[i]))
+			ev_local(s, s->e[i]);
+	return true;
+}
+
+bool store_event_zone(struct store *s, struct entry *x, char *name, size_t n, int *start, int *end)
+{
+	if (!x || x->kind != E_EVENT || x->allday || !ev_moment(s, x))
+		return false;
+	ev_sync(s, x);
+	const struct tz *z = x->zk == Z_UTC ? NULL : store_zone(s, x->tzid);
+	if (x->zk == Z_TZ && (!z || z == s->devz || !strcmp(x->tzid, s->devz->id)))
+		return false;
+	if (x->zk == Z_UTC && zone_utc(s->devz))
+		return false;
+	long long w0 = z ? tz_to_wall(z, x->u0) : x->u0, w1 = z ? tz_to_wall(z, x->u1) : x->u1;
+	long long d = fdiv_ll(w0, 86400) * 86400;
+	*start = (int)((w0 - d) / 60);
+	*end = (int)((w1 - d) / 60);
+	/* "America/New_York" is "New York"; a TZID of another shape as it is */
+	const char *id = x->zk == Z_UTC ? "UTC" : x->tzid, *sl = strrchr(id, '/');
+	snprintf(name, n, "%s", sl && sl[1] ? sl + 1 : id);
+	for (char *c = name; *c; c++)
+		if (*c == '_')
+			*c = ' ';
+	return true;
+}
+
+/* a date or date-time value in the zone its TZID parameter names: its moment, and what it
+ * is in (*zk, tzid); a date (kind 0) or a time of an unknown zone is floating */
+static long long dt_moment(struct store *s, int kind, long long wall, const char *tz, uint8_t *zk, char *tzid)
+{
+	if (kind == 2) {
+		*zk = Z_UTC;
+		tzid[0] = 0;
+		return wall;
+	}
+	const struct tz *z = kind == 1 && tz && *tz ? store_zone(s, tz) : NULL;
+	if (!z) {
+		/* a zone nobody here knows: its clock time, its TZID kept for writing */
+		*zk = kind == 1 && tz && *tz ? Z_TZ : Z_FLOAT;
+		snprintf(tzid, 128, "%s", *zk == Z_TZ ? tz : "");
+		return wall;
+	}
+	*zk = Z_TZ;
+	snprintf(tzid, 128, "%s", tz);
+	return tz_to_utc(z, wall);
+}
+
+/* the zones the entries name that the file has no VTIMEZONE of: written for them (an event
+ * made or moved here names the device's zone) */
+static void zones_needed(struct store *s, const struct entry *x)
+{
+	if (x->kind != E_EVENT || x->allday || x->zk != Z_TZ || zone_has(s->zones, x->tzid))
+		return;
+	const struct tz *z = store_zone(s, x->tzid);
+	char *v = z ? tz_vtimezone(z) : NULL;
+	if (v)
+		zone_add(s, v);
+	free(v);
+}
+
+/* a parameter of a content line's parameters ("TZID=Europe/Berlin;VALUE=DATE"), unquoted */
+static bool param_get(const char *ps, const char *key, char *out, size_t n)
+{
+	size_t k = strlen(key);
+	for (const char *p = ps; p && *p;) {
+		const char *e = p;
+		bool q = false;
+		while (*e && (q || *e != ';')) {
+			if (*e == '"')
+				q = !q;
+			e++;
+		}
+		if (!strncasecmp(p, key, k) && p[k] == '=') {
+			const char *v = p + k + 1;
+			size_t l = e - v;
+			if (l >= 2 && *v == '"' && v[l - 1] == '"')
+				v++, l -= 2;
+			snprintf(out, n, "%.*s", (int)l, v);
+			return true;
+		}
+		p = *e ? e + 1 : e;
+	}
+	return false;
+}
+
+/* an iCalendar duration ("-P1W", "PT1H30M"), seconds; *days: it has only days or weeks */
+static bool parse_dur(const char *v, long long *out, bool *days)
+{
+	int sign = 1;
+	if (*v == '+' || *v == '-')
+		sign = *v++ == '-' ? -1 : 1;
+	if (*v++ != 'P')
+		return false;
+	long long t = 0;
+	bool time = false;
+	*days = true;
+	while (*v) {
+		if (*v == 'T') {
+			time = true;
+			v++;
+			continue;
+		}
+		if (*v < '0' || *v > '9')
+			return false;
+		long long n = strtoll(v, (char **)&v, 10);
+		char u = *v ? *v++ : 0;
+		if (u == 'W')
+			t += n * 604800;
+		else if (u == 'D')
+			t += n * 86400;
+		else if (time && (u == 'H' || u == 'M' || u == 'S')) {
+			t += u == 'H' ? n * 3600 : u == 'M' ? n * 60 : n;
+			*days = false;
+		} else
+			return false;
+	}
+	*out = sign * t;
+	return true;
+}
+
+/* a time value as the file writes it: YYYYMMDDTHHMMSS */
+static void fmt_wall(char *o, size_t n, long long w)
+{
+	int day = (int)fdiv_ll(w, 86400), y, m, d;
+	long long r = w - day * 86400LL;
+	day_to_ymd(day, &y, &m, &d);
+	snprintf(o, n, "%04d%02d%02dT%02d%02d%02d", y, m, d, (int)(r / 3600), (int)(r / 60 % 60), (int)(r % 60));
+}
+
+/* a timed event's DTSTART or DTEND in its zone */
+static void dt_line(struct store *s, struct buf *b, const struct entry *x, const char *name, long long u)
+{
+	char v[64], n[300];
+	if (x->zk == Z_UTC) {
+		fmt_wall(v, sizeof v, u);
+		strcat(v, "Z");
+		line(b, name, v);
+		return;
+	}
+	const struct tz *z = x->zk == Z_TZ ? store_zone(s, x->tzid) : NULL;
+	fmt_wall(v, sizeof v, z ? tz_to_wall(z, u) : u);
+	if (x->zk != Z_TZ) {
+		line(b, name, v);
+		return;
+	}
+	/* a TZID with a character a parameter can't hold bare is quoted (RFC 5545 3.2) */
+	bool q = strpbrk(x->tzid, ":;,") != NULL;
+	snprintf(n, sizeof n, "%s;TZID=%s%s%s", name, q ? "\"" : "", x->tzid, q ? "\"" : "");
+	line(b, n, v);
+}
+
 bool store_parse_ics(struct store *s, const char *text)
 {
 	/* unfold */
@@ -1472,7 +1801,17 @@ bool store_parse_ics(struct store *s, const char *text)
 	char rel[PL_UID] = "";
 	struct mark { struct entry *e; char uid[PL_UID]; } *marks = NULL;
 	int nm = 0;
-	int sday = 0, smin = 0, stimed = 0, eday = 0, emin = 0, etimed = -1;
+	/* an entry's times as the file has them, resolved in their zones once the whole file
+	 * (its VTIMEZONEs, which may come after) is read */
+	struct pend {
+		struct entry *x;
+		long long sw, ew, dw, dur;
+		int sk, ek, dk; /* tz_parse_value's kinds; -1: none */
+		bool hasdur, durdays;
+		char stz[128], etz[128], dtz[128];
+	} *pd = NULL, P0;
+	int npd = 0;
+	memset(&P0, 0, sizeof P0);
 	bool alarm = false; /* inside an event's VALARM */
 	bool planner = false; /* the entry has the planner's data (else it came from elsewhere) */
 	int depth = 0;        /* inside a component of the entry the planner doesn't model */
@@ -1487,6 +1826,7 @@ bool store_parse_ics(struct store *s, const char *text)
 		char *name = l, *val = c + 1, *semi = strchr(name, ';');
 		if (semi)
 			*semi = 0;
+		const char *params = semi ? semi + 1 : "";
 		if (!x && (zone || (!strcmp(name, "BEGIN") && !strcmp(val, "VTIMEZONE")))) {
 			/* a time zone of the file: kept whole, for the entries that name it */
 			if (raw)
@@ -1510,8 +1850,8 @@ bool store_parse_ics(struct store *s, const char *text)
 			x->remind = -1;
 			x->keep = calloc(1, sizeof *x->keep);
 			rel[0] = 0;
-			sday = smin = stimed = eday = emin = 0; /* an entry without a date has none (not the one before's) */
-			etimed = -1;
+			memset(&P0, 0, sizeof P0); /* an entry without a date has none (not the one before's) */
+			P0.sk = P0.ek = P0.dk = -1;
 			alarm = false;
 			planner = false;
 			depth = 0;
@@ -1573,18 +1913,13 @@ bool store_parse_ics(struct store *s, const char *text)
 		}
 		if (!strcmp(name, "END")) {
 			free(raw);
-			if (x->kind == E_EVENT) {
-				x->per = (struct period){ P_DAY, sday };
-				if (!stimed) {
-					x->allday = true;
-					x->start = 0;
-					x->end = etimed >= 0 ? eday - sday : 1;
-				} else {
-					x->start = smin;
-					x->end = etimed > 0 ? (eday - sday) * 1440 + emin : smin + 60;
-				}
-			} else if (x->kind != E_HABIT)
-				x->per.start = sday;
+			x->outside = x->outside || !planner;
+			struct pend *np = realloc(pd, (npd + 1) * sizeof *np);
+			if (np) {
+				pd = np;
+				P0.x = x;
+				pd[npd++] = P0;
+			}
 			if (x->kind == E_MARK && rel[0]) {
 				struct mark *m = realloc(marks, (nm + 1) * sizeof *m);
 				if (m) {
@@ -1610,7 +1945,6 @@ bool store_parse_ics(struct store *s, const char *text)
 				}
 			}
 			if (K) { /* what the planner read from the lines it keeps */
-				K->per = x->per, K->start = x->start, K->end = x->end, K->allday = x->allday;
 				K->done = x->done, K->repeat = x->repeat, K->remind = x->remind;
 				for (int f = 0; f < EF_N; f++) {
 					struct field *ff = entry_sub(x, f);
@@ -1629,14 +1963,31 @@ bool store_parse_ics(struct store *s, const char *text)
 					x->kind = k;
 			planner = true;
 			to = NULL;
+		} else if (!strcmp(name, "X-GLASSINE-ORIGIN")) {
+			x->outside = !strcmp(val, "elsewhere");
+			to = NULL;
 		} else if (!strcmp(name, "X-GLASSINE-CREATED")) {
 			x->age = atoll(val);
 			to = NULL;
 		} else if (!strcmp(name, "DTSTART") || !strcmp(name, "DTEND") || !strcmp(name, "DURATION") || !strcmp(name, "DUE")) {
-			if (!strcmp(name, "DTSTART"))
-				stimed = parse_dt(val, &sday, &smin) == 1;
-			else if (!strcmp(name, "DTEND"))
-				etimed = parse_dt(val, &eday, &emin);
+			char vt[16] = "";
+			param_get(params, "VALUE", vt, sizeof vt);
+			if (!strcmp(name, "DTSTART")) {
+				P0.sk = tz_parse_value(val, &P0.sw);
+				if (P0.sk > 0 && !strcasecmp(vt, "DATE"))
+					P0.sk = 0;
+				if (!param_get(params, "TZID", P0.stz, sizeof P0.stz))
+					P0.stz[0] = 0;
+			} else if (!strcmp(name, "DTEND")) {
+				P0.ek = tz_parse_value(val, &P0.ew);
+				if (!param_get(params, "TZID", P0.etz, sizeof P0.etz))
+					P0.etz[0] = 0;
+			} else if (!strcmp(name, "DUE")) {
+				P0.dk = tz_parse_value(val, &P0.dw);
+				if (!param_get(params, "TZID", P0.dtz, sizeof P0.dtz))
+					P0.dtz[0] = 0;
+			} else
+				P0.hasdur = parse_dur(val, &P0.dur, &P0.durdays);
 			to = K ? &K->g[K_DT] : NULL;
 		} else if (!strcmp(name, "X-GLASSINE-PERIOD")) {
 			int k = pkind_parse(val);
@@ -1704,6 +2055,62 @@ bool store_parse_ics(struct store *s, const char *text)
 		free(raw);
 	}
 	free(zone);
+	for (int i = 0; i < npd; i++) {
+		struct pend *q = &pd[i];
+		struct entry *y = q->x;
+		int sday = q->sk >= 0 ? (int)fdiv_ll(q->sw, 86400) : 0;
+		if (y->kind == E_EVENT) {
+			if (q->sk <= 0) { /* a date, or none: whole days */
+				y->allday = true;
+				y->per = (struct period){ P_DAY, sday };
+				y->start = 0;
+				y->end = q->ek >= 0 ? (int)(fdiv_ll(q->ew, 86400) - sday)
+					 : q->hasdur ? (int)(q->dur / 86400)
+						     : 1;
+				if (y->end < 1)
+					y->end = 1;
+			} else {
+				char t2[128];
+				uint8_t k2;
+				y->u0 = dt_moment(s, q->sk, q->sw, q->stz, &y->zk, y->tzid);
+				if (q->ek > 0)
+					y->u1 = dt_moment(s, q->ek, q->ew, q->etz[0] ? q->etz : q->stz, &k2, t2);
+				else if (q->hasdur && q->durdays && y->zk == Z_TZ) { /* nominal days: the same clock time */
+					const struct tz *z = store_zone(s, y->tzid);
+					y->u1 = tz_to_utc(z, tz_to_wall(z, y->u0) + q->dur);
+				} else if (q->hasdur)
+					y->u1 = y->u0 + q->dur;
+				else
+					y->u1 = y->u0 + 3600; /* no end: shown an hour, its lines as they came */
+				if (y->u1 < y->u0)
+					y->u1 = y->u0;
+				ev_local(s, y);
+			}
+		} else if (y->kind != E_HABIT) {
+			/* a to-do of the day it is due (spec 002 FR-012), as the device's day of that time */
+			if (q->dk >= 0 && y->kind == E_TODO) {
+				char t2[128];
+				uint8_t k2;
+				long long u = dt_moment(s, q->dk, q->dw, q->dtz, &k2, t2);
+				sday = (int)fdiv_ll(k2 == Z_FLOAT ? u : tz_to_wall(s->devz, u), 86400);
+			}
+			y->per.start = sday;
+		}
+		y->tdk[0] = y->tdk[1] = -1;
+		if (y->kind == E_TODO) { /* as they came, for a move (entry_ics) */
+			y->tdk[0] = (int8_t)q->sk, y->tdw[0] = q->sw;
+			y->tdk[1] = (int8_t)q->dk, y->tdw[1] = q->dw;
+			snprintf(y->tdz[0], sizeof y->tdz[0], "%s", q->stz);
+			snprintf(y->tdz[1], sizeof y->tdz[1], "%s", q->dtz);
+		}
+		struct keep *K = y->keep;
+		if (K) {
+			K->per = y->per, K->start = y->start, K->end = y->end, K->allday = y->allday;
+			K->u0 = y->u0, K->u1 = y->u1, K->zk = y->zk;
+			snprintf(K->tzid, sizeof K->tzid, "%s", y->tzid);
+		}
+	}
+	free(pd);
 	for (int i = 0; i < nm; i++)
 		for (int j = 0; j < s->n; j++)
 			if (s->e[j]->kind == E_HABIT && !strcmp(s->e[j]->uid, marks[i].uid))
@@ -1840,6 +2247,7 @@ static void replay(struct store *s, const char *text)
 {
 	struct store o;
 	store_init(&o, NULL);
+	o.zones = s->zones ? strdup(s->zones) : NULL; /* the zones its entries name */
 	store_parse_ics(&o, text);
 	zones_take(s, &o);
 	for (int i = 0; i < o.n; i++) {
@@ -1960,6 +2368,7 @@ bool store_save(struct store *s)
 			if (j) {
 				struct store o;
 				store_init(&o, NULL);
+				o.zones = s->zones ? strdup(s->zones) : NULL;
 				store_parse_ics(&o, j);
 				take_foreign(s, &o);
 				store_free(&o);
@@ -2006,7 +2415,9 @@ bool store_note(struct store *s, uint32_t id)
 		return store_save(s);
 	mkdirs(s->dir);
 	struct buf b = { 0 };
-	entry_ics(&b, x);
+	ev_sync(s, x);
+	zones_needed(s, x);
+	entry_ics(s, &b, x);
 	char p[4096];
 	snprintf(p, sizeof p, "%s/.lock", s->dir);
 	int lk = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600);

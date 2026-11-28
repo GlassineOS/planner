@@ -133,6 +133,7 @@ static cairo_surface_t *paint_day(struct store *s, struct view *v, const struct 
 int main(void)
 {
 	setenv("GLASSINE_PLANNER_TODAY", SAMPLE_TODAY, 1);
+	setenv("GLASSINE_PLANNER_TZ", "UTC0", 1);
 	setenv("GLASSINE_PLANNER_NOW", "860", 1);
 
 	/* ---- the set from elsewhere: every line the planner doesn't model kept, also after an edit ---- */
@@ -154,8 +155,8 @@ int main(void)
 		CHECK_STR(marked(&ev->xf[EF_WHERE - 1]), "Room|3,|second|floor");
 		CHECK_STR(marked(&td->f), "send|the|invoice");
 		CHECK_STR(marked(&jn->f), "long|walk|by|the|river");
-		/* a to-do with only a due date has no day of its own (not the event's before it) */
-		CHECK(td && td->per.start == 0 && ev && ev->per.start == day_from_ymd(2027, 3, 11));
+		/* a to-do of the day it is due (FR-012), not the event's before it */
+		CHECK(td && td->per.start == day_from_ymd(2027, 3, 12) && ev && ev->per.start == day_from_ymd(2027, 3, 11));
 		static const char *const HEAD[] = { "BEGIN:VCALENDAR", "VERSION:", "PRODID:", "END:VCALENDAR", NULL };
 		char *out = store_ics(&s);
 		CHECK_INT(lines_kept(OUTSIDE_SET, out, HEAD), 0);
@@ -190,11 +191,11 @@ int main(void)
 		CHECK(has_line(u3, "SUMMARY:weekly review notes"));
 		CHECK(!strstr(u3, "SUMMARY;LANGUAGE=en:weekly review\n"));
 		free(u3);
-		/* moved to another time: the planner's times replace the event's. Known gap (spec 002
-		 * FR-041, not built): they are written in floating time, without the event's zone */
+		/* moved to another time: written in the event's own zone (FR-041), an hour later */
 		ev->start += 60, ev->end += 60;
 		char *out4 = store_ics(&s), *u4 = unfold(out4);
-		CHECK(has_line(u4, "DTSTART:20270311T100000") && !strstr(u4, "DTSTART;TZID=Europe/Berlin:20270311T090000"));
+		CHECK(has_line(u4, "DTSTART;TZID=Europe/Berlin:20270311T100000") &&
+		      has_line(u4, "DTEND;TZID=Europe/Berlin:20270311T110000"));
 		CHECK(has_line(u4, "RRULE:FREQ=WEEKLY;BYDAY=TH,FR;COUNT=10")); /* its repeat rule unchanged */
 		/* the file's time zone stays for the entries that name it */
 		CHECK(has_line(u4, "TZID:Europe/Berlin") && has_line(u4, "TZNAME:CEST"));

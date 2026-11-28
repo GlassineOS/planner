@@ -46,8 +46,19 @@ standard text (`SUMMARY`, `DESCRIPTION`, `LOCATION`); its ink, neatened ink, wor
 display state are `X-GLASSINE-<field>INK`, `…NEAT`, `…WORDS`, `…SHOW` and `…STATE`.
 Participants as written are `X-GLASSINE-WITH`, Repeat is `RRULE` and Remind a `VALARM`.
 
+Times follow spec 002 FR-040 to FR-044. A timed event the planner makes or moves is written in
+the device's time zone (`DTSTART;TZID=…`, with a `VTIMEZONE` for that zone made from the
+system's zone data when the file has none; UTC times as `…Z` when the device is on UTC). An
+outside event moved in the planner keeps its own zone: a zoned one is written in its `TZID`, a
+UTC one in UTC, a floating one in floating time. A `TZID` is read with the file's `VTIMEZONE`
+of that name, else the system's zoneinfo (`$TZDIR`, else `/usr/share/zoneinfo`), also for
+vendor-prefixed names (`/freeassociation.sourceforge.net/Europe/Berlin`) and the common
+Windows names; a time in a zone neither knows is read as floating. The device's zone is `TZ`,
+else `/etc/localtime`; `GLASSINE_PLANNER_TZ` overrides both (tests). When it changes, zoned
+events keep their moment and floating ones their clock time.
+
 An entry the planner didn't write (no `X-GLASSINE-KIND`: made by another calendar app) is an
-outside entry (spec 002). Its text is shown typed in the voice's text face, beside the
+outside entry (spec 002); once the planner has written it, `X-GLASSINE-ORIGIN:elsewhere` says so. Its text is shown typed in the voice's text face, beside the
 handwritten entries; the person can write after it with the pen or change it in text mode. The
 words that came from elsewhere are listed in `X-GLASSINE-<field>OUTSIDE` (a TEXT value:
 `start+length` in bytes of the field's text for each word, separated by spaces, such as

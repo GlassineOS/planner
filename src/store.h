@@ -140,7 +140,24 @@ struct entry {
 	 * written back unchanged (spec 002 FR-011, SC-003), each modelled one while the planner
 	 * hasn't changed what it read from it. NULL: an entry made here */
 	struct keep *keep;
+	/* a timed event's zone (spec 002 FR-040 to FR-043): floating (Z_FLOAT), UTC or a TZID,
+	 * and its start and end in it, u0 and u1: moments (UTC seconds) when zoned, wall-clock
+	 * seconds when floating. per, start and end above are the local times shown, derived
+	 * from them with the device's zone; lday, lstart, lend: what they were derived as, so a
+	 * change of the local times (a drag, the page) is seen and written back in the zone */
+	uint8_t zk;
+	char tzid[128];
+	long long u0, u1;
+	int lday, lstart, lend;
+	bool lset;
+	bool outside; /* it came from elsewhere (X-GLASSINE-ORIGIN): it keeps its zone */
+	/* an outside to-do's DTSTART (0) and DUE (1) as they came: their kind (tz_parse_value's,
+	 * -1 none), wall time and TZID, so a move to another day keeps both, shifted */
+	int8_t tdk[2];
+	long long tdw[2];
+	char tdz[2][64];
 };
+enum { Z_FLOAT, Z_UTC, Z_TZ };
 /* an entry's handwriting fields: its title or text, and an event's page's */
 enum { EF_TITLE, EF_WHERE, EF_NOTES, EF_WITH, EF_N };
 enum { REP_NEVER, REP_DAILY, REP_WEEKLY, REP_MONTHLY, REP_YEARLY, REP_N };
@@ -173,6 +190,10 @@ struct store {
 	bool hand_ready;
 	/* the file's time zones (VTIMEZONE), as they came: outside entries' times name them */
 	char *zones;
+	/* the device's zone (tz.h tz_local), and the zones entries named, read once */
+	const struct tz *devz;
+	struct tzc *tzc;
+	int ntzc;
 	/* the entries' file as this store last read or wrote it: a save finds another writer's
 	 * entries (another instance) by a change of it, and keeps them */
 	bool seen;
@@ -252,6 +273,18 @@ bool store_outside_hand(const struct store *s);
 /* the entries' file as text (tests: a template switch must leave it byte for byte) */
 char *store_ics(const struct store *s);
 bool store_parse_ics(struct store *s, const char *text);
+
+/* time zones (spec 002 FR-040 to FR-044) */
+struct tz;
+/* the zone a TZID names: the file's VTIMEZONE of it, the device's zone, else the system's
+ * zone of that name. NULL: none (its times are read as floating) */
+const struct tz *store_zone(struct store *s, const char *tzid);
+/* the device's zone changed (tz_local): every zoned event's local times derived again from
+ * its moment, floating ones keep their clock time. true: they were */
+bool store_tz_check(struct store *s);
+/* an event whose zone isn't the device's (FR-042): its zone's name for people ("New York")
+ * and its start and end there, minutes from the start day's midnight there. false: none */
+bool store_event_zone(struct store *s, struct entry *x, char *name, size_t n, int *start, int *end);
 
 /* search (FR-050): entries whose current text (an event's: its title and its page's fields)
  * contains every word of q, newest first */
