@@ -500,6 +500,8 @@ void store_free(struct store *s)
 		free(s->ph[i]);
 	}
 	free(s->ph);
+	free(s->cals);
+	free(s->hide);
 	for (int i = 0; i < s->ntzc; i++)
 		tz_free(s->tzc[i].own);
 	free(s->tzc);
@@ -524,6 +526,138 @@ static struct entry *store_put(struct store *s)
 	return x;
 }
 
+/* ---- calendars (spec 002 FR-001 to FR-004, FR-020) ---- */
+
+static bool hidden_here(const struct store *s, const char *href)
+{
+	for (int i = 0; i < s->nhide; i++)
+		if (!strcmp(s->hide[i], href))
+			return true;
+	return false;
+}
+
+void store_cal_set(struct store *s, const struct pl_cal *c)
+{
+	struct pl_cal *d = (struct pl_cal *)store_cal(s, c->href);
+	if (!d) {
+		struct pl_cal *l = realloc(s->cals, (s->ncal + 1) * sizeof *l);
+		if (!l)
+			return;
+		s->cals = l;
+		d = &l[s->ncal++];
+	}
+	*d = *c;
+	d->hidden = hidden_here(s, c->href);
+}
+
+void store_cal_clear(struct store *s)
+{
+	free(s->cals);
+	s->cals = NULL;
+	s->ncal = 0;
+}
+
+void store_cal_defaults(struct store *s, const char *event, const char *todo, const char *journal)
+{
+	const char *v[3] = { event, todo, journal };
+	for (int i = 0; i < 3; i++)
+		if (v[i])
+			snprintf(s->cdef[i], sizeof s->cdef[i], "%s", v[i]);
+}
+
+const struct pl_cal *store_cal(const struct store *s, const char *href)
+{
+	for (int i = 0; href && i < s->ncal; i++)
+		if (!strcmp(s->cals[i].href, href))
+			return &s->cals[i];
+	return NULL;
+}
+
+const struct pl_cal *store_cal_of(const struct store *s, const struct entry *x)
+{
+	return x && x->cal[0] ? store_cal(s, x->cal) : NULL;
+}
+
+int store_cal_kind(enum ekind k)
+{
+	return k == E_EVENT ? CK_EVENT : k == E_TODO || k == E_PRIO ? CK_TODO : CK_JOURNAL;
+}
+
+const char *store_cal_default(const struct store *s, enum ekind k)
+{
+	int ck = store_cal_kind(k);
+	return s->cdef[ck == CK_EVENT ? 0 : ck == CK_TODO ? 1 : 2];
+}
+
+const char *store_cal_new(const struct store *s, enum ekind k)
+{
+	const char *d = store_cal_default(s, k);
+	const struct pl_cal *c = store_cal(s, d);
+	int ck = store_cal_kind(k);
+	if (!s->ncal || (c && !c->ro && !c->hidden && (c->kinds & ck)))
+		return d;
+	for (int i = 0; i < s->ncal; i++) /* the default hidden here or read-only: the first that takes it */
+		if (!s->cals[i].ro && !s->cals[i].hidden && (s->cals[i].kinds & ck))
+			return s->cals[i].href;
+	return d;
+}
+
+bool store_read_only(const struct store *s, const struct entry *x)
+{
+	const struct pl_cal *c = store_cal_of(s, x);
+	return c && c->ro;
+}
+
+bool store_shown(const struct store *s, const struct entry *x)
+{
+	const struct pl_cal *c = store_cal_of(s, x);
+	return !c || !c->hidden;
+}
+
+void store_cal_show(struct store *s, const char *href, bool on)
+{
+	for (int i = 0; i < s->nhide; i++)
+		if (!strcmp(s->hide[i], href)) {
+			memmove(&s->hide[i], &s->hide[i + 1], (s->nhide - i - 1) * sizeof *s->hide);
+			s->nhide--, i--;
+		}
+	if (!on) {
+		char (*l)[PL_HREF] = realloc(s->hide, (s->nhide + 1) * sizeof *l);
+		if (l) {
+			s->hide = l;
+			snprintf(l[s->nhide++], PL_HREF, "%s", href);
+		}
+	}
+	for (int i = 0; i < s->ncal; i++)
+		s->cals[i].hidden = hidden_here(s, s->cals[i].href);
+}
+
+static struct entry *store_series_root(struct store *s, struct entry *x);
+
+bool store_cal_move(struct store *s, uint32_t id, const char *href)
+{
+	struct entry *x = store_get(s, id);
+	const struct pl_cal *to = store_cal(s, href);
+	if (!x || !to || to->ro || !(to->kinds & store_cal_kind(x->kind)) || store_read_only(s, x))
+		return false;
+	struct entry *m = store_series_root(s, x); /* a repeating event moves as a whole series */
+	if (!m->uid[0]) { /* no UID: it alone */
+		snprintf(x->cal, sizeof x->cal, "%s", href);
+		return true;
+	}
+	/* the series in the calendar it is in (the same UID in another calendar is another one) */
+	char uid[PL_UID], from[PL_HREF];
+	snprintf(uid, sizeof uid, "%s", m->uid);
+	snprintf(from, sizeof from, "%s", m->cal);
+	for (int i = 0; i < s->n; i++)
+		if (!strcmp(s->e[i]->uid, uid) && !strcmp(s->e[i]->cal, from))
+			snprintf(s->e[i]->cal, sizeof s->e[i]->cal, "%s", href);
+	for (int i = 0; i < s->nph; i++)
+		if (!strcmp(s->ph[i]->uid, uid) && !strcmp(s->ph[i]->cal, from))
+			snprintf(s->ph[i]->cal, sizeof s->ph[i]->cal, "%s", href);
+	return true;
+}
+
 struct entry *store_add(struct store *s, enum ekind k, struct period per)
 {
 	struct entry *x = store_put(s);
@@ -533,6 +667,7 @@ struct entry *store_add(struct store *s, enum ekind k, struct period per)
 	x->per = per;
 	x->age = (long long)time(NULL);
 	x->remind = -1;
+	snprintf(x->cal, sizeof x->cal, "%s", store_cal_new(s, k)); /* FR-002 */
 	static unsigned salt;
 	snprintf(x->uid, sizeof x->uid, "%llx-%x-%x@planner.glassine", (long long)time(NULL), (unsigned)getpid() & 0xffff,
 		 ++salt * 2654435761u ^ x->id);
@@ -573,6 +708,8 @@ void store_delete(struct store *s, uint32_t id)
 {
 	/* an occurrence of a series (shown or an exception): this one only (spec 002 FR-033) */
 	struct entry *x = store_get(s, id);
+	if (store_read_only(s, x))
+		return; /* FR-020 */
 	if (x && (x->series || x->has_rid || is_series(x))) {
 		store_scope_delete(s, id, SCOPE_THIS);
 		return;
@@ -609,7 +746,7 @@ int store_list(struct store *s, enum ekind k, struct period p, const char *slot,
 	int n = 0;
 	for (int i = 0; i < s->n && n < max; i++) {
 		struct entry *x = s->e[i];
-		if (x->kind != k)
+		if (x->kind != k || !store_shown(s, x)) /* a calendar hidden here: in no view (FR-004) */
 			continue;
 		if (k == E_HABIT)
 			; /* habits belong to no period */
@@ -671,7 +808,7 @@ int store_events(struct store *s, int day, struct entry **out, int max)
 	int n = 0;
 	for (int i = 0; i < s->n && n < max; i++) {
 		struct entry *x = s->e[i];
-		if (x->kind != E_EVENT)
+		if (x->kind != E_EVENT || !store_shown(s, x))
 			continue;
 		rule_sync(x); /* a Repeat chosen on its page: shown at once */
 		if (is_series(x)) {
@@ -701,6 +838,8 @@ struct entry *field_stroke(struct store *s, uint32_t *entry, int sub, const stru
 			   const struct pl_point *p, int n)
 {
 	struct entry *e = *entry ? store_get(s, *entry) : NULL;
+	if (e && store_read_only(s, e))
+		return NULL;
 	if (!e) {
 		if (sub || !mk || mk->kind >= E_NKINDS)
 			return NULL;
@@ -750,7 +889,7 @@ bool field_value(struct store *s, uint32_t *entry, int sub, const char *text, co
 {
 	struct entry *e = *entry ? store_get(s, *entry) : NULL;
 	struct field *f = entry_sub(e, sub);
-	if (!f)
+	if (!f || store_read_only(s, e))
 		return false;
 	/* a field whose text came from elsewhere, handed to a new region without ink or a saved
 	 * state: the region reads nothing until it is given the text (wl.c), and that empty value
@@ -774,6 +913,8 @@ bool field_value(struct store *s, uint32_t *entry, int sub, const char *text, co
 struct entry *field_typed(struct store *s, uint32_t *entry, int sub, const struct fmake *mk, const char *text)
 {
 	struct entry *e = *entry ? store_get(s, *entry) : NULL;
+	if (e && store_read_only(s, e))
+		return NULL;
 	if (!e) {
 		if (sub || !mk || mk->kind >= E_NKINDS || !text || !*text)
 			return NULL;
@@ -854,7 +995,7 @@ void store_unchoose(struct store *s, int i)
 bool store_move(struct store *s, uint32_t id, int day)
 {
 	struct entry *e = store_get(s, id);
-	if (!e || e->kind == E_MARK)
+	if (!e || e->kind == E_MARK || store_read_only(s, e))
 		return false;
 	struct period p = period_of(e->per.kind, day);
 	if (period_eq(p, e->per))
@@ -1038,6 +1179,78 @@ static const char *kept(const struct entry *x, int g)
 		return f && same_str(f->value, k->val[g - K_TEXT]) ? k->g[g] : NULL;
 	}
 	}
+}
+
+/* an event's alarms past the one its Remind was read from */
+static const char *alarms_more(const struct entry *x)
+{
+	const struct keep *k = x->keep;
+	const char *g = k ? k->g[K_ALARM] : NULL;
+	if (!g || k->remind < 0)
+		return g;
+	const char *e = strstr(g, "END:VALARM");
+	e = e ? strchr(e, '\n') : NULL;
+	return e ? e + 1 : NULL;
+}
+
+static int count_lines(const char *t, const char *name)
+{
+	int n = 0;
+	size_t l = strlen(name);
+	for (const char *p = t; p && *p; p = strchr(p, '\n'), p = p ? p + 1 : NULL)
+		if (!strncmp(p, name, l) && (p[l] == ':' || p[l] == ';'))
+			n++;
+	return n;
+}
+
+void store_also(const struct entry *x, char *o, size_t n)
+{
+	*o = 0;
+	const struct keep *k = x ? x->keep : NULL;
+	if (!k || n < 2)
+		return;
+	static const struct {
+		const char *prop, *one, *more;
+	} P[] = { { "URL", "Link", "Links" },	    { "ATTACH", "Attachment", "Attachments" }, { "CATEGORIES", "Categories", "Categories" },
+		  { "GEO", "Place on a map", "Place on a map" }, { "CONTACT", "Contact", "Contacts" }, { "RESOURCES", "Resources", "Resources" },
+		  { "COMMENT", "Comment", "Comments" } };
+	/* the entry's own lines: not those inside a component it holds */
+	char *own = NULL;
+	if (k->lines) {
+		own = strdup(k->lines);
+		int depth = 0;
+		char *w = own;
+		for (const char *p = k->lines; own && *p;) {
+			const char *e = strchr(p, '\n');
+			size_t l = e ? (size_t)(e - p + 1) : strlen(p);
+			if (!strncmp(p, "BEGIN:", 6))
+				depth++;
+			else if (!strncmp(p, "END:", 4))
+				depth--;
+			else if (!depth) {
+				memcpy(w, p, l);
+				w += l;
+			}
+			p += l;
+		}
+		if (own)
+			*w = 0;
+	}
+	for (size_t i = 0; own && i < sizeof P / sizeof *P; i++) {
+		int c = count_lines(own, P[i].prop);
+		if (c)
+			snprintf(o + strlen(o), n - strlen(o), "%s%s", *o ? " · " : "", c > 1 ? P[i].more : P[i].one);
+	}
+	free(own);
+	/* the ones besides its Remind, as they are written */
+	const char *more = x->kind != E_EVENT ? k->g[K_ALARM] : kept(x, K_ALARM) ? kept(x, K_ALARM) : alarms_more(x);
+	int al = more ? count_lines(more, "BEGIN") : 0;
+	if (more && more == k->g[K_ALARM] && k->remind >= 0 && x->kind == E_EVENT)
+		al--; /* the first is its Remind */
+	if (al > 0)
+		snprintf(o + strlen(o), n - strlen(o), "%s%d more reminder%s", *o ? " · " : "", al, al > 1 ? "s" : "");
+	if (x->kind == E_EVENT && k->g[K_STATUS] && !strstr(k->g[K_STATUS], "CANCELLED"))
+		snprintf(o + strlen(o), n - strlen(o), "%sStatus", *o ? " · " : "");
 }
 
 static char *esc_text(const char *s)
@@ -1550,6 +1763,8 @@ static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 			line(b, "TRIGGER", v);
 			line(b, "END", "VALARM");
 		}
+		if (!kept(x, K_ALARM))
+			lines_out(b, alarms_more(x)); /* the others, as they came (FR-011) */
 	} else if (kept(x, K_ALARM))
 		lines_out(b, kept(x, K_ALARM));
 	series_ics(s, b, x);
@@ -2266,6 +2481,13 @@ static void ph_keep_changed(struct store *s)
 			ph_promote(s, i--);
 }
 
+/* x's series, or x itself */
+static struct entry *store_series_root(struct store *s, struct entry *x)
+{
+	struct entry *m = store_series_of(s, x, NULL);
+	return m ? m : x;
+}
+
 struct entry *store_series_of(struct store *s, const struct entry *x, bool *first)
 {
 	struct entry *m = NULL;
@@ -2461,6 +2683,8 @@ static void new_uid(struct entry *x)
 uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 {
 	struct entry *x = store_get(s, id);
+	if (store_read_only(s, x))
+		return id;
 	bool first = false;
 	struct entry *m = store_series_of(s, x, &first);
 	if (!m)
@@ -2630,6 +2854,8 @@ bool store_scope_revert(struct store *s, uint32_t id)
 bool store_scope_delete(struct store *s, uint32_t id, int scope)
 {
 	struct entry *x = store_get(s, id);
+	if (store_read_only(s, x))
+		return false;
 	bool first = false;
 	struct entry *m = store_series_of(s, x, &first);
 	if (!m) {
@@ -2875,7 +3101,8 @@ bool store_parse_ics(struct store *s, const char *text)
 						if (*t)
 							t++;
 					}
-					x->remind = before || !m ? m : 0;
+					if (x->remind < 0) /* the first one; more are kept and named under Also */
+						x->remind = before || !m ? m : 0;
 				}
 			}
 			goto keep;
@@ -3524,10 +3751,18 @@ bool store_save_settings(struct store *s)
 	if (!s->dir)
 		return true;
 	mkdirs(s->dir);
-	char b[256];
-	snprintf(b, sizeof b, "# the planner's settings\nneaten %d\nstrength %.2f\nautograph %d\nmin_lane %d\n%s", s->neaten,
+	struct buf b = { 0 };
+	char l[PL_HREF + 16];
+	snprintf(l, sizeof l, "# the planner's settings\nneaten %d\nstrength %.2f\nautograph %d\nmin_lane %d\n%s", s->neaten,
 		 s->strength, s->autograph, s->min_lane, s->outside_hand ? "outside hand\n" : "");
-	return write_atomic(s->dir, "settings.conf", b);
+	bput(&b, l, strlen(l));
+	for (int i = 0; i < s->nhide; i++) { /* spec 002 FR-004: a calendar hidden here */
+		snprintf(l, sizeof l, "hide %s\n", s->hide[i]);
+		bput(&b, l, strlen(l));
+	}
+	bool ok = write_atomic(s->dir, "settings.conf", b.p);
+	free(b.p);
+	return ok;
 }
 
 bool store_load(struct store *s)
@@ -3574,6 +3809,8 @@ bool store_load(struct store *s)
 				s->min_lane = v; /* the agenda's smallest lane, logical px */
 			else if (!strcmp(l, "outside hand"))
 				s->outside_hand = 1; /* spec 002 FR-016: Another hand (else Typed) */
+			else if (!strncmp(l, "hide ", 5) && l[5])
+				store_cal_show(s, l + 5, false);
 		}
 		free(t);
 	}
@@ -3628,6 +3865,8 @@ int store_search(struct store *s, const char *q, struct entry **out, int max)
 	int n = 0;
 	for (int i = s->n - 1; i >= 0 && n < max; i--) {
 		const struct entry *x = s->e[i];
+		if (!store_shown(s, x))
+			continue;
 		/* an event's page counts too: its words found in its title, where, notes or with */
 		char *all_ = NULL;
 		const char *v = x->f.value;

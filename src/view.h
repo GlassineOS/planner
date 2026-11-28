@@ -60,6 +60,7 @@ enum act {
 	A_NONE, A_VIEW, A_PREV, A_NEXT, A_TODAY, A_INFO, A_COG, A_BACK, A_CLOSE, A_TICK, A_DAY, A_HIDDEN, A_TEXTMODE,
 	A_PICKER, A_PICK, A_SCOPE, A_HABIT, A_EVENT, A_MORE,
 	A_SETTINGS, A_SET_NEATEN, A_SET_STRENGTH, A_SET_AUTOGRAPH, /* the settings sheet */
+	A_SET_CAL, A_SET_ACCOUNTS, /* its calendars (spec 002 FR-004): a Show switch (arg the calendar), Settings' accounts page */
 	A_TM_NEATEN, A_TM_AUTOGRAPH, A_TM_DONE,                   /* the bar above the keyboard */
 	A_SEARCH, A_RESULT,                                         /* search in the (i) popover */
 	A_OPEN, A_MOVE, A_MOVE_NAV, A_MOVE_TO,  /* the hidden list's Open and Move; Move's calendar: arg -1/+1, a day */
@@ -77,6 +78,7 @@ enum act {
 	 * − or + (arg 0 start −, 1 start +, 2 end −, 3 end +), Repeat's and Remind's choices (arg
 	 * the choice), Delete event (it asks first: arg 1 the dialog's Delete event, 2 its Keep) */
 	A_PG_BACK, A_PG_DAY, A_PG_TIME, A_PG_REPEAT, A_PG_REMIND, A_PG_DELETE,
+	A_PG_CAL, /* the page's Calendar row: arg the choice (view.pg_cal) */
 	A_FOLD, /* a small agenda's fold bar, arg its day: the whole day, every event in it (board event.more) */
 	A_WHOLE_BACK, /* Back in the bar of the whole day opened from a fold bar: the page it was opened from */
 	A_SC, /* the scope card: arg SCOPE_THIS, SCOPE_FOLLOWING, SCOPE_ALL, or -1 (Keep, a tap outside) */
@@ -189,6 +191,9 @@ struct view {
 	/* OV_SCOPE, for event title: a time change (its old start, minutes), a text change, or a
 	 * delete (with xout) */
 	int sc_kind, sc_was;
+	/* OV_PAGE: the calendars its Calendar row offers (indexes into the store's), A_PG_CAL's arg
+	 * one of them (spec 002 FR-003) */
+	int pg_cal[8], npg_cal;
 	/* text mode (FR-012 to FR-017): the layout stays; the keyboard covers the screen below
 	 * vis_h and the page moves up by scroll (whole rows) to reach a field under it */
 	int tm;             /* 0 ink mode, 1 one field, 2 the whole view */

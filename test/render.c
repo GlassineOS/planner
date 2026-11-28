@@ -566,6 +566,92 @@ int main(int argc, char **argv)
 				n++;
 				store_free(&o);
 			}
+	/* the store's calendars (planner spec 002 FR-001 to FR-004, FR-011, FR-020, FR-042; boards
+	 * sync.settings, sync.page, sync.readonly): Personal on this device, Team and Family from a
+	 * server, Holidays read-only; the Thursday holds Team's weekly call, its planning call made
+	 * in New York time, and the holiday. The device is in Berlin */
+	static const struct pl_cal CALS[] = {
+		{ "/me/calendar/", "Personal", "on this device", CK_EVENT | CK_TODO | CK_JOURNAL, false, true, false },
+		{ "/me/team-1/", "Team", "cloud.example.org", CK_EVENT | CK_TODO, false, false, false },
+		{ "/me/family-2/", "Family", "cloud.example.org", CK_EVENT, false, false, false },
+		{ "/me/holidays-3/", "Holidays", "example.org", CK_EVENT, true, false, false },
+	};
+	static const char TEAM_DAY11[] =
+		"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Calendar Server//EN\r\n"
+		"BEGIN:VEVENT\r\nUID:team-call-1@cloud.example.org\r\nDTSTAMP:20270301T080000Z\r\n"
+		"DTSTART;TZID=Europe/Berlin:20270304T100000\r\nDTEND;TZID=Europe/Berlin:20270304T110000\r\n"
+		"RRULE:FREQ=WEEKLY;BYDAY=TH\r\nSUMMARY:team call\r\nEND:VEVENT\r\n"
+		"BEGIN:VEVENT\r\nUID:planning-7@cloud.example.org\r\nDTSTAMP:20270301T080000Z\r\n"
+		"DTSTART;TZID=America/New_York:20270311T090000\r\nDTEND;TZID=America/New_York:20270311T100000\r\n"
+		"SUMMARY:planning call\r\nLOCATION:online\\, link under Also\r\nDESCRIPTION:Agenda in the shared folder.\r\n"
+		"ATTENDEE;CN=Robin:mailto:robin@example.org\r\nATTENDEE;CN=Kai:mailto:kai@example.org\r\n"
+		"ATTENDEE;CN=Noor:mailto:noor@example.org\r\n"
+		"URL:https://meet.example.org/planning\r\nATTACH:https://files.example.org/plan.pdf\r\nSTATUS:CONFIRMED\r\n"
+		"BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n"
+		"BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\nEND:VALARM\r\n"
+		"BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-P1D\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+	static const char HOLIDAYS[] =
+		"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Holidays//EN\r\n"
+		"BEGIN:VEVENT\r\nUID:spring@holidays.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+		"DTSTART;VALUE=DATE:20250311\r\nDTEND;VALUE=DATE:20250312\r\nRRULE:FREQ=YEARLY\r\n"
+		"SUMMARY:Spring holiday\r\nDESCRIPTION:Public holiday in the region.\r\nURL:https://holidays.example.org/spring\r\n"
+		"TRANSP:TRANSPARENT\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+	const char *tz0 = getenv("GLASSINE_PLANNER_TZ");
+	char tzk[128] = "";
+	if (tz0)
+		snprintf(tzk, sizeof tzk, "%s", tz0);
+	setenv("GLASSINE_PLANNER_TZ", "Europe/Berlin", 1);
+	static const char *const CN[] = { "sync.settings", "sync.settings.hidden", "sync.page", "sync.readonly.card", "sync.readonly" };
+	for (int vi = 0; vi < 3; vi++)
+		for (int k = 0; k < 5; k++)
+			for (int land = 0; land < 2; land++) {
+				struct store o;
+				store_init(&o, NULL);
+				for (size_t c = 0; c < sizeof CALS / sizeof *CALS; c++)
+					store_cal_set(&o, &CALS[c]);
+				store_cal_defaults(&o, "/me/calendar/", "/me/calendar/", "/me/calendar/");
+				sample_fill(&o);
+				for (int i = 0; i < o.n; i++)
+					if (o.e[i]->f.value && !strcmp(o.e[i]->f.value, "team call") && o.e[i]->per.start == today) {
+						store_delete(&o, o.e[i]->id);
+						break;
+					}
+				int n0 = o.n;
+				store_parse_ics(&o, TEAM_DAY11);
+				for (int i = n0; i < o.n; i++)
+					snprintf(o.e[i]->cal, sizeof o.e[i]->cal, "%s", "/me/team-1/");
+				n0 = o.n;
+				store_parse_ics(&o, HOLIDAYS);
+				for (int i = n0; i < o.n; i++)
+					snprintf(o.e[i]->cal, sizeof o.e[i]->cal, "%s", "/me/holidays-3/");
+				struct period d = period_of(P_DAY, today);
+				store_choose(&o, d, d.start, "day-agenda");
+				struct view v = { .per = d, .today = today, .W = land ? 936 : 702, .H = land ? 662 : 896 };
+				struct entry *ev[64], *pc = NULL, *ho = NULL;
+				int ne = store_events(&o, today, ev, 64);
+				for (int i = 0; i < ne; i++)
+					if (ev[i]->f.value && !strcmp(ev[i]->f.value, "planning call"))
+						pc = ev[i];
+					else if (ev[i]->f.value && !strcmp(ev[i]->f.value, "Spring holiday"))
+						ho = ev[i];
+				if (k <= 1)
+					v.ov = OV_SETTINGS;
+				if (k == 1)
+					store_cal_show(&o, "/me/team-1/", false);
+				if (k == 2 && pc)
+					v.ov = OV_PAGE, v.title = pc->id;
+				if (k >= 3 && ho)
+					v.ov = k == 3 ? OV_CARD : OV_PAGE, v.title = ho->id;
+				char name[64];
+				snprintf(name, sizeof name, "%s%s", CN[k], land ? ".landscape" : "");
+				shot(&o, VOICES[vi], &v, name);
+				n++;
+				store_free(&o);
+			}
+	if (tz0)
+		setenv("GLASSINE_PLANNER_TZ", tzk, 1);
+	else
+		unsetenv("GLASSINE_PLANNER_TZ");
 	for (int vi = 0; vi < 3; vi++) {
 		char p[128];
 		snprintf(p, sizeof p, "%s/tmp.%s.png", DIR, VOICES[vi]);

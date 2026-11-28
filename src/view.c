@@ -459,9 +459,9 @@ static void outside_layout(struct ctx *c)
 {
 	struct store *s = c->s;
 	UiFont tf = typed_font(c->L, TYPED_PX);
-	for (int i = 0; i < s->n; i++)
+	for (int i = 0; i < s->n + s->nph; i++) /* the entries and the occurrences shown */
 		for (int sub = 0; sub < EF_N; sub++) {
-			struct field *f = entry_sub(s->e[i], sub);
+			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
 			if (!f || !f->nout || f->nw || f->ns || !f->value)
 				continue;
 			struct pl_word w[MAXE];
@@ -2766,6 +2766,58 @@ static void settings(struct ctx *c)
 	       ef = fam(L->mono, 400, 0, 12);
 	if (L->voice == V_WHITE)
 		kf = fam(L->mono, 600, 0, 11), kf.tcase = UI_CASE_UPPER, kf.ls = 0.08f;
+	/* the store's calendars, a Show switch each, and where they are added (spec 002 FR-004;
+	 * board sync.settings) */
+	for (int i = 0; i <= c->s->ncal && c->s->ncal; i++) {
+		const struct pl_cal *k = i < c->s->ncal ? &c->s->cals[i] : NULL;
+		if (!i) {
+			double kh;
+			ui_text_w(&c->g, &kf, "Calendars", &kh);
+			if (c->paint)
+				ui_text(&c->g, &kf, "Calendars", 16, yy + 10, 0, W - 32, L->ink, &kh);
+			yy += 10 + kh + 2;
+		} else
+			rule(c, 16, yy, W - 32);
+		char sub[160], kinds[48] = "";
+		const char *t = k ? k->name : "Add a calendar in Settings";
+		if (k) {
+			if (k->ro)
+				snprintf(kinds, sizeof kinds, "read-only");
+			else {
+				const char *w[3];
+				int nw = 0;
+				if (k->kinds & CK_EVENT)
+					w[nw++] = "events";
+				if (k->kinds & CK_TODO)
+					w[nw++] = "to-dos";
+				if (k->kinds & CK_JOURNAL)
+					w[nw++] = "notes";
+				for (int j = 0; j < nw; j++)
+					snprintf(kinds + strlen(kinds), sizeof kinds - strlen(kinds), "%s%s", j ? j == nw - 1 ? " and " : ", " : "", w[j]);
+			}
+			snprintf(sub, sizeof sub, "%s%s%s%s", k->where, *k->where && *kinds ? " · " : "", kinds,
+				 k->hidden ? " · hidden here, still synced" : "");
+		} else
+			snprintf(sub, sizeof sub, "accounts and their calendars are set up there; opens Settings › Accounts");
+		double h1, h2, ew = k ? 0 : tw(c, &ef, "Open ›") + 12, tw_ = W - 32 - (k ? 52 : 0) - ew;
+		ui_text_w(&c->g, &tf, t, &h1);
+		UiGc mg = c->g;
+		mg.paint = 0;
+		h2 = ui_text_wrap(&mg, &sf, sub, 0, 0, tw_, 2, 0, L->soft);
+		double ih = fmax(48, 6 + h1 + 2 + h2 + 6), ty = yy + (ih - h1 - 2 - h2) / 2;
+		if (c->paint) {
+			ui_text(&c->g, &tf, t, 16, ty, 0, tw_, L->ink, &h1);
+			ui_text_wrap(&c->g, &sf, sub, 16, ty + h1 + 2, tw_, 2, 0, L->soft);
+		}
+		if (k) {
+			tog(c, W - 16 - 40, yy + ih / 2, !k->hidden);
+			hit(c, W - 16 - 56, yy, 56, ih, A_SET_CAL, i, 0);
+		} else {
+			tc(c, &ef, "Open ›", W - 16, yy + ih / 2, 2, 0, L->ink);
+			hit(c, 16, yy, W - 32, ih, A_SET_ACCOUNTS, 0, 0);
+		}
+		yy += ih;
+	}
 	for (size_t i = 0; i < sizeof it / sizeof *it; i++) {
 		if (it[i].head) {
 			double kh;
@@ -3080,7 +3132,7 @@ static void usage(struct ctx *c, const struct tmpl *t, enum pkind k, char *o, si
 	for (int i = 0; i < s->n + s->nc && ns < 4096; i++) {
 		struct period p;
 		if (i < s->n) {
-			if (s->e[i]->per.kind != k)
+			if (s->e[i]->per.kind != k || !store_shown(s, s->e[i]))
 				continue;
 			p = s->e[i]->per;
 		} else {
@@ -4061,7 +4113,10 @@ static void ev_fact(const struct entry *e, char *o, size_t n)
 	day_to_ymd(e->per.start, &y, &m, &d);
 	hm(w1, sizeof w1, e->start);
 	hm(w2, sizeof w2, e->end);
-	snprintf(o, n, "%s–%s · %s %d %s", w1, w2, DOW[day_weekday(e->per.start)], d, MON[m - 1]);
+	if (e->allday)
+		snprintf(o, n, "All day · %s %d %s", DOW[day_weekday(e->per.start)], d, MON[m - 1]);
+	else
+		snprintf(o, n, "%s–%s · %s %d %s", w1, w2, DOW[day_weekday(e->per.start)], d, MON[m - 1]);
 }
 
 /* OV_CARD: the title as written, its time and day, Delete event and Open; OV_DELETE: "Delete
@@ -4084,7 +4139,14 @@ static void event_card(struct ctx *c)
 	}
 	double CW = fmax(EC_W, fmin(v->W - 16, r + 24));
 	k = r + 24 > CW ? (CW - 24) / fmax(r, 1) : 1;
-	double qh = ask ? 20 + 8 : 0, inkh = fmax(30, (bt - top) * k + 4), hgt = 8 + qh + inkh + 8 + 31 + 60;
+	/* a read-only calendar's event (spec 002 FR-020): "Read-only" and its calendar, only Open */
+	const struct pl_cal *cal = store_cal_of(c->s, e);
+	bool ro = cal && cal->ro;
+	UiFont nf = fpx(L->body, L->voice == V_STATIONERY ? 16 : 13.5);
+	double nlh = 0;
+	ui_text_w(&c->g, &nf, "Read-only", &nlh);
+	double qh = ask ? 20 + 8 : 0, inkh = fmax(30, (bt - top) * k + 4), roh = ro ? nlh * 1.35 + 15 : 0,
+	       hgt = 8 + qh + inkh + 8 + 31 + roh + 60;
 	double x = ve ? ve->tx : v->W - 8 - CW, y = ve ? ve->y + ve->th + 6 : v->H / 3;
 	if (ve && y + hgt > v->H - 8) /* no room below: above the title */
 		y = ve->y - 6 - hgt;
@@ -4113,16 +4175,29 @@ static void event_card(struct ctx *c)
 	if (c->paint)
 		lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
 	if (e) {
-		char t[80];
+		char t[80 + 70];
 		ev_fact(e, t, sizeof t);
+		if (cal && c->s->ncal > 1 && !ro) /* its calendar, when there is more than one (FR-003; read-only: the note names it) */
+			snprintf(t + strlen(t), sizeof t - strlen(t), " · %s", cal->name);
 		UiFont ff = fam(L->mono, 400, 0, 12);
 		tc(c, &ff, t, x + 12, yy + 16, 0, CW - 24, L->ink);
 	}
 	yy += 31;
 	if (c->paint)
 		lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
+	if (ro) {
+		char t[96];
+		snprintf(t, sizeof t, "Read-only · %s", cal->name);
+		if (c->paint)
+			ui_text_wrap(&c->g, &nf, t, x + 12, yy + 7, CW - 24, 1, 1.35, L->ink);
+		yy += roh;
+		if (c->paint)
+			lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
+	}
 	double bx = x + CW - 12;
-	if (ask) {
+	if (ro)
+		btn_r(c, bx, yy + 10, "Open", 1, A_EV_OPEN, 0, v->title);
+	else if (ask) {
 		bx -= btn_r(c, bx, yy + 10, "Delete event", 1, A_DEL_YES, 0, v->title) + 8;
 		btn_r(c, bx, yy + 10, "Keep", 0, A_DEL_KEEP, 0, v->title);
 	} else {
@@ -4257,6 +4332,8 @@ static const char *const REMIND[] = { "None", "At start", "15 min", "1 h", "1 da
 const int VIEW_REMIND_MIN[5] = { -1, 0, 15, 60, 1440 };
 
 /* a row's label (.pl-evp-r .k) */
+static double pg_kw = 74; /* the page's row names' width (event_page) */
+
 static void pg_key(struct ctx *c, const char *t, double x, double y)
 {
 	const struct look *L = c->L;
@@ -4266,7 +4343,7 @@ static void pg_key(struct ctx *c, const char *t, double x, double y)
 	double th;
 	ui_text_w(&c->g, &k, t, &th);
 	if (c->paint)
-		ui_text(&c->g, &k, t, x, y, 0, 74, L->ink, &th);
+		ui_text(&c->g, &k, t, x, y, 0, pg_kw, L->ink, &th);
 }
 
 /* a handwriting field of the page: lines rows of 36 px (the title's one of 46), each on a
@@ -4324,6 +4401,25 @@ static void pg_seg(struct ctx *c, const char *const *t, int n, int on, double x,
 		cairo_restore(c->cr);
 		lk_stroke_box(c->cr, x, y, w, 40, L->ui_r, lw, L->ink);
 	}
+}
+
+/* a value shown and not changed here (.pl-evp-fixed): its text, a small line under it, the
+ * row's rule; returns its height */
+static double pg_fixed(struct ctx *c, const char *t, const char *small, double x, double y, double w)
+{
+	const struct look *L = c->L;
+	UiFont tf = fpx(L->body, small ? 15 : 17), sf = fpx(L->body, 12.5f);
+	UiGc mg = c->g;
+	mg.paint = 0;
+	double th = ui_text_wrap(&mg, &tf, t, 0, 0, w - 4, 3, 1.3, L->ink), sh = small ? ui_text_wrap(&mg, &sf, small, 0, 0, w - 4, 2, 1.3, L->soft) : 0;
+	double h = fmax(36, th + sh + 6);
+	if (c->paint) {
+		ui_text_wrap(&c->g, &tf, t, x + 2, y + h - 6 - sh - th, w - 4, 3, 1.3, L->ink);
+		if (small)
+			ui_text_wrap(&c->g, &sf, small, x + 2, y + h - 6 - sh, w - 4, 2, 1.3, L->soft);
+		lk_rule(c->cr, x, y + h, w, 1.5, L->soft, 0);
+	}
+	return h;
 }
 
 /* a square button of the times (− or +) */
@@ -4385,14 +4481,47 @@ static void event_page(struct ctx *c)
 	if (!e)
 		return;
 	/* the rows (.pl-evp): a label 74 px wide, 14 px to the value */
-	double x0 = 18, kx = x0 + 2, vx = x0 + 74 + 14, vw = W - 18 - vx, y = BAR + 4;
+	/* a page with a Calendar row: Editorial's and Stationery's row names wider, so it fits */
+	pg_kw = 74;
+	if (e && store_cal_of(c->s, e) && (c->s->ncal > 1 || store_read_only(c->s, e)) && L->voice != V_WHITE) {
+		double kh;
+		pg_kw = fmax(90, ui_text_w(&c->g, &L->label, "Calendar", &kh) + 2);
+	}
+	double x0 = 18, kx = x0 + 2, vx = x0 + pg_kw + 14, vw = W - 18 - vx, y = BAR + 4;
+	/* a read-only calendar's event (spec 002 FR-020): a notice, everything shown, nothing to
+	 * change */
+	const struct pl_cal *cal = store_cal_of(c->s, e);
+	bool ro = cal && cal->ro;
+	if (ro) {
+		char t[160];
+		snprintf(t, sizeof t, "Read-only · %s. This calendar can’t be changed here; the page shows everything it holds.", cal->name);
+		UiFont nf = fpx(L->body, 15);
+		UiGc mg = c->g;
+		mg.paint = 0;
+		double nw = W - 2 * x0 - 24 - 30, nh = ui_text_wrap(&mg, &nf, t, 0, 0, nw, 3, 1.35, L->ink) + 20;
+		if (c->paint) {
+			lk_stroke_box(c->cr, x0, y + 8, W - 2 * x0, nh, L->ui_r, 2, L->ink);
+			icon(c, IC_INFO, x0 + 12 + 10, y + 8 + nh / 2, 20, L->ink);
+			ui_text_wrap(&c->g, &nf, t, x0 + 12 + 30, y + 8 + 10, nw, 3, 1.35, L->ink);
+		}
+		y += 8 + nh + 4;
+	}
 	/* Title: written with the pen, a finger types it (text mode) */
 	pg_key(c, "Title", kx, y + 6 + 18);
 	pg_field(c, e, EF_TITLE, vx, y + 6, vw, 1, 46);
 	y += 6 + 46 + 12;
 	/* When: the day (a tap: the month), the start and the end, 30 minutes a step */
 	pg_key(c, "When", kx, y + 6 + 16);
-	{
+	if (ro) {
+		char t[64], w1[8], w2[8];
+		hm(w1, sizeof w1, e->start);
+		hm(w2, sizeof w2, e->end);
+		if (e->allday)
+			snprintf(t, sizeof t, "%s %d %s · All day", DOW3[day_weekday(e->per.start)], dd, MON[mo - 1]);
+		else
+			snprintf(t, sizeof t, "%s %d %s · %s–%s", DOW3[day_weekday(e->per.start)], dd, MON[mo - 1], w1, w2);
+		y += 6 + pg_fixed(c, t, NULL, vx, y + 6, vw) + 12;
+	} else {
 		double wy = y + 6 + 4;
 		char t[40];
 		snprintf(t, sizeof t, "%s %d %s", DOW3[day_weekday(e->per.start)], dd, MON[mo - 1]);
@@ -4424,7 +4553,71 @@ static void event_page(struct ctx *c)
 			snprintf(t, sizeof t, "%d min", dur);
 		tc(c, &(UiFont){ L->mono, 400, 0, 12, 0, 0, UI_CASE_NONE }, t, tx, ty + 20, 0, 0, L->ink);
 		y = ty + 40 + 12;
+		/* its times in its own zone too, when that isn't the device's (spec 002 FR-042) */
+		char zn[64];
+		int zs, ze;
+		if (!e->allday && store_event_zone(c->s, e, zn, sizeof zn, &zs, &ze)) {
+			char a1[8], a2[8], b1[8], b2[8], zt[160];
+			hm(a1, sizeof a1, e->start), hm(a2, sizeof a2, e->end);
+			hm(b1, sizeof b1, ((zs % 1440) + 1440) % 1440), hm(b2, sizeof b2, ((ze % 1440) + 1440) % 1440);
+			snprintf(zt, sizeof zt, "%s–%s (%s–%s %s time)", a1, a2, b1 + (b1[0] == '0'), b2 + (b2[0] == '0'), zn);
+			UiFont zf = L->voice == V_WHITE ? fam(L->mono, 400, 0, 13) : fam(L->text, 400, 1, 15);
+			tc(c, &zf, zt, vx, y - 4, 0, vw, L->ink);
+			y += 18;
+		}
 	}
+	/* Calendar: where it is; the writable ones that take events to move it to (FR-003) */
+	v->npg_cal = 0;
+	if (cal && (ro || c->s->ncal > 1)) {
+		pg_key(c, "Calendar", kx, y + 6 + 16);
+		if (ro) {
+			char t[96];
+			snprintf(t, sizeof t, "%s · read-only", cal->name);
+			y += 6 + pg_fixed(c, t, NULL, vx, y + 6, vw) + 12;
+		} else {
+			const char *nm[8];
+			int on = -1;
+			for (int i = 0; i < c->s->ncal && v->npg_cal < 8; i++) {
+				const struct pl_cal *k = &c->s->cals[i];
+				if (k != cal && (k->ro || k->hidden || !(k->kinds & CK_EVENT)))
+					continue;
+				if (k == cal)
+					on = v->npg_cal;
+				nm[v->npg_cal] = k->name;
+				v->pg_cal[v->npg_cal++] = i;
+			}
+			pg_seg(c, nm, v->npg_cal, on, vx, y + 6 + 4, vw, A_PG_CAL);
+			y += 6 + 44 + 12;
+		}
+	}
+	if (ro) { /* what it holds, as text */
+		static const char *const K[] = { "Where", "Notes", "With" };
+		for (int i = 0; i < 3; i++)
+			if (e->xf[i].value && *e->xf[i].value) {
+				pg_key(c, K[i], kx, y + 6 + 16);
+				y += 6 + pg_fixed(c, e->xf[i].value, NULL, vx, y + 6, vw) + 12;
+			}
+		struct entry *m = store_series_of(c->s, e, NULL);
+		int rp = m ? m->repeat : e->repeat;
+		const char *rw = rp > 0 && rp < 5 ? REPEAT[rp] : "Never";
+		if ((m ? m : e)->rule && rp <= 0)
+			rw = "Custom (set elsewhere)";
+		pg_key(c, "Repeat", kx, y + 6 + 16);
+		y += 6 + pg_fixed(c, rw, NULL, vx, y + 6, vw) + 12;
+		int ri = 0;
+		for (int i = 0; i < 5; i++)
+			if (VIEW_REMIND_MIN[i] == e->remind)
+				ri = i;
+		char rt[32];
+		int r = e->remind;
+		if (r >= 0 && VIEW_REMIND_MIN[ri] != r) /* not one of the choices: as it is */
+			snprintf(rt, sizeof rt, r % 1440 == 0 ? "%d day%s" : r % 60 == 0 ? "%d h%s" : "%d min%s",
+				 r % 1440 == 0 ? r / 1440 : r % 60 == 0 ? r / 60 : r, r % 1440 == 0 && r != 1440 ? "s" : "");
+		else
+			snprintf(rt, sizeof rt, "%s", REMIND[ri]);
+		pg_key(c, "Remind", kx, y + 6 + 16);
+		y += 6 + pg_fixed(c, rt, NULL, vx, y + 6, vw) + 12;
+	} else {
 	/* Where, Notes, With (the participants): written */
 	pg_key(c, "Where", kx, y + 6 + 16);
 	pg_field(c, e, EF_WHERE, vx, y + 6, vw, 1, 36);
@@ -4446,8 +4639,19 @@ static void event_page(struct ctx *c)
 	pg_key(c, "Remind", kx, y + 6 + 16);
 	pg_seg(c, REMIND, 5, ri, vx, y + 6 + 4, vw, A_PG_REMIND);
 	y += 6 + 44 + 12;
+	}
+	/* Also: what it keeps that the planner doesn't show, read-only (FR-011) */
+	char also[160];
+	{ /* an occurrence shown: its series keeps them */
+		const struct entry *ae = e->series && !e->keep ? store_series_of(c->s, e, NULL) : NULL;
+		store_also(ae ? ae : e, also, sizeof also);
+	}
+	if (*also) {
+		pg_key(c, "Also", kx, y + 6 + 16);
+		y += 6 + pg_fixed(c, also, "kept as they are; the planner doesn’t change them", vx, y + 6, vw) + 12;
+	}
 	/* Delete event, at its foot: it asks first */
-	{
+	if (!ro) {
 		double dw = tw(c, &bf, "Delete event") + 50;
 		box(c, x0, y + 14, dw, 40, L->ui_r, L->edge, L->ink, L->paper);
 		icon(c, IC_TRASH, x0 + 14 + 9, y + 34, 18, L->ink);
