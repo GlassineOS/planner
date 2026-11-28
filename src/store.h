@@ -165,6 +165,15 @@ struct entry {
 	int nexd, nrdt;
 	bool has_rid;
 	long long rid;
+	/* its RECURRENCE-ID as it came (tz_parse_value's kind, -1 none; wall time; TZID), read
+	 * again with its series (the series' kind of key) */
+	int8_t ridk; /* kind + 1 (0: none) */
+	long long ridw;
+	char ridtz[128];
+	/* an occurrence before the change the views are making to it: its start and end keys and
+	 * fields (a phantom as it was made, an exception as it was read or last answered for) */
+	bool bset;
+	long long bu0, bu1;
 	/* an occurrence shown and not stored (a "phantom", store_events): its series' id; what it
 	 * was made with, so a change by the views is seen (and kept as an exception) */
 	uint32_t series;
@@ -319,7 +328,9 @@ enum { SCOPE_THIS, SCOPE_FOLLOWING, SCOPE_ALL };
 /* x's series when x is an occurrence of one (shown, or an exception); else NULL. *first: x is
  * its first occurrence (This and following is then All, spec 002 edge cases) */
 struct entry *store_series_of(struct store *s, const struct entry *x, bool *first);
-/* the changes the views made to occurrence id (its times, day, fields) applied to scope
+/* store_scope_change and store_scope_delete change more than one entry (the series, its
+ * exceptions, a new series): the caller saves (store_save), a note isn't enough.
+ * The changes the views made to occurrence id (its times, day, fields) applied to scope
  * (FR-033): This makes or changes its exception; This and following ends the series before it
  * and starts a new one from it; All changes the series, its exceptions keeping their own
  * changes. Without a call, a changed occurrence is kept as This (store_note, store_save).

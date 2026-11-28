@@ -215,7 +215,10 @@ static bool day_ok(const struct rrule *r, int d, int ord)
 		return false;
 	int ny = ndays_year(y), yd = d - day_from_ymd(y, 1, 1) + 1, dim = days_in_month(y, m);
 	if (r->nbyweekno) {
-		int w1 = week1(y, r->wkst), wn = week1(y + 1, r->wkst);
+		/* the week-numbering year the day is in: its last days can be the next one's week 1,
+		 * its first days the year before's last week */
+		int wy = d >= week1(y + 1, r->wkst) ? y + 1 : d < week1(y, r->wkst) ? y - 1 : y;
+		int w1 = week1(wy, r->wkst), wn = week1(wy + 1, r->wkst);
 		if (d < w1 || d >= wn)
 			return false; /* a week of the year before or after */
 		int k = (d - w1) / 7 + 1, nw = (wn - w1) / 7;
@@ -305,7 +308,7 @@ void rrule_each(const struct rrule *r0, long long dtstart, long long (*to_utc)(c
 	if (nh * nmi > 1440)
 		nmi = 1;
 	int ntimes = nh * nmi * nse;
-	long long *set = malloc((366 * (size_t)ntimes + 1) * sizeof *set);
+	long long *set = malloc((372 * (size_t)ntimes + 1) * sizeof *set);
 	if (!set)
 		return;
 	/* the first period, and for a rule without COUNT the one just before `from` */
@@ -324,6 +327,9 @@ void rrule_each(const struct rrule *r0, long long dtstart, long long (*to_utc)(c
 	int empty = 0, max_empty = R.freq == RR_DAILY ? 20000 : R.freq == RR_WEEKLY ? 3000 : 1000;
 	for (; !w.done && empty < max_empty; k++) {
 		long long step = k * R.interval;
+		/* past any calendar's dates (some 8000 years): the rule ends */
+		if ((R.freq == RR_DAILY ? step : R.freq == RR_WEEKLY ? step * 7 : R.freq == RR_MONTHLY ? step * 31 : step * 366) > 3000000)
+			break;
 		int d0, nd, ord = 0;
 		if (R.freq == RR_DAILY)
 			d0 = sday + (int)step, nd = 1;
@@ -337,6 +343,8 @@ void rrule_each(const struct rrule *r0, long long dtstart, long long (*to_utc)(c
 			int y = sy + (int)step;
 			d0 = day_from_ymd(y, 1, 1), nd = ndays_year(y);
 			ord = R.nbymonth ? 1 : R.nbyweekno ? 0 : 2;
+			if (R.nbyweekno && !R.nbymonth) /* its weeks: from its week 1 to the next year's */
+				d0 = week1(y, R.wkst), nd = week1(y + 1, R.wkst) - d0;
 		}
 		if (d0 * 86400LL > to + 86400 && !R.count)
 			break;
