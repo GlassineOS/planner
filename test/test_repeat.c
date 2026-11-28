@@ -407,5 +407,144 @@ int main(void)
 		CHECK(n == 1 && l[0]->per.start == D(2027, 1, 12)); /* the next from today (2026-11: its first) */
 		store_free(&s);
 	}
+	{ /* what the review of the scopes found: each as its own case */
+		struct store s;
+		store_init(&s, NULL);
+		struct entry *l[16];
+		/* a weekly to-do, one date removed, its title changed for all: the rule and the date as
+		 * they were */
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Phone//EN\r\n"
+					 "BEGIN:VTODO\r\nUID:plants@phone.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "DTSTART;VALUE=DATE:20270104\r\nDUE;VALUE=DATE:20270104\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\n"
+					 "EXDATE;VALUE=DATE:20270111\r\nSUMMARY:water plants\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"));
+		int n = store_list(&s, E_TODO, period_of(P_DAY, D(2027, 1, 4)), NULL, l, 16);
+		CHECK_INT(n, 1);
+		if (n) {
+			field_set_value(&l[0]->f, "water the plants", NULL, 0);
+			store_scope_change(&s, l[0]->id, SCOPE_ALL);
+		}
+		char *t = store_ics(&s), *u = unfold(t);
+		CHECK(strstr(u, "RRULE:FREQ=WEEKLY;BYDAY=MO\n") != NULL);
+		CHECK(strstr(u, "EXDATE;VALUE=DATE:20270111\n") != NULL);
+		CHECK(strstr(u, "SUMMARY:water the plants\n") != NULL);
+		free(t), free(u);
+		/* an open exception: the to-do listed once, as it */
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Phone//EN\r\n"
+					 "BEGIN:VTODO\r\nUID:water@phone.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "DTSTART;VALUE=DATE:20270101\r\nDUE;VALUE=DATE:20270101\r\nRRULE:FREQ=DAILY\r\nSUMMARY:drink water\r\nEND:VTODO\r\n"
+					 "BEGIN:VTODO\r\nUID:water@phone.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "RECURRENCE-ID;VALUE=DATE:20270101\r\nDTSTART;VALUE=DATE:20270101\r\nDUE;VALUE=DATE:20270101\r\nSTATUS:COMPLETED\r\n"
+					 "SUMMARY:drink water\r\nEND:VTODO\r\n"
+					 "BEGIN:VTODO\r\nUID:water@phone.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "RECURRENCE-ID;VALUE=DATE:20270104\r\nDTSTART;VALUE=DATE:20270104\r\nDUE;VALUE=DATE:20270104\r\n"
+					 "SUMMARY:drink more water\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"));
+		int listed = 0;
+		for (int d = D(2027, 1, 1); d < D(2027, 12, 31); d++) {
+			n = store_list(&s, E_TODO, period_of(P_DAY, d), NULL, l, 16);
+			for (int i = 0; i < n; i++)
+				listed += !l[i]->done && l[i]->f.value && strstr(l[i]->f.value, "water") && strcmp(l[i]->f.value, "water the plants");
+		}
+		/* Jan 2 (the first open one, DTSTART's series) and the open exception on Jan 4 */
+		CHECK_INT(listed, 2);
+		/* a to-do whose DTSTART has a time, ahead of DUE: ticked once, its RECURRENCE-ID is
+		 * its DTSTART's */
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Phone//EN\r\n"
+					 "BEGIN:VTODO\r\nUID:report@phone.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "DTSTART:20270104T080000Z\r\nDUE:20270106T170000Z\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:weekly report\r\n"
+					 "END:VTODO\r\nEND:VCALENDAR\r\n"));
+		n = store_list(&s, E_TODO, period_of(P_DAY, D(2027, 1, 6)), NULL, l, 16);
+		struct entry *rp = NULL;
+		for (int i = 0; i < n; i++)
+			if (l[i]->f.value && !strcmp(l[i]->f.value, "weekly report"))
+				rp = l[i];
+		CHECK(rp != NULL);
+		if (rp) {
+			rp->done = true;
+			store_scope_change(&s, rp->id, SCOPE_THIS);
+		}
+		t = store_ics(&s), u = unfold(t);
+		CHECK(strstr(u, "RECURRENCE-ID:20270104T080000Z\n") != NULL);
+		free(t), free(u);
+		store_free(&s);
+
+		/* an exception moved on its own, then its title changed for all: the series stays at
+		 * its time, the exception at its own; an exception's own place stays its own */
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Desktop//EN\r\n"
+					 "BEGIN:VEVENT\r\nUID:mtg@desktop.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "DTSTART:20270104T090000\r\nDTEND:20270104T100000\r\nRRULE:FREQ=WEEKLY;UNTIL=20270308T090000\r\n"
+					 "SUMMARY:review\r\nLOCATION:room 1\r\nEND:VEVENT\r\n"
+					 "BEGIN:VEVENT\r\nUID:mtg@desktop.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "RECURRENCE-ID:20270118T090000\r\nDTSTART:20270118T090000\r\nDTEND:20270118T100000\r\n"
+					 "SUMMARY:review\r\nLOCATION:room 9\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"));
+		struct entry *o = occ(&s, D(2027, 2, 1), "review");
+		o->start = 11 * 60, o->end = 12 * 60;
+		store_note(&s, o->id);                   /* kept while the card is open */
+		store_scope_change(&s, o->id, SCOPE_THIS); /* answered: This event */
+		CHECK_INT(on(&s, D(2027, 2, 1), "review"), 11 * 60);
+		o = occ(&s, D(2027, 2, 1), "review");
+		field_set_value(&o->f, "design review", NULL, 0);
+		store_scope_change(&s, o->id, SCOPE_ALL);
+		CHECK_INT(on(&s, D(2027, 2, 8), "design review"), 9 * 60);
+		CHECK_INT(on(&s, D(2027, 2, 1), "design review"), 11 * 60);
+		o = occ(&s, D(2027, 1, 18), "design review");
+		CHECK(o && o->xf[0].value && !strcmp(o->xf[0].value, "room 9"));
+		field_set_value(&o->f, "final review", NULL, 0);
+		store_scope_change(&s, o->id, SCOPE_ALL);
+		o = occ(&s, D(2027, 2, 8), "final review");
+		CHECK(o && o->xf[0].value && !strcmp(o->xf[0].value, "room 1"));
+		/* moved an hour for all: UNTIL with it, its last one stays */
+		o = occ(&s, D(2027, 1, 25), "final review");
+		o->start = 10 * 60, o->end = 11 * 60;
+		store_scope_change(&s, o->id, SCOPE_ALL);
+		CHECK_INT(on(&s, D(2027, 3, 8), "final review"), 10 * 60);
+		CHECK_INT(on(&s, D(2027, 3, 15), "final review"), -1);
+		/* and for this and following: the new series' UNTIL too */
+		o = occ(&s, D(2027, 2, 22), "final review");
+		o->start = 12 * 60, o->end = 13 * 60;
+		store_scope_change(&s, o->id, SCOPE_FOLLOWING);
+		CHECK_INT(on(&s, D(2027, 3, 8), "final review"), 12 * 60);
+		CHECK_INT(on(&s, D(2027, 2, 15), "final review"), 10 * 60);
+		/* search: the exception with its own place once, the series by another occurrence */
+		n = store_search(&s, "final", l, 16);
+		CHECK(n >= 1);
+		for (int i = 0; i < n; i++)
+			for (int j = i + 1; j < n; j++)
+				CHECK(l[i] != l[j]);
+		store_free(&s);
+
+		/* an all-day exception of a timed series: its day shows it, not also the occurrence */
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Desktop//EN\r\n"
+					 "BEGIN:VEVENT\r\nUID:day@desktop.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "RECURRENCE-ID:20270111T090000\r\nDTSTART;VALUE=DATE:20270111\r\nDTEND;VALUE=DATE:20270112\r\n"
+					 "SUMMARY:standup\r\nEND:VEVENT\r\n"
+					 "BEGIN:VEVENT\r\nUID:day@desktop.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "DTSTART:20270104T090000\r\nDTEND:20270104T091500\r\nRRULE:FREQ=WEEKLY\r\n"
+					 "SUMMARY:standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"));
+		struct entry *e[64];
+		n = store_events(&s, D(2027, 1, 11), e, 64);
+		int k = 0;
+		for (int i = 0; i < n; i++)
+			k += e[i]->f.value && !strcmp(e[i]->f.value, "standup");
+		CHECK_INT(k, 1);
+		/* a rule every 15 minutes: all of the day's */
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Desktop//EN\r\n"
+					 "BEGIN:VEVENT\r\nUID:pulse@desktop.example.org\r\nDTSTAMP:20270101T000000Z\r\n"
+					 "DTSTART:20270201T000000\r\nDTEND:20270201T000500\r\nRRULE:FREQ=MINUTELY;INTERVAL=15\r\n"
+					 "SUMMARY:pulse\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"));
+		n = store_events(&s, D(2027, 2, 10), e, 64);
+		k = 0;
+		for (int i = 0; i < n; i++)
+			k += e[i]->f.value && !strcmp(e[i]->f.value, "pulse");
+		CHECK_INT(k, 64); /* e holds 64: the store gave the day's 96 up to it */
+		static struct entry *big[128];
+		n = store_events(&s, D(2027, 2, 10), big, 128);
+		k = 0;
+		for (int i = 0; i < n; i++)
+			k += big[i]->f.value && !strcmp(big[i]->f.value, "pulse");
+		CHECK_INT(k, 96);
+		store_free(&s);
+	}
 	return t_done("repeat");
 }

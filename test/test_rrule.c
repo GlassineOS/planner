@@ -89,5 +89,11 @@ int main(void)
 	char *w2 = rrule_with(w, "UNTIL", "20270317T225959Z");
 	CHECK_STR(w2, "FREQ=WEEKLY;BYDAY=TH,FR;UNTIL=20270317T225959Z");
 	free(w), free(w2);
+	/* week 1 that starts in December, the year before's last week in January (ISO weeks) */
+	CHECK_STR(walk("FREQ=YEARLY;BYWEEKNO=1;BYDAY=MO", 2024, 1, 1, 5), "20240101 20241230 20251229 20270104 20280103");
+	CHECK_STR(walk("FREQ=YEARLY;BYWEEKNO=53;BYDAY=FR", 2026, 1, 2, 3), "20260102 20270101 20321231");
+	/* an interval past any calendar's dates: only DTSTART */
+	CHECK_STR(walk("FREQ=WEEKLY;INTERVAL=306783379", 2027, 1, 4, 9), "20270104");
+	CHECK_STR(walk("FREQ=DAILY;INTERVAL=2147483647", 2027, 1, 4, 9), "20270104");
 	return t_done("rrule");
 }
