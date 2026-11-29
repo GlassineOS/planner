@@ -267,6 +267,16 @@ static void save(void)
 static void layout(void);
 static void relayout_later(void);
 
+/* the sample title of the outside-words choice (spec 002 FR-016): another one, at random
+ * (never the same of view_sample's eight twice in a row) */
+static int new_sample(int old)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	int n = (int)(((ts.tv_nsec / 1000) ^ ts.tv_sec) & 0x7fff);
+	return n % 8 == old % 8 ? n + 1 : n;
+}
+
 /* what came from the person's store, at the pen's pause (spec 002 FR-014): the views show
  * it at once, an open card or page its new version (FR-015) */
 static void pim_take(void)
@@ -1263,11 +1273,7 @@ static void tap_(double x, double y, bool finger)
 	switch (h->a) {
 	case A_SETTINGS:
 		v->ov = OV_SETTINGS, v->set_sheet = 0, v->set_page = 0;
-		{ /* the sample: one per showing (FR-016) */
-			struct timespec ts;
-			clock_gettime(CLOCK_MONOTONIC, &ts);
-			v->sample = (int)((ts.tv_nsec / 1000) ^ ts.tv_sec) & 0x7fff;
-		}
+		v->sample = new_sample(v->sample);
 		relayout_later();
 		break;
 	case A_SET_PAGE:
@@ -1276,6 +1282,8 @@ static void tap_(double x, double y, bool finger)
 		break;
 	case A_SET_SHEET:
 		v->set_sheet = h->arg, v->set_page = 0;
+		if (h->arg == 1) /* the sheet's sample: picked again each time it opens */
+			v->sample = new_sample(v->sample);
 		relayout_later();
 		break;
 	case A_SET_FACE: /* spec 002 FR-016: how outside words are shown */
