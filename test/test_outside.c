@@ -672,6 +672,52 @@ int main(void)
 		s.hand_ready = true;
 		lay(&s, &v, &L);
 		CHECK(find_hit(&v, A_SET_FACE, OUT_HAND, -1));
+		/* another hand chosen, the generator not there: Typed is the one shown picked (and hit
+		 * targets stay), as the settings row and the words say */
+		s.hand_ready = false, s.outside_hand = OUT_HAND;
+		lay(&s, &v, &L);
+		CHECK(find_hit(&v, A_SET_FACE, OUT_TYPED, -1) && !find_hit(&v, A_SET_FACE, OUT_HAND, -1));
+		s.outside_hand = OUT_TYPED;
+		/* a hidden calendar takes no new entries: not offered as where they go */
+		store_cal_show(&s, "/me/family-2/", false);
+		v.set_sheet = 2;
+		lay(&s, &v, &L);
+		CHECK(!find_hit(&v, A_SET_DEFAULT, 2, -1));
+		store_cal_show(&s, "/me/family-2/", true);
+		/* many calendars: every kind still has its choices, over the pages */
+		struct store m;
+		store_init(&m, NULL);
+		for (int i = 0; i < 40; i++) {
+			struct pl_cal c = { .kinds = CK_EVENT | CK_TODO | CK_JOURNAL };
+			snprintf(c.href, sizeof c.href, "/me/c%d/", i);
+			snprintf(c.name, sizeof c.name, "C%d", i);
+			store_cal_set(&m, &c);
+		}
+		struct view mv = { .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1, .ov = OV_SETTINGS, .set_sheet = 2 };
+		int seen[3] = { 0 };
+		for (int pg = 0; pg < 20; pg++) {
+			mv.set_page = pg;
+			lay(&m, &mv, &L);
+			if (mv.set_page != pg)
+				break;
+			for (int i = 0; i < mv.nh; i++)
+				if (mv.hit[i].a == A_SET_DEFAULT && mv.hit[i].id < 3)
+					seen[mv.hit[i].id]++;
+		}
+		CHECK_INT(seen[0], 40);
+		CHECK_INT(seen[1], 40);
+		CHECK_INT(seen[2], 40);
+		struct view m0 = { .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1, .ov = OV_SETTINGS };
+		int last = 0;
+		for (int pg = 0; pg < 20; pg++) {
+			m0.set_page = pg;
+			lay(&m, &m0, &L);
+			if (m0.set_page != pg)
+				break;
+			last = find_hit(&m0, A_SET_SHEET, 1, -1) ? 1 : last;
+		}
+		CHECK(last); /* Outside entries is on one of the pages */
+		store_free(&m);
 		/* the samples: any index gives one of the made-up titles */
 		CHECK(!strcmp(view_sample(3), "duck parade") && !strcmp(view_sample(-1), view_sample(7)) && view_sample(12345));
 		store_free(&s);

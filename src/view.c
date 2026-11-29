@@ -2798,6 +2798,7 @@ struct srow {
 	UiFont egf;
 	ui_col egc;
 	const char *why;    /* a line under it with the info icon (.pl-set-why) */
+	char whyb[96];      /* (its words, when made for it) */
 	int tog;            /* a switch: -1 none, 0 off, 1 on */
 	int rad;            /* a choice: -1 none, 0 off, 1 on, 2 can't be picked */
 	enum act a, ta;     /* the row's tap, the switch's tap */
@@ -2877,7 +2878,8 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 			x->head = o == 0 ? "Show their words" : "";
 			x->cap = ch == OUT_PATRICK ? "In a handwriting font" : NULL;
 			bool avail = ch != OUT_HAND || s->hand_ready;
-			x->rad = !avail ? 2 : s->outside_hand == ch;
+			int cur = s->outside_hand == OUT_HAND && !s->hand_ready ? OUT_TYPED : s->outside_hand;
+			x->rad = !avail ? 2 : cur == ch; /* another hand chosen, not there: typed, as shown */
 			x->soft = !avail;
 			if (ch == OUT_TYPED)
 				snprintf(x->sub, sizeof x->sub, "in the voice’s text face");
@@ -2901,20 +2903,28 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 			int first = n, nk = 0, local = -1;
 			for (int i = 0; i < s->ncal; i++) {
 				const struct pl_cal *cl = &s->cals[i];
-				if (cl->ro || !(cl->kinds & DEF_KIND[k]) || !(x = ROW()))
-					continue;
+				if (cl->ro || cl->hidden || !(cl->kinds & DEF_KIND[k]) || !(x = ROW()))
+					continue; /* (a hidden one takes no new entries: store_cal_new) */
 				x->head = n - 1 == first ? DEF_HEAD[k] : "";
 				snprintf(x->t, sizeof x->t, "%s", cl->name);
 				cal_sub(cl, x->sub, sizeof x->sub);
 				x->rad = !strcmp(d, cl->href);
 				x->a = A_SET_DEFAULT, x->arg = i, x->id = (uint32_t)k;
 				nk++;
-				local = cl->local ? n - 1 : -1;
+				local = n - 1;
 			}
-			if (nk == 1 && local >= 0) /* one calendar takes it: on this device */
-				r[local].why = k == 2 ? "Notes stay on this device; no synced calendar takes them."
-					   : k == 1 ? "To-dos stay on this device; no synced calendar takes them."
-						    : "Events stay on this device; no synced calendar takes them.";
+			if (nk == 1 && local >= 0) { /* one calendar takes it: said in one line */
+				static const char *const KW[3] = { "events", "to-dos and priorities", "notes and habit marks" };
+				struct srow *o = &r[local];
+				if (s->cals[o->arg].local)
+					o->why = k == 2 ? "Notes stay on this device; no synced calendar takes them."
+					       : k == 1 ? "To-dos stay on this device; no synced calendar takes them."
+							: "Events stay on this device; no synced calendar takes them.";
+				else {
+					snprintf(o->whyb, sizeof o->whyb, "Only %s takes %s.", s->cals[o->arg].name, KW[k]);
+					o->why = o->whyb;
+				}
+			}
 		}
 		return n;
 	}
@@ -3085,14 +3095,20 @@ static void settings(struct ctx *c)
 	       wf = fam(L->text, 400, 0, L->voice == V_STATIONERY ? 16 : 13.5f);
 	if (L->voice == V_WHITE)
 		kf = fam(L->mono, 600, 0, 11), kf.tcase = UI_CASE_UPPER, kf.ls = 0.08f;
-	struct srow r[48];
-	int n = settings_rows(c, r, 48);
+	int max = 3 * c->s->ncal + 16;
+	struct srow *r = calloc(max, sizeof *r);
+	double *hgt = calloc(max, sizeof *hgt), *hh = calloc(max, sizeof *hh), *ry = calloc(max, sizeof *ry);
+	int *page = calloc(max, sizeof *page), *colm = calloc(max, sizeof *colm);
+	if (!r || !hgt || !hh || !ry || !page || !colm) {
+		free(r), free(hgt), free(hh), free(ry), free(page), free(colm);
+		return;
+	}
+	int n = settings_rows(c, r, max);
 	/* turned: two columns; the rows flow down each, a group's head kept with its first row;
 	 * what doesn't fit goes to the next page (FR-004: ‹ and › beside Close) */
 	bool land = W > v->H;
 	int ncol = land ? 2 : 1;
 	double gap = 28, cw = (W - 32 - gap * (ncol - 1)) / ncol;
-	double hgt[48], hh[48];
 	for (int i = 0; i < n; i++) {
 		struct srow *x = &r[i];
 		double kh = 0, h1, h2 = 0;
@@ -3111,8 +3127,6 @@ static void settings(struct ctx *c)
 		hh[i] = kh, hgt[i] = ih;
 	}
 	/* the pages: where each row goes */
-	int page[48], colm[48];
-	double ry[48];
 	int pg = 0, cl = 0;
 	double yy = top;
 	for (int i = 0; i < n; i++) {
@@ -3214,6 +3228,7 @@ static void settings(struct ctx *c)
 		if (x->a != A_NONE)
 			hit(c, x0, yy0, cw - (x->tog >= 0 ? 56 : 0), ih, x->a, x->arg, x->id);
 	}
+	free(r), free(hgt), free(hh), free(ry), free(page), free(colm);
 	hit(c, 0, y, W, sh, A_NONE, 0, 0); /* the sheet takes its taps: after its own targets */
 }
 

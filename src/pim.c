@@ -1140,6 +1140,7 @@ int pim_dispatch(struct pim *p)
 			break;
 		case M_DEFS:
 			store_cal_defaults(s, m->defs[0], m->defs[1], m->defs[2]);
+			ret |= PIM_CALENDARS; /* the settings name them */
 			break;
 		case M_ITEM: {
 			struct base *b = base_find(p, m->href);
