@@ -640,9 +640,12 @@ bool store_cal_move(struct store *s, uint32_t id, const char *href)
 	const struct pl_cal *to = store_cal(s, href);
 	if (!x || !to || to->ro || !(to->kinds & store_cal_kind(x->kind)) || store_read_only(s, x))
 		return false;
+	if (!strcmp(x->cal, href))
+		return true;
 	struct entry *m = store_series_root(s, x); /* a repeating event moves as a whole series */
 	if (!m->uid[0]) { /* no UID: it alone */
 		snprintf(x->cal, sizeof x->cal, "%s", href);
+		x->item[0] = 0;
 		return true;
 	}
 	/* the series in the calendar it is in (the same UID in another calendar is another one) */
@@ -651,10 +654,10 @@ bool store_cal_move(struct store *s, uint32_t id, const char *href)
 	snprintf(from, sizeof from, "%s", m->cal);
 	for (int i = 0; i < s->n; i++)
 		if (!strcmp(s->e[i]->uid, uid) && !strcmp(s->e[i]->cal, from))
-			snprintf(s->e[i]->cal, sizeof s->e[i]->cal, "%s", href);
+			snprintf(s->e[i]->cal, sizeof s->e[i]->cal, "%s", href), s->e[i]->item[0] = 0; /* an object there */
 	for (int i = 0; i < s->nph; i++)
 		if (!strcmp(s->ph[i]->uid, uid) && !strcmp(s->ph[i]->cal, from))
-			snprintf(s->ph[i]->cal, sizeof s->ph[i]->cal, "%s", href);
+			snprintf(s->ph[i]->cal, sizeof s->ph[i]->cal, "%s", href), s->ph[i]->item[0] = 0;
 	return true;
 }
 
@@ -1685,6 +1688,17 @@ static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 	char v[64], w[64];
 	line(b, "BEGIN", comp);
 	line(b, "UID", x->uid);
+	/* required by RFC 5545: as it came, else when it was made (an unchanged entry is written
+	 * the same) */
+	if (x->stamp[0])
+		line(b, "DTSTAMP", x->stamp);
+	else {
+		time_t at = (time_t)(x->age > 0 ? x->age : 0);
+		struct tm tm;
+		gmtime_r(&at, &tm);
+		strftime(v, sizeof v, "%Y%m%dT%H%M%SZ", &tm);
+		line(b, "DTSTAMP", v);
+	}
 	snprintf(v, sizeof v, "%lld", x->age);
 	line(b, "X-GLASSINE-CREATED", v);
 	line(b, "X-GLASSINE-KIND", KIND[x->kind]);
@@ -2751,6 +2765,7 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 		entry_fields_given(t);
 		t->id = nid;
 		new_uid(t);
+		t->item[0] = 0; /* a calendar object of its own */
 		t->rule = m->rule ? strdup(m->rule) : NULL;
 		rule_until(s, t, &t->rule, sh, dd);
 		t->keep = m->keep ? keep_dup(m->keep) : NULL;
@@ -2813,6 +2828,7 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 		if (scope == SCOPE_FOLLOWING) { /* the old series' copy of it stays gone */
 			del_key(s, e);
 			snprintf(e->uid, sizeof e->uid, "%s", t->uid);
+			e->item[0] = 0; /* in the new series' object */
 		}
 		if (timed && !own_time) {
 			if (e->allday)
@@ -3201,6 +3217,8 @@ bool store_parse_ics(struct store *s, const char *text)
 			} else
 				free(P0.pv);
 			P0.pv = NULL, P0.npv = 0;
+			if (x->kind == E_MARK && rel[0])
+				snprintf(x->rel, sizeof x->rel, "%s", rel);
 			if (x->kind == E_MARK && rel[0]) {
 				struct mark *m = realloc(marks, (nm + 1) * sizeof *m);
 				if (m) {
@@ -3247,6 +3265,9 @@ bool store_parse_ics(struct store *s, const char *text)
 			to = NULL;
 		} else if (!strcmp(name, "X-GLASSINE-CREATED")) {
 			x->age = atoll(val);
+			to = NULL;
+		} else if (!strcmp(name, "DTSTAMP") && strlen(val) < sizeof x->stamp) {
+			snprintf(x->stamp, sizeof x->stamp, "%s", val);
 			to = NULL;
 		} else if (!strcmp(name, "DTSTART") || !strcmp(name, "DTEND") || !strcmp(name, "DURATION") || !strcmp(name, "DUE")) {
 			char vt[16] = "";
@@ -3610,11 +3631,16 @@ static void replay(struct store *s, const char *text)
 		if (!y && !(y = store_put(s)))
 			break;
 		uint32_t id = y->id;
+		char cal[PL_HREF], item[PL_HREF];
+		memcpy(cal, y->cal, sizeof cal), memcpy(item, y->item, sizeof item);
 		ph_drop(s, id, false); /* its occurrences as they are now */
 		entry_fields_free(y);
 		*y = *x;
 		y->id = id;
 		y->habit = 0;
+		if (!y->cal[0]) /* the journal doesn't say where it is kept */
+			memcpy(y->cal, cal, sizeof cal);
+		memcpy(y->item, item, sizeof item);
 		entry_fields_given(x); /* the fields now belong to y */
 	}
 	store_free(&o);
@@ -3653,7 +3679,8 @@ static int journals(struct store *s, struct journal **out)
 	int n = 0;
 	DIR *d = opendir(s->dir);
 	for (struct dirent *e; d && (e = readdir(d));) {
-		if (strncmp(e->d_name, "planner.journal.", 16) || strlen(e->d_name) >= 64)
+		const char *jp = s->pim ? "pim.journal." : "planner.journal.";
+		if (strncmp(e->d_name, jp, strlen(jp)) || strlen(e->d_name) >= 64)
 			continue;
 		char p[4096];
 		struct stat st;
@@ -3675,11 +3702,15 @@ static int journals(struct store *s, struct journal **out)
 	return n;
 }
 
+static bool pim_save(struct store *s);
+
 bool store_save(struct store *s)
 {
 	if (!s->dir)
 		return true;
 	mkdirs(s->dir);
+	if (s->pim)
+		return pim_save(s);
 	/* one writer at a time: read, merge and write under the lock */
 	char p[4096];
 	snprintf(p, sizeof p, "%s/.lock", s->dir);
@@ -3707,7 +3738,7 @@ bool store_save(struct store *s)
 	struct journal *jl = NULL;
 	int nj = journals(s, &jl);
 	for (int i = 0; i < nj; i++) {
-		int pid = atoi(jl[i].name + sizeof "planner.journal");
+		int pid = atoi(strrchr(jl[i].name, '.') + 1);
 		if (pid == jid_of(s))
 			continue;
 		bool alive = pid > 0 && (kill(pid, 0) == 0 || errno == EPERM);
@@ -3744,7 +3775,7 @@ bool store_save(struct store *s)
 	if (ok && stat(p, &st) == 0)
 		seen_set(s, &st);
 	if (ok) { /* planner.ics holds them now */
-		snprintf(p, sizeof p, "%s/planner.journal.%d", s->dir, jid_of(s));
+		snprintf(p, sizeof p, "%s/%s.%d", s->dir, s->pim ? "pim.journal" : "planner.journal", jid_of(s));
 		unlink(p);
 		for (int i = 0; i < ndrop; i++) {
 			snprintf(p, sizeof p, "%s/%s", s->dir, drop[i]);
@@ -3785,7 +3816,7 @@ bool store_note(struct store *s, uint32_t id)
 	if (lk >= 0)
 		while (flock(lk, LOCK_EX) < 0 && errno == EINTR)
 			;
-	snprintf(p, sizeof p, "%s/planner.journal.%d", s->dir, jid_of(s));
+	snprintf(p, sizeof p, "%s/%s.%d", s->dir, s->pim ? "pim.journal" : "planner.journal", jid_of(s));
 	int fd = open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
 	bool ok = fd >= 0;
 	for (size_t o = 0; ok && o < b.n;) {
@@ -3860,8 +3891,8 @@ bool store_load(struct store *s)
 	char p[4096];
 	struct stat st;
 	snprintf(p, sizeof p, "%s/planner.ics", s->dir);
-	bool have = stat(p, &st) == 0;
-	char *t = read_all(s->dir, "planner.ics");
+	bool have = !s->pim && stat(p, &st) == 0;
+	char *t = s->pim ? NULL : read_all(s->dir, "planner.ics");
 	if (t) {
 		store_parse_ics(s, t);
 		free(t);
@@ -3869,7 +3900,7 @@ bool store_load(struct store *s)
 			seen_set(s, &st);
 	}
 	struct journal *jl = NULL;
-	int nj = journals(s, &jl);
+	int nj = s->pim ? 0 : journals(s, &jl); /* the person's store's: after its first reading */
 	for (int i = 0; i < nj; i++) {
 		t = read_all(s->dir, jl[i].name);
 		if (t)
@@ -4023,4 +4054,191 @@ int store_search(struct store *s, const char *q, struct entry **out, int max)
 		out[n++] = m;
 	}
 	return n;
+}
+
+/* ---- the person's store (pim client) ---- */
+
+static void marks_link(struct store *s)
+{
+	for (int i = 0; i < s->n; i++) {
+		struct entry *m = s->e[i];
+		if (m->kind != E_MARK || m->habit || !m->rel[0])
+			continue;
+		for (int j = 0; j < s->n; j++)
+			if (s->e[j]->kind == E_HABIT && !strcmp(s->e[j]->uid, m->rel)) {
+				m->habit = s->e[j]->id;
+				break;
+			}
+	}
+}
+
+char *store_item_ics(struct store *s, const char *uid, const char *item)
+{
+	ph_keep_changed(s);
+	struct buf body = { 0 };
+	bput(&body, "", 0);
+	bool any = false;
+	for (int pass = 0; pass < 2; pass++) /* the series first, then its exceptions */
+		for (int i = 0; i < s->n; i++) {
+			struct entry *x = s->e[i];
+			if (strcmp(x->uid, uid) || strcmp(x->item, item) || x->has_rid != (pass == 1))
+				continue;
+			any = true;
+			ev_sync(s, x);
+			rule_sync(x);
+			zones_needed(s, x);
+			if (x->kind != E_MARK) {
+				entry_ics(s, &body, x);
+				continue;
+			}
+			struct entry y = *x;
+			struct entry *h = store_get(s, x->habit);
+			y.habit = 0;
+			struct buf t = { 0 };
+			entry_ics(s, &t, &y);
+			char *end = h && t.p ? strstr(t.p, "END:VJOURNAL") : NULL;
+			if (end) { /* the mark names its habit by uid */
+				bput(&body, t.p, end - t.p);
+				line(&body, "RELATED-TO", h->uid);
+				bput(&body, end, strlen(end));
+			} else if (t.p)
+				bput(&body, t.p, t.n);
+			free(t.p);
+		}
+	if (!any) {
+		free(body.p);
+		return NULL;
+	}
+	struct buf b = { 0 };
+	line(&b, "BEGIN", "VCALENDAR");
+	line(&b, "VERSION", "2.0");
+	line(&b, "PRODID", "-//GlassineOS//Planner//EN");
+	/* the zones its lines name, each once */
+	char seen[16][128];
+	int ns = 0;
+	for (const char *p = body.p; (p = strstr(p, "TZID=")); p += 5) {
+		const char *v = p + 5;
+		bool q = *v == '"';
+		v += q;
+		size_t l = strcspn(v, q ? "\"" : ":;");
+		char id[128];
+		snprintf(id, sizeof id, "%.*s", (int)(l < 127 ? l : 127), v);
+		bool dup = false;
+		for (int i = 0; i < ns && !dup; i++)
+			dup = !strcmp(seen[i], id);
+		if (dup || ns == 16)
+			continue;
+		snprintf(seen[ns++], sizeof seen[0], "%s", id);
+		char *z = zone_block(s->zones, id);
+		lines_out(&b, z);
+		free(z);
+	}
+	bput(&b, body.p, body.n);
+	free(body.p);
+	line(&b, "END", "VCALENDAR");
+	return b.p;
+}
+
+bool store_take_item(struct store *s, const char *coll, const char *href, const char *text, char *uid, size_t n)
+{
+	struct store o;
+	store_init(&o, NULL);
+	o.zones = s->zones ? strdup(s->zones) : NULL;
+	store_parse_ics(&o, text);
+	zones_take(s, &o);
+	if (uid && n)
+		*uid = 0;
+	bool *mine = calloc(s->n + o.n + 1, sizeof *mine); /* which of s's entries it holds now */
+	for (int i = 0; i < o.n; i++) {
+		struct entry *x = o.e[i], *y = NULL;
+		/* the one of this object (the same UID in another calendar is another entry), else
+		 * one made here and not sent yet */
+		for (int pass = 0; pass < 2 && !y; pass++)
+			for (int j = 0; j < s->n && !y; j++) {
+				struct entry *c = s->e[j];
+				if (c->has_rid == x->has_rid && (!x->has_rid || c->rid == x->rid) && !strcmp(c->uid, x->uid) &&
+				    (pass ? !c->item[0] : !strcmp(c->item, href)))
+					y = c;
+			}
+		if (!y && !(y = store_put(s)))
+			break;
+		if (uid && n && !*uid)
+			snprintf(uid, n, "%s", x->uid);
+		uint32_t id = y->id;
+		ph_drop(s, id, false); /* its occurrences as they are now (ones changed here stay) */
+		entry_fields_free(y);
+		*y = *x;
+		y->id = id;
+		y->habit = 0;
+		snprintf(y->cal, sizeof y->cal, "%s", coll);
+		snprintf(y->item, sizeof y->item, "%s", href);
+		entry_fields_given(x);
+		for (int j = 0; mine && j < s->n; j++)
+			if (s->e[j] == y)
+				mine[j] = true;
+	}
+	/* what it held before and doesn't now (an exception removed elsewhere) */
+	for (int j = s->n - 1; mine && j >= 0; j--)
+		if (!mine[j] && !strcmp(s->e[j]->item, href)) {
+			ph_drop(s, s->e[j]->id, true);
+			entry_remove(s, s->e[j]);
+		}
+	bool any = o.n > 0;
+	free(mine);
+	store_free(&o);
+	marks_link(s);
+	return any;
+}
+
+void store_drop_item(struct store *s, const char *href)
+{
+	for (int j = s->n - 1; j >= 0; j--)
+		if (href[0] && !strcmp(s->e[j]->item, href)) {
+			ph_drop(s, s->e[j]->id, true);
+			entry_remove(s, s->e[j]);
+		}
+}
+
+bool store_pim_replay(struct store *s)
+{
+	if (!s->dir || !s->pim)
+		return false;
+	struct journal *jl = NULL;
+	int nj = journals(s, &jl), k = 0;
+	for (int i = 0; i < nj; i++) {
+		int pid = atoi(strrchr(jl[i].name, '.') + 1);
+		if (pid == jid_of(s) || (pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)))
+			continue; /* this one's, or a running instance's: that one sends its own */
+		char *t = read_all(s->dir, jl[i].name);
+		if (t)
+			replay(s, t);
+		free(t);
+		char (*r)[64] = realloc(s->replayed, (s->nrep + 1) * sizeof *r);
+		if (r) {
+			s->replayed = r;
+			snprintf(s->replayed[s->nrep++], 64, "%s", jl[i].name);
+		}
+		k++;
+	}
+	free(jl);
+	marks_link(s);
+	return k > 0;
+}
+
+static bool pim_save(struct store *s)
+{
+	ph_keep_changed(s);
+	if (!s->push || !s->push(s, s->push_ud))
+		return false; /* kept in the journal until a save can hand them over */
+	char p[4096];
+	snprintf(p, sizeof p, "%s/pim.journal.%d", s->dir, jid_of(s));
+	unlink(p);
+	for (int i = 0; i < s->nrep; i++) {
+		snprintf(p, sizeof p, "%s/%s", s->dir, s->replayed[i]);
+		unlink(p);
+	}
+	free(s->replayed);
+	s->replayed = NULL;
+	s->nrep = 0;
+	return true;
 }

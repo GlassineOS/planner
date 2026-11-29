@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # glassine-planner: the pen-first planner (spec 001).
 # Needs a C11 compiler, pkg-config, cairo, pango and GlassineOS/ui (glassine-ui) for the drawing;
-# wayland-client, wayland-protocols, xkbcommon (the keyboard in text mode) and libglassine-handwriting (the pen interface, its writing
-# regions) for the program.
+# wayland-client, wayland-protocols, xkbcommon (the keyboard in text mode), gio-2.0 (the person's store, GlassineOS/pim) and
+# libglassine-handwriting (the pen interface, its writing regions) for the program.
 #
 # GlassineOS/ui: test/ui.sh finds a checkout ($GLASSINE_UI, ../ui, else a clone); it is built and
 # installed into out/ui-stage. UI_SYSTEM=1 uses an installed glassine-ui instead.
@@ -10,6 +10,7 @@
 # checkout whose client/ is built into out/hw.
 #
 #   make check        the core tests and the offscreen renders (out/renders)
+#   make check-pim    the planner against a running glassine-pim (test/pim.sh starts one, in alpine)
 
 CC ?= cc
 PKG_CONFIG ?= pkg-config
@@ -52,6 +53,9 @@ endif
 
 WL_PROTO := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols 2>/dev/null)
 WL_PKGS := wayland-client xkbcommon
+PIM_PKGS := gio-2.0
+PIM_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PIM_PKGS))
+PIM_LIBS = $(shell $(PKG_CONFIG) --libs $(PIM_PKGS))
 # protocols/: GlassineOS/protocols' (the panel's pen preview), as the compositor has them
 PROTOS := stable/xdg-shell/xdg-shell.xml stable/tablet/tablet-v2.xml unstable/text-input/text-input-unstable-v3.xml \
 	staging/fractional-scale/fractional-scale-v1.xml stable/viewporter/viewporter.xml \
@@ -88,9 +92,19 @@ $(O)/proto/%-protocol.c $(O)/proto/%-client-protocol.h: | $(O)
 $(O)/wl.o: src/wl.c src/*.h $(PROTO_H) $(UI_DEP) $(HW_DEP) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) $(HW_CFLAGS) -I$(O)/proto $(shell $(PKG_CONFIG) --cflags $(WL_PKGS)) -c -o $@ $<
 
-$(O)/glassine-planner: $(O)/wl.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
-	$(CC) $(CFLAGS) -I$(O)/proto -o $@ $(O)/wl.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) \
-	    $(SCREEN_LIBS) $(HW_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(LDLIBS) $(UI_RPATH)
+$(O)/pim.o: src/pim.c src/pim.h src/store.h | $(O)
+	$(CC) $(CFLAGS) $(PIM_CFLAGS) -c -o $@ $<
+
+$(O)/glassine-planner: $(O)/wl.o $(O)/pim.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
+	$(CC) $(CFLAGS) -I$(O)/proto -o $@ $(O)/wl.o $(O)/pim.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) \
+	    $(SCREEN_LIBS) $(HW_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(PIM_LIBS) $(LDLIBS) $(UI_RPATH)
+
+# the planner as a client of the person's store: needs glassine-pim on the session bus
+$(O)/test_pim: test/test_pim.c $(O)/pim.o $(CORE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) $(PIM_CFLAGS) -o $@ $< $(O)/pim.o $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
+
+check-pim: $(O)/test_pim
+	./$(O)/test_pim
 
 $(O)/sample.o: test/sample.c test/sample.h src/store.h | $(O)
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -173,4 +187,4 @@ install: all
 clean:
 	rm -rf $(O)
 
-.PHONY: all check renders install clean
+.PHONY: all check check-pim renders install clean
