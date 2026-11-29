@@ -397,5 +397,146 @@ int main(void)
 		cairo_surface_destroy(a);
 		store_free(&s);
 	}
+	{ /* a journal entry with only a SUMMARY: its text, written back as SUMMARY (FR-012, FR-013) */
+		struct store s;
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Phone//EN\r\n"
+					 "BEGIN:VJOURNAL\r\nUID:j-9@phone.example.org\r\nDTSTAMP:20270311T200000Z\r\n"
+					 "DTSTART;VALUE=DATE:20270311\r\nSUMMARY:rain all afternoon\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n"));
+		struct entry *j = by_text(&s, "rain all afternoon");
+		CHECK(j && j->kind == E_NOTE && j->f.nout == 3);
+		char *t = store_ics(&s), *u = unfold(t);
+		CHECK(has_line(u, "SUMMARY:rain all afternoon"));
+		CHECK(!strstr(u, "DESCRIPTION:"));
+		free(t), free(u);
+		if (j)
+			field_set_value(&j->f, "rain all afternoon, then sun", NULL, 0);
+		t = store_ics(&s), u = unfold(t);
+		CHECK(has_line(u, "SUMMARY:rain all afternoon\\, then sun"));
+		CHECK(!strstr(u, "DESCRIPTION:"));
+		free(t), free(u);
+		store_free(&s);
+	}
+	{ /* an event's participants in With, typed; unchanged, nothing is added to it (FR-011) */
+		struct store s;
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Server//EN\r\n"
+					 "BEGIN:VEVENT\r\nUID:p-3@cloud.example.org\r\nDTSTAMP:20270301T080000Z\r\n"
+					 "DTSTART:20270311T150000Z\r\nDTEND:20270311T160000Z\r\nSUMMARY:planning call\r\n"
+					 "ORGANIZER;CN=Robin:mailto:robin@example.org\r\n"
+					 "ATTENDEE;CN=Kai;PARTSTAT=ACCEPTED:mailto:kai@example.org\r\n"
+					 "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:noor@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"));
+		struct entry *e = by_text(&s, "planning call");
+		CHECK(e && e->xf[EF_WITH - 1].value && !strcmp(e->xf[EF_WITH - 1].value, "Kai · noor"));
+		CHECK(e && e->xf[EF_WITH - 1].nout == 3);
+		char *t = store_ics(&s);
+		CHECK(!strstr(t, "X-GLASSINE-WITH:"));
+		CHECK(strstr(t, "ATTENDEE;CN=Kai") != NULL);
+		free(t);
+		if (e)
+			field_set_value(&e->xf[EF_WITH - 1], "Kai · Noor · Sam", NULL, 0);
+		t = store_ics(&s);
+		CHECK(strstr(t, "X-GLASSINE-WITH:Kai · Noor · Sam") != NULL);
+		free(t);
+		store_free(&s);
+	}
+	{ /* a handwritten title another app changed (001 FR-025a): typed, its ink gone */
+		struct store s;
+		store_init(&s, NULL);
+		struct entry *e = store_add(&s, E_EVENT, period_of(P_DAY, day_from_ymd(2027, 3, 11)));
+		e->start = 9 * 60, e->end = 10 * 60;
+		struct pl_point pt[3] = { { 2, 20, 0.5f, 0 }, { 30, 22, 0.5f, 5 }, { 60, 18, 0.5f, 9 } };
+		field_add_stroke(&e->f, 1, pt, 3);
+		field_set_value(&e->f, "dentist", NULL, 0);
+		char *t = store_ics(&s);
+		struct store r;
+		store_init(&r, NULL);
+		CHECK(store_parse_ics(&r, t)); /* as it was: its ink */
+		struct entry *a = by_text(&r, "dentist");
+		CHECK(a && a->f.ns == 1 && a->f.nout == 0);
+		store_free(&r);
+		char *at = strstr(t, "SUMMARY:dentist\r\n"), c[8192];
+		CHECK(at != NULL);
+		if (at) {
+			snprintf(c, sizeof c, "%.*sSUMMARY:dentist at 3%s", (int)(at - t), t, at + strlen("SUMMARY:dentist"));
+			store_init(&r, NULL);
+			CHECK(store_parse_ics(&r, c));
+			a = by_text(&r, "dentist at 3");
+			CHECK(a && a->f.ns == 0 && a->f.nw == 0 && !strcmp(marked(&a->f), "dentist|at|3"));
+			store_free(&r);
+		}
+		free(t);
+		store_free(&s);
+	}
+	{ /* review of the above: ink without text kept when another app adds text beside it; a
+	   * cleared With stays cleared; a CR in a typed text keeps its ink; an empty CN */
+		struct pl_point pt[3] = { { 2, 20, 0.5f, 0 }, { 30, 22, 0.5f, 5 }, { 60, 18, 0.5f, 9 } };
+		struct store s, r;
+		store_init(&s, NULL);
+		struct entry *n = store_add(&s, E_NOTE, period_of(P_DAY, day_from_ymd(2027, 3, 11)));
+		field_add_stroke(&n->f, 1, pt, 3); /* a sketch: ink, no text */
+		struct entry *e = store_add(&s, E_EVENT, period_of(P_DAY, day_from_ymd(2027, 3, 11)));
+		e->start = 9 * 60, e->end = 10 * 60;
+		field_set_value(&e->f, "sketch review", NULL, 0);
+		field_add_stroke(&e->xf[EF_WITH - 1], 1, pt, 3); /* With drawn, no text */
+		struct entry *c = store_add(&s, E_EVENT, period_of(P_DAY, day_from_ymd(2027, 3, 12)));
+		c->start = 9 * 60, c->end = 10 * 60;
+		field_add_stroke(&c->f, 1, pt, 3);
+		field_set_value(&c->f, "cr\rhere", NULL, 0);
+		char *t = store_ics(&s);
+		/* another app adds a SUMMARY to the note and attendees to the event */
+		char buf[65536];
+		snprintf(buf, sizeof buf, "%s", t);
+		char *nj = strstr(buf, "BEGIN:VJOURNAL\r\n"), *ev = strstr(buf, "SUMMARY:sketch review\r\n");
+		CHECK(nj && ev);
+		if (nj && ev) {
+			char out[65536];
+			size_t o = 0;
+			const char *ins[2] = { "SUMMARY:Sketch\r\n", "ATTENDEE;CN=\"\":mailto:sam@example.org\r\n" };
+			char *at[2] = { nj + strlen("BEGIN:VJOURNAL\r\n"), ev + strlen("SUMMARY:sketch review\r\n") };
+			int first = at[0] < at[1] ? 0 : 1;
+			const char *src = buf;
+			for (int k = 0; k < 2; k++) {
+				int w = k ? 1 - first : first;
+				o += (size_t)snprintf(out + o, sizeof out - o, "%.*s%s", (int)(at[w] - src), src, ins[w]);
+				src = at[w];
+			}
+			snprintf(out + o, sizeof out - o, "%s", src);
+			store_init(&r, NULL);
+			CHECK(store_parse_ics(&r, out));
+			struct entry *rn = NULL, *re = by_text(&r, "sketch review"), *rc = by_text(&r, "crhere");
+			for (int i = 0; i < r.n; i++)
+				if (r.e[i]->kind == E_NOTE)
+					rn = r.e[i];
+			CHECK(rn && rn->f.ns == 1); /* the sketch kept */
+			CHECK(re && re->xf[EF_WITH - 1].ns == 1 && !re->xf[EF_WITH - 1].value);
+			CHECK(rc && rc->f.ns == 1);
+			char *t2 = store_ics(&r);
+			CHECK(strstr(t2, "SUMMARY:Sketch") != NULL); /* the other app's line kept */
+			free(t2);
+			store_free(&r);
+		}
+		free(t);
+		store_free(&s);
+		/* an empty CN: the address's name; With cleared stays cleared */
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Server//EN\r\n"
+					 "BEGIN:VEVENT\r\nUID:p-4@cloud.example.org\r\nDTSTAMP:20270301T080000Z\r\n"
+					 "DTSTART:20270311T150000Z\r\nDTEND:20270311T160000Z\r\nSUMMARY:standup\r\n"
+					 "ATTENDEE;CN=\"\":mailto:sam@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"));
+		e = by_text(&s, "standup");
+		CHECK(e && e->xf[EF_WITH - 1].value && !strcmp(e->xf[EF_WITH - 1].value, "sam"));
+		if (e)
+			field_set_value(&e->xf[EF_WITH - 1], "", NULL, 0);
+		t = store_ics(&s);
+		store_init(&r, NULL);
+		CHECK(store_parse_ics(&r, t));
+		e = by_text(&r, "standup");
+		CHECK(e && (!e->xf[EF_WITH - 1].value || !*e->xf[EF_WITH - 1].value));
+		CHECK(strstr(t, "ATTENDEE;CN=") != NULL);
+		free(t);
+		store_free(&r);
+		store_free(&s);
+	}
 	return t_done("outside");
 }

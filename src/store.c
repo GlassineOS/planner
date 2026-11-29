@@ -1486,6 +1486,8 @@ static const char *REP_FREQ[] = { "", "DAILY", "WEEKLY", "MONTHLY", "YEARLY" };
 
 /* a handwriting field: its text as txt, its ink, neat ink, words, display and state as
  * X-GLASSINE-<pre>INK and so on (pre "" for an entry's own field) */
+static unsigned long long value_sum(const char *v);
+
 static void field_ics(struct buf *b, const struct field *f, const char *txt, const char *pre, const char *raw)
 {
 	char n[48], v[64];
@@ -1501,6 +1503,9 @@ static void field_ics(struct buf *b, const struct field *f, const char *txt, con
 		snprintf(n, sizeof n, "X-GLASSINE-%sINK", pre);
 		line(b, n, t);
 		free(t);
+		snprintf(n, sizeof n, "X-GLASSINE-%sSUM", pre); /* the text written beside the ink */
+		snprintf(v, sizeof v, "%016llx", value_sum(f->value));
+		line(b, n, v);
 	}
 	if (f->nneat) {
 		char *t = ink_b64(f->neat, f->nneat);
@@ -1542,8 +1547,22 @@ static void field_ics(struct buf *b, const struct field *f, const char *txt, con
 }
 
 /* a field's property (name without the X-GLASSINE- and any prefix) parsed into f; false: none of them */
+static unsigned long long value_sum(const char *v)
+{
+	unsigned long long h = 1469598103934665603ULL;
+	for (const char *c = v; c && *c; c++)
+		if (*c != '\r') /* a line's CR doesn't come back from the file */
+			h = (h ^ (unsigned char)*c) * 1099511628211ULL;
+	return h;
+}
+
 static bool field_prop(struct field *f, const char *name, const char *val)
 {
+	if (!strcmp(name, "SUM")) {
+		f->hassum = true;
+		f->sum = strtoull(val, NULL, 16);
+		return true;
+	}
 	if (!strcmp(name, "INK"))
 		ink_parse(f, val, false);
 	else if (!strcmp(name, "NEAT"))
@@ -1737,15 +1756,21 @@ static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 		snprintf(v, sizeof v, "%u", x->habit);
 		line(b, "X-GLASSINE-HABIT", v);
 	}
-	field_ics(b, &x->f, x->kind == E_NOTE ? "DESCRIPTION" : "SUMMARY", "", kept(x, K_TEXT + EF_TITLE));
+	field_ics(b, &x->f, x->kind == E_NOTE && !x->sumtext ? "DESCRIPTION" : "SUMMARY", "", kept(x, K_TEXT + EF_TITLE));
 	if (kept(x, K_REL))
 		lines_out(b, kept(x, K_REL));
 	if (x->kind == E_EVENT) {
 		/* its page: where (LOCATION), notes (DESCRIPTION), with (X-GLASSINE-WITH: the
 		 * participants as written, no addresses), each with its own ink */
 		static const char *TXT[] = { "LOCATION", "DESCRIPTION", "X-GLASSINE-WITH" }, *PRE[] = { "WHERE-", "NOTES-", "WITH-" };
-		for (int i = 0; i < EF_N - 1; i++)
+		for (int i = 0; i < EF_N - 1; i++) {
 			field_ics(b, &x->xf[i], TXT[i], PRE[i], kept(x, K_TEXT + i + 1));
+			/* With cleared by the person while the event has participants: an empty With,
+			 * so they aren't read into it again */
+			if (i == EF_WITH - 1 && !x->xf[i].value && !x->xf[i].ns && !kept(x, K_TEXT + i + 1) && x->keep &&
+			    x->keep->lines && (!strncmp(x->keep->lines, "ATTENDEE", 8) || strstr(x->keep->lines, "\nATTENDEE")))
+				line(b, "X-GLASSINE-WITH", "");
+		}
 		if (kept(x, K_ALARM))
 			lines_out(b, kept(x, K_ALARM));
 		else if (x->remind >= 0) {
@@ -2985,6 +3010,8 @@ bool store_parse_ics(struct store *s, const char *text)
 		return true;
 	struct entry *x = NULL;
 	char rel[PL_UID] = "";
+	char *nsum = NULL, *nsum_raw = NULL;
+	struct buf att = { 0 }; /* an event's participants' names, for With (spec 002 FR-011) */ /* a journal entry's SUMMARY, until its end says whether it is the text */
 	struct mark { struct entry *e; char uid[PL_UID]; } *marks = NULL;
 	int nm = 0;
 	/* an entry's times as the file has them, resolved in their zones once the whole file
@@ -3044,6 +3071,9 @@ bool store_parse_ics(struct store *s, const char *text)
 			x->remind = -1;
 			x->keep = calloc(1, sizeof *x->keep);
 			rel[0] = 0;
+			free(att.p), att = (struct buf){ 0 };
+			free(nsum), free(nsum_raw);
+			nsum = nsum_raw = NULL;
 			free(P0.pv); /* only an entry left unfinished still holds one */
 			memset(&P0, 0, sizeof P0); /* an entry without a date has none (not the one before's) */
 			P0.sk = P0.ek = P0.dk = -1;
@@ -3110,6 +3140,59 @@ bool store_parse_ics(struct store *s, const char *text)
 		if (!strcmp(name, "END")) {
 			free(raw);
 			x->outside = x->outside || !planner;
+			for (int f = 0; f < EF_N; f++) {
+				struct field *ff = entry_sub(x, f);
+				if (!ff)
+					continue;
+				if (ff->ns && ff->hassum && ff->sum != value_sum(ff->value)) {
+					/* its text changed by another app (001 FR-025a): shown typed, its ink gone */
+					for (int i = 0; i < ff->ns; i++)
+						free(ff->s[i].pt);
+					free(ff->s), ff->s = NULL, ff->ns = 0;
+					for (int i = 0; i < ff->nneat; i++)
+						free(ff->neat[i].pt);
+					free(ff->neat), ff->neat = NULL, ff->nneat = 0;
+					field_set_words(ff, NULL, 0);
+					free(ff->state), ff->state = NULL, ff->state_len = 0;
+					field_mark_outside(ff);
+				} else if (!planner && !ff->ns) /* an outside entry: its text came from elsewhere (FR-010) */
+					field_mark_outside(ff);
+				else { /* marks that don't fit the value are none */
+					size_t vl = ff->value ? strlen(ff->value) : 0;
+					int k = 0;
+					for (int i = 0; i < ff->nout; i++)
+						if (ff->out[i].len && ff->out[i].start + ff->out[i].len <= vl)
+							ff->out[k++] = ff->out[i];
+					ff->nout = k;
+				}
+			}
+			/* the fields' texts as their lines gave them, checked against their ink (above); then
+			 * what other apps give instead of them, for a field with neither */
+			if (x->kind == E_EVENT && att.p && !x->xf[EF_WITH - 1].value && !x->xf[EF_WITH - 1].ns) {
+				/* its participants, typed in With; written back only when the person changes them
+				 * (the ATTENDEE lines stay as they came) */
+				bput(&att, "", 1);
+				x->xf[EF_WITH - 1].value = strdup(att.p);
+				field_mark_outside(&x->xf[EF_WITH - 1]);
+				if (K) {
+					free(K->g[K_TEXT + EF_WITH]);
+					K->g[K_TEXT + EF_WITH] = strdup("");
+				}
+			}
+			free(att.p), att = (struct buf){ 0 };
+			if (nsum_raw) { /* a journal entry's SUMMARY: its text when it has no DESCRIPTION */
+				if (x->kind == E_NOTE && !x->f.value && !x->f.ns && nsum) {
+					x->f.value = nsum, nsum = NULL;
+					x->sumtext = true;
+					if (!planner)
+						field_mark_outside(&x->f);
+					if (K)
+						lines_add(&K->g[K_TEXT + EF_TITLE], nsum_raw);
+				} else if (K)
+					lines_add(&K->lines, nsum_raw);
+				free(nsum), free(nsum_raw);
+				nsum = nsum_raw = NULL;
+			}
 			struct pend *np = realloc(pd, (npd + 1) * sizeof *np);
 			if (np) {
 				pd = np;
@@ -3127,21 +3210,7 @@ bool store_parse_ics(struct store *s, const char *text)
 					nm++;
 				}
 			}
-			for (int f = 0; f < EF_N; f++) {
-				struct field *ff = entry_sub(x, f);
-				if (!ff)
-					continue;
-				if (!planner && !ff->ns) /* an outside entry: its text came from elsewhere (FR-010) */
-					field_mark_outside(ff);
-				else { /* marks that don't fit the value are none */
-					size_t vl = ff->value ? strlen(ff->value) : 0;
-					int k = 0;
-					for (int i = 0; i < ff->nout; i++)
-						if (ff->out[i].len && ff->out[i].start + ff->out[i].len <= vl)
-							ff->out[k++] = ff->out[i];
-					ff->nout = k;
-				}
-			}
+
 			if (K) { /* what the planner read from the lines it keeps */
 				K->done = x->done, K->repeat = x->repeat, K->remind = x->remind;
 				for (int f = 0; f < EF_N; f++) {
@@ -3151,6 +3220,18 @@ bool store_parse_ics(struct store *s, const char *text)
 			}
 			x = NULL;
 			continue;
+		}
+		if (!strcmp(name, "ATTENDEE") && x->kind == E_EVENT) {
+			char cn[128] = "";
+			if (!param_get(params, "CN", cn, sizeof cn) || !*cn) {
+				const char *a = !strncasecmp(val, "mailto:", 7) ? val + 7 : val;
+				snprintf(cn, sizeof cn, "%.*s", (int)strcspn(a, "@"), a);
+			}
+			if (*cn) {
+				if (att.p)
+					bput(&att, " · ", strlen(" · "));
+				bput(&att, cn, strlen(cn));
+			}
 		}
 		if (!strcmp(name, "UID")) {
 			snprintf(x->uid, sizeof x->uid, "%s", val);
@@ -3217,7 +3298,12 @@ bool store_parse_ics(struct store *s, const char *text)
 				sub = !strcmp(name, "SUMMARY") ? EF_TITLE : !strcmp(name, "LOCATION") ? EF_WHERE
 				      : !strcmp(name, "DESCRIPTION")                            ? EF_NOTES
 										: EF_WITH;
-			else if (strcmp(name, x->kind == E_NOTE ? "DESCRIPTION" : "SUMMARY"))
+			else if (x->kind == E_NOTE && !strcmp(name, "SUMMARY")) {
+				free(nsum), free(nsum_raw);
+				nsum = unesc_text(val), nsum_raw = strdup(raw);
+				free(raw);
+				continue;
+			} else if (strcmp(name, x->kind == E_NOTE ? "DESCRIPTION" : "SUMMARY"))
 				sub = -1;
 			struct field *f = entry_sub(x, sub);
 			if (f) {
@@ -3371,6 +3457,8 @@ bool store_parse_ics(struct store *s, const char *text)
 			if (s->e[j]->kind == E_HABIT && !strcmp(s->e[j]->uid, marks[i].uid))
 				marks[i].e->habit = s->e[j]->id;
 	free(marks);
+	free(att.p);
+	free(nsum), free(nsum_raw);
 	free(u.p);
 	return true;
 }

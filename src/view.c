@@ -1334,6 +1334,43 @@ const struct vev *view_ev(const struct view *v, uint32_t id)
 /* a title's ink drawn from x, y at scale k, placed by pl (NULL: as written), in colour cl, inside
  * x0..x1 and y0..y1; fade: the last fade px before x1 fade out (a title cut at its "]", with no
  * "…") */
+/* a title of typed words only (an outside one): its words placed onto lines of width w, smaller
+ * down to about 70 % to fit height h, then cut (as rw_fit does for ink); t: f with the words
+ * moved (its own copy of them, free t->w). false: not such a title */
+static bool typed_fit(const struct field *f, double w, double h, struct field *t, double *k, bool *cut)
+{
+	if (f->ns || !f->nw || w <= 0)
+		return false;
+	for (int i = 0; i < f->nw; i++)
+		if (!field_outside(f, f->w[i].start, f->w[i].len))
+			return false;
+	*t = *f;
+	t->gen = 0; /* not the field's cached ink */
+	t->w = malloc(f->nw * sizeof *t->w);
+	if (!t->w)
+		return false;
+	*cut = false;
+	for (double kk = 1;; kk -= 0.05) {
+		double x = 0, lh = 0, y = f->w[0].box[1], bottom = 0;
+		for (int i = 0; i < f->nw; i++) {
+			t->w[i] = f->w[i];
+			t->w[i].nks = 0, t->w[i].npath = 0; /* the copy only places; it owns nothing */
+			double bw = f->w[i].box[2];
+			if (x > 0 && (x + bw) * kk > w)
+				x = 0, y += lh + RW_LINE_GAP, lh = 0;
+			t->w[i].box[0] = (float)x, t->w[i].box[1] = (float)y;
+			lh = fmax(lh, f->w[i].box[3]);
+			x += bw + TYPED_GAP;
+			bottom = y + lh;
+		}
+		if (bottom * kk <= h || kk <= RW_LEAST + 1e-9) {
+			*k = kk;
+			*cut = bottom * kk > h;
+			return true;
+		}
+	}
+}
+
 static void title_ink(struct ctx *c, const struct field *f, double x, double y, double k, const struct rw_place *pl,
 		      ui_col cl, double x0, double y0, double x1, double y1, double fade)
 {
@@ -1556,6 +1593,8 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 		double r, bt, gh = hh[i], k = 1, fh = hh[i], ty = yy[i];
 		bool cut = false, grown = false;
 		struct rw_place pl = { 0 };
+		struct field tf = { 0 }; /* a typed title rewrapped (typed_fit) */
+		bool typed = false;
 		bool placed = false, writing = v->focus == x->id || v->wr == x->id, moved = v->drag == x->id && !v->drag_end, show_when = !narrow;
 		field_extent(&x->f, &r, &bt);
 		double needw = r + 4, needh = bt + 4;
@@ -1582,9 +1621,22 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 				} else if (ok)
 					show_when = true;
 			}
-			if (!ok && !writing && !moved)
+			if (!ok && !writing && !moved && x->f.ns == 0) {
+				/* a typed title: its words wrapped the same way */
+				if (narrow && typed_fit(&x->f, fw, ah - th - 4, &tf, &k, &cut)) {
+					if (!cut && k >= 1)
+						typed = show_when = true;
+					else
+						free(tf.w), tf = (struct field){ 0 };
+				}
+				if (!typed)
+					typed = typed_fit(&x->f, fw, ah, &tf, &k, &cut);
+			}
+			if (!ok && !typed && !writing && !moved)
 				ok = rw_fit(&x->f, fw, ah, &pl, &k, &cut);
-			if (ok) {
+			if (typed)
+				ty = yy[i] + 4;
+			else if (ok) {
 				placed = true;
 				ty = yy[i] + 4;
 			} else
@@ -1628,6 +1680,11 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 		if (grown && c->paint) /* the grown part's lower edge is dotted */
 			lk_rule(c->cr, tx, yy[i] + gh - 1.5, fw, 1.5, L->ink, 2);
 		double ink_h = placed ? pl.h * k : bt * k;
+		if (typed) {
+			double tr, tb;
+			field_extent(&tf, &tr, &tb);
+			ink_h = tb * k;
+		}
 		if (when[0] && c->paint) {
 			if (rows)
 				ui_text(&c->g, &wf, when, tx + tw_ - 4, yy[i] + hh[i] - 5 - th, 2, 0, L->ink, &th);
@@ -1659,8 +1716,10 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 					cx1 = lane || rows ? fmax(cx1, sp[i] + lw[i]) : fmax(cx1, tx + a1 * k + 3);
 				}
 			}
-			title_ink(c, &x->f, tx, placed ? ty : yy[i], k, placed ? &pl : NULL, L->pen, cx0, cy0, cx1, cy1,
-				  cut ? CUT_FADE : 0);
+			title_ink(c, typed ? &tf : &x->f, tx, placed || typed ? ty : yy[i], k, placed ? &pl : NULL, L->pen, cx0, cy0, cx1,
+				  cy1, cut ? CUT_FADE : 0);
+			if (typed)
+				free(tf.w);
 		}
 		if (c->evb && (*c->nevb) < V_EVS) {
 			struct vev *e = &c->evb[(*c->nevb)++];
