@@ -423,11 +423,19 @@ static void outside_words(struct ctx *c, const struct field *f, double ox, doubl
 	if (store_outside_font(c->s, NULL) && cl == c->L->ink)
 		cl = c->L->pen; /* a handwriting font: in the pen colour, plainly not the person's ink */
 	size_t vl = strlen(f->value);
+	/* a handwriting font: the words of a run (one after another on a line) in the font's own
+	 * spacing from the run's first place, not in the typed face's places */
+	bool flow = store_outside_font(c->s, NULL) != NULL;
+	double run = -1, run_y = 0;
 	for (int i = 0; i < f->nw; i++) {
 		const struct pl_word *w = &f->w[i];
-		if (w->nks || !w->len || w->start + w->len > vl || !field_outside(f, w->start, w->len))
+		if (w->nks || !w->len || w->start + w->len > vl || !field_outside(f, w->start, w->len)) {
+			run = -1;
 			continue;
+		}
 		double x = ox + w->box[0] * k, y = oy + w->box[1] * k;
+		if (flow && run >= 0 && fabs(y - run_y) < 1 && run < x)
+			x = run;
 		int n = 0;
 		const struct pl_stroke *g = hand ? c->v->hand.word(c->v->hand.ud, f->value + w->start, w->len, TYPED_PX, &n) : NULL;
 		if (g && n > 0) { /* another hand: its strokes, drawn as ink is */
@@ -452,17 +460,19 @@ static void outside_words(struct ctx *c, const struct field *f, double ox, doubl
 				cairo_stroke(cr);
 			}
 			cairo_restore(cr);
+			run = -1; /* (its strokes keep the word's place) */
 			continue;
 		}
 		char *t = strndup(f->value + w->start, w->len);
 		if (!t)
 			continue;
-		double h, ww = ui_text_w(&c->g, &tf, t, &h), bw = w->box[2] * k;
+		double h, ww = ui_text_w(&c->g, &tf, t, &h), bw = (w->box[0] + w->box[2]) * k + ox - x;
 		UiFont wf = tf;
-		if (bw > 0 && ww > bw * 1.02) /* laid out in another face: kept in its place, no wider */
-			wf.px = (float)(tf.px * bw / ww);
+		if (bw > 0 && ww > bw * 1.02) /* no wider than its place: never over what follows */
+			wf.px = (float)(tf.px * bw / ww), ww = bw;
 		ui_text(&c->g, &wf, t, x, y, 0, 0, cl, &h);
 		free(t);
+		run = x + ww + TYPED_GAP * k, run_y = y;
 	}
 }
 
@@ -484,7 +494,9 @@ static bool outside_only(const struct field *f)
 static void outside_layout(struct ctx *c)
 {
 	struct store *s = c->s;
-	UiFont tf = outside_font(c, TYPED_PX);
+	/* in the typed face: the layout is kept with the entry, the same for every choice of how
+	 * outside words are shown (a handwriting font is set in these places, outside_words) */
+	UiFont tf = typed_font(c->L, TYPED_PX);
 	for (int i = 0; i < s->n + s->nph; i++) /* the entries and the occurrences shown */
 		for (int sub = 0; sub < EF_N; sub++) {
 			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
