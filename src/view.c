@@ -4564,6 +4564,26 @@ static void event_page(struct ctx *c)
 			ui_text_wrap(&c->g, &nf, t, x0 + 12 + 30, y + 8 + 10, nw, 3, 1.35, L->ink);
 		}
 		y += 8 + nh + 4;
+	} else if (v->pg_gone) {
+		/* deleted elsewhere while open (FR-015, board sync.deleted): the page as it is, the
+		 * notice at its top with Close and Keep it */
+		static const char t[] = "This event was deleted elsewhere.";
+		UiFont nf = fpx(L->body, 15), bf2 = btn_font(L);
+		double bw = tw(c, &bf2, "Close") + 28 + 10 + tw(c, &bf2, "Keep it") + 28;
+		UiGc mg = c->g;
+		mg.paint = 0;
+		double nw = W - 2 * x0 - 24 - 30 - bw - 10,
+		       nh = fmax(ui_text_wrap(&mg, &nf, t, 0, 0, nw, 3, 1.35, L->ink) + 20, 40 + 16);
+		if (c->paint) {
+			lk_stroke_box(c->cr, x0, y + 8, W - 2 * x0, nh, L->ui_r, 2, L->ink);
+			icon(c, IC_INFO, x0 + 12 + 10, y + 8 + nh / 2, 20, L->ink);
+			ui_text_wrap(&c->g, &nf, t, x0 + 12 + 30, y + 8 + (nh - ui_text_wrap(&mg, &nf, t, 0, 0, nw, 3, 1.35, L->ink)) / 2, nw, 3,
+				     1.35, L->ink);
+		}
+		double bx = W - x0 - 12;
+		bx -= btn_r(c, bx, y + 8 + (nh - 40) / 2, "Keep it", 1, A_PG_GONE, 1, v->title) + 10;
+		btn_r(c, bx, y + 8 + (nh - 40) / 2, "Close", 0, A_PG_GONE, 0, v->title);
+		y += 8 + nh + 4;
 	}
 	/* Title: written with the pen, a finger types it (text mode) */
 	pg_key(c, "Title", kx, y + 6 + 18);
@@ -4709,8 +4729,8 @@ static void event_page(struct ctx *c)
 		pg_key(c, "Also", kx, y + 6 + 16);
 		y += 6 + pg_fixed(c, also, "kept as they are; the planner doesn’t change them", vx, y + 6, vw) + 12;
 	}
-	/* Delete event, at its foot: it asks first */
-	if (!ro) {
+	/* Delete event, at its foot: it asks first (not once deleted elsewhere) */
+	if (!ro && !v->pg_gone) {
 		double dw = tw(c, &bf, "Delete event") + 50;
 		box(c, x0, y + 14, dw, 40, L->ui_r, L->edge, L->ink, L->paper);
 		icon(c, IC_TRASH, x0 + 14 + 9, y + 34, 18, L->ink);

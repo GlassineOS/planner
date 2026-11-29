@@ -78,6 +78,7 @@ enum act {
 	 * − or + (arg 0 start −, 1 start +, 2 end −, 3 end +), Repeat's and Remind's choices (arg
 	 * the choice), Delete event (it asks first: arg 1 the dialog's Delete event, 2 its Keep) */
 	A_PG_BACK, A_PG_DAY, A_PG_TIME, A_PG_REPEAT, A_PG_REMIND, A_PG_DELETE,
+	A_PG_GONE, /* deleted elsewhere (board sync.deleted): arg 0 Close, 1 Keep it */
 	A_PG_CAL, /* the page's Calendar row: arg the choice (view.pg_cal) */
 	A_FOLD, /* a small agenda's fold bar, arg its day: the whole day, every event in it (board event.more) */
 	A_WHOLE_BACK, /* Back in the bar of the whole day opened from a fold bar: the page it was opened from */
@@ -211,6 +212,7 @@ struct view {
 	const char *q;      /* the words searched for; owned by the caller */
 	int q_cur;
 	uint32_t title;     /* OV_TITLE: the event whose cut title shows whole, or an entry opened */
+	bool pg_gone;       /* OV_PAGE: its event was deleted elsewhere (spec 002 FR-015) */
 	enum overlay back;  /* OV_TITLE, OV_MOVE: where Close goes back to */
 	uint32_t move;      /* OV_MOVE: the entry being moved */
 	int move_at;        /* OV_MOVE: a day of the month (the year, for a month's entry) shown */

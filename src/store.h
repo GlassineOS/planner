@@ -142,8 +142,11 @@ struct entry {
 	bool done;         /* to-do */
 	int rank;          /* priority: 1..; to-do: its order */
 	long long age;     /* when it was made (unix seconds): the oldest open gives way first */
+	char stamp[24];    /* its DTSTAMP as it came ("": written from age) */
 	char slot[32];     /* note: its slot */
 	char cal[PL_HREF]; /* its calendar's href ("": the planner's own file) */
+	char item[PL_HREF]; /* in the person's store: the calendar object it is in ("": not yet) */
+	char rel[PL_UID];   /* mark: its habit's uid as it came (RELATED-TO), until the habit is there */
 	uint32_t habit;    /* mark: the habit's id */
 	struct field f;    /* its title, its text */
 	/* an event's own page (board event.open): where, notes and with (its participants), each
@@ -266,12 +269,36 @@ struct store {
 	 * entries (pim 001 FR-011), and the calendars the person hid here (settings.conf) */
 	struct pl_cal *cals;
 	int ncal;
+	/* the entries are the person's store's (pim; the pim client sets it before store_load):
+	 * planner.ics is neither read nor written; the journal is pim.journal.<jid>; a save hands
+	 * the entries to push (false: kept in the journal for the next save) */
+	bool pim;
+	bool (*push)(struct store *s, void *ud);
+	void *push_ud;
 	char cdef[3][PL_HREF];
+	/* pim: the object deleted elsewhere while its page is open (FR-015): its entries are kept
+	 * in the journal until the person answers */
+	char hold[PL_HREF];
 	char (*hide)[PL_HREF];
 	int nhide;
 };
 
 void store_init(struct store *s, const char *dir);
+
+/* ---- the person's store (pim client) ---- */
+/* calendar object item ("": one not made yet) of uid: its entries (a series with its
+ * exceptions; a mark naming its habit) and the time zones they name, as one VCALENDAR; NULL:
+ * no entry is in it */
+char *store_item_ics(struct store *s, const char *uid, const char *item);
+/* calendar object href of calendar coll as the store has it now: its entries replace what the
+ * planner had of it (by UID and RECURRENCE-ID, so open pages and regions keep them); its uid
+ * into uid. false: nothing in it */
+bool store_take_item(struct store *s, const char *coll, const char *href, const char *text, char *uid, size_t n);
+/* calendar object href gone from the store: its entries go */
+void store_drop_item(struct store *s, const char *href);
+/* the journals of instances that ended before saving, over what the store holds now (after
+ * the first reading of the person's store); true: there were some, a save is due */
+bool store_pim_replay(struct store *s);
 void store_free(struct store *s);
 struct entry *store_add(struct store *s, enum ekind k, struct period per);
 struct entry *store_get(struct store *s, uint32_t id);

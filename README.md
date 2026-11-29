@@ -35,8 +35,21 @@ is a logical px, so a smaller interface size gives a larger window. Its text fol
 targets use the density of the output from the session's
 `$XDG_RUNTIME_DIR/glassine/output-scale`.
 
-Its entries are kept in `$XDG_DATA_HOME/glassine-planner/planner.ics` (iCalendar), the
-template choices in `templates.conf` beside it, and templates made or edited on the device in
+Its entries are kept in the person's store (GlassineOS/pim) when the session has its account
+service (`org.glassine.Pim1`, running or activatable), else in
+`$XDG_DATA_HOME/glassine-planner/planner.ics` (iCalendar). With the store, each series with its
+exceptions, each to-do, note, habit and habit mark is one calendar object in its calendar,
+read and written over the store's local CalDAV server (`GetAccess`), with the calendars
+(`ListCollections`, the accounts' names from `ListAccounts`), the defaults (`GetDefaults`) and
+the changes other apps make (`Changed`, `CollectionsChanged`, `DefaultsChanged`) from the bus;
+what arrives while the pen writes waits for its pause. A change is journalled at once
+(`pim.journal.<pid>`), handed to the store after the idle time and kept in `pim-outbox/` until
+the store has it, so an instance that ends or a store that doesn't answer loses nothing; a
+change made here to an object another app changed meanwhile is the later one and is written
+over it whole (pim spec 001). An event deleted elsewhere while its page is open stays on the
+page with Keep it and Close. `planner.ics` is neither read nor written then.
+`GLASSINE_PLANNER_PIM=off` keeps the planner's own file. The template choices are kept in
+`templates.conf` in that directory, and templates made or edited on the device in
 `templates/ID.tmpl` (one file each; the format is described in `src/tfile.h`; a file with a
 shipped template's id replaces that template). `GLASSINE_PLANNER_DATA` sets another directory.
 

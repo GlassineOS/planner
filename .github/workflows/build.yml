@@ -18,6 +18,10 @@ jobs:
             apk add -q build-base pkgconf linux-headers git curl cairo-dev pango-dev librsvg-dev glib-dev \
               font-dejavu font-eb-garamond wayland-dev wayland-protocols libxkbcommon-dev fontconfig python3 tzdata
             make check HW_DIR=$(sh test/hw.sh)'
+      # the planner as a client of the person's store: a real glassine-pim (GlassineOS/pim
+      # main, cloned by test/pim.sh) on a private session bus, in alpine:3.24
+      - name: make check-pim on Alpine
+        run: sh test/pim.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
