@@ -56,6 +56,10 @@ struct base {
 	char href[PL_HREF], etag[ETAG], uid[PL_UID];
 	unsigned long long hash; /* store_item_ics of it then */
 	bool deleting;
+	/* a change of it on its way (one at a time for an object, so an older one never overtakes
+	 * a newer one), and a newer one waiting for it (kept in the outbox meanwhile) */
+	int pending;
+	bool again;
 };
 
 struct op {
@@ -92,6 +96,8 @@ struct pim {
 	int nb;
 	bool ready;
 	uint32_t watch;             /* the entry whose page is open */
+	hrefs *refused;             /* UIDs whose new object the store refused: kept in the journal */
+	int nrefused;
 	char gone[PL_HREF];         /* its object, deleted elsewhere while open: Keep it or Close */
 };
 
@@ -209,6 +215,7 @@ static bool http(struct pim *p, const char *method, const char *path, const char
 		if (k < 0) {
 			if (errno == EINTR)
 				continue;
+			ok = false; /* cut off (or no answer in time): never taken as the whole answer */
 			break;
 		}
 		g_string_append_len(in, buf, k);
@@ -224,6 +231,7 @@ static bool http(struct pim *p, const char *method, const char *path, const char
 	const char *b = he + 4;
 	size_t blen = in->len - (size_t)(b - in->str);
 	bool chunked = false;
+	long long clen = -1;
 	for (char *l = strstr(in->str, "\r\n"); l; l = strstr(l + 2, "\r\n")) {
 		char *v = l + 2, *c = strchr(v, ':');
 		if (!c)
@@ -238,23 +246,36 @@ static bool http(struct pim *p, const char *method, const char *path, const char
 			snprintf(r->etag, sizeof r->etag, "%.*s", (int)vl, val);
 		else if (nl == 17 && !strncasecmp(v, "Transfer-Encoding", 17) && strstr(val, "chunked") && (size_t)(strstr(val, "chunked") - val) < vl)
 			chunked = true;
+		else if (nl == 14 && !strncasecmp(v, "Content-Length", 14))
+			clen = strtoll(val, NULL, 10);
 	}
+	bool whole = !chunked && (clen < 0 || (size_t)clen == blen);
 	GString *out = g_string_new(NULL);
 	if (chunked) {
 		const char *q = b, *end = b + blen;
 		while (q < end) {
 			unsigned long n = strtoul(q, NULL, 16);
 			const char *d = strstr(q, "\r\n");
-			if (!d || !n)
+			if (!d)
 				break;
+			if (!n) { /* the last chunk: the answer is whole */
+				whole = true;
+				break;
+			}
 			d += 2;
 			if (d + n > end)
-				n = (unsigned long)(end - d);
+				break; /* cut off */
 			g_string_append_len(out, d, (gssize)n);
 			q = d + n + 2;
 		}
 	} else
 		g_string_append_len(out, b, (gssize)blen);
+	if (!whole) {
+		g_string_free(out, TRUE);
+		g_string_free(in, TRUE);
+		r->status = 0;
+		return false;
+	}
 	r->n = out->len;
 	r->body = g_string_free(out, FALSE);
 	g_string_free(in, TRUE);
@@ -691,7 +712,13 @@ static gboolean w_op(gpointer d)
 		op_later(o, 5000);
 		return G_SOURCE_REMOVE;
 	}
-	if (r.status == 412 && o->tries++ < 3) {
+	if (r.status == 412 && o->tries >= 3) { /* changed again and again meanwhile: later */
+		resp_free(&r);
+		o->tries = 0;
+		op_later(o, 5000);
+		return G_SOURCE_REMOVE;
+	}
+	if (r.status == 412 && ++o->tries) {
 		/* changed meanwhile elsewhere: the planner's change is the later one, and wins as a
 		 * whole object (pim 001's rule for conflicts); against its etag now */
 		struct resp g;
@@ -822,7 +849,7 @@ static bool box_write(struct pim *p, const struct op *o)
 }
 
 /* the outbox file of href, when it still holds the change of that hash */
-static void box_done(struct pim *p, const char *href, unsigned long long hash)
+static void box_done(struct pim *p, const char *href, bool del, unsigned long long hash)
 {
 	char f[PATH_MAX + 32];
 	box_name(p, href, f, sizeof f);
@@ -830,7 +857,7 @@ static void box_done(struct pim *p, const char *href, unsigned long long hash)
 	if (!g_file_get_contents(f, &t, NULL, NULL))
 		return;
 	char *l2 = strchr(t, '\n'), *l3 = l2 ? strchr(l2 + 1, '\n') : NULL;
-	if (l3 && strtoull(l3 + 1, NULL, 16) == hash)
+	if (l3 && !strncmp(t, del ? "DELETE\n" : "PUT\n", del ? 7 : 4) && strtoull(l3 + 1, NULL, 16) == hash)
 		unlink(f);
 	g_free(t);
 }
@@ -841,9 +868,38 @@ static void send_op(struct pim *p, bool del, const char *href, const char *etag,
 	o->p = p, o->del = del, o->text = text, o->hash = hash;
 	snprintf(o->href, sizeof o->href, "%s", href);
 	snprintf(o->etag, sizeof o->etag, "%s", etag ? etag : "");
-	box_write(p, o);
+	/* (in the outbox already: push writes it first, and a failure there keeps the journal) */
 	g_atomic_int_add(&p->inflight, 1);
 	g_main_context_invoke(p->ctx, w_op, o);
+}
+
+/* the change kept in the outbox only (one is on its way for the object): sent after it */
+static bool box_keep(struct pim *p, bool del, const char *href, const char *text, unsigned long long hash)
+{
+	struct op o = { .p = p, .del = del, .hash = hash, .text = (char *)text };
+	snprintf(o.href, sizeof o.href, "%s", href);
+	return box_write(p, &o);
+}
+
+static bool refused(const struct pim *p, const char *uid)
+{
+	for (int i = 0; i < p->nrefused; i++)
+		if (!strcmp(p->refused[i], uid))
+			return true;
+	return false;
+}
+
+/* the object of entries and occurrences: from (their object, or "" none) to to */
+static void items_move(struct store *s, const char *uid, const char *from, const char *to, const char *cal)
+{
+	for (int i = 0; i < s->n + s->nph; i++) {
+		struct entry *x = i < s->n ? s->e[i] : s->ph[i - s->n];
+		if (strcmp(x->item, from) || (uid && strcmp(x->uid, uid)))
+			continue;
+		snprintf(x->item, sizeof x->item, "%s", to);
+		if (cal)
+			snprintf(x->cal, sizeof x->cal, "%s", cal);
+	}
 }
 
 static int comp_kind(enum ekind k)
@@ -869,7 +925,7 @@ static void place_new(struct pim *p, struct store *s)
 {
 	for (int i = 0; i < s->n; i++) {
 		struct entry *x = s->e[i];
-		if (!x->uid[0] || x->item[0])
+		if (!x->uid[0] || x->item[0] || refused(p, x->uid))
 			continue;
 		const struct pl_cal *c = x->cal[0] ? store_cal(s, x->cal) : NULL;
 		if (!c || c->ro || !(c->kinds & comp_kind(x->kind))) {
@@ -891,11 +947,7 @@ static void place_new(struct pim *p, struct store *s)
 		}
 		char uid[PL_UID];
 		snprintf(uid, sizeof uid, "%s", x->uid);
-		for (int j = i; j < s->n; j++)
-			if (!s->e[j]->item[0] && !strcmp(s->e[j]->uid, uid)) {
-				snprintf(s->e[j]->item, sizeof s->e[j]->item, "%s", href);
-				snprintf(s->e[j]->cal, sizeof s->e[j]->cal, "%s", c->href);
-			}
+		items_move(s, uid, "", href, c->href); /* the series' occurrences shown too */
 	}
 }
 
@@ -907,11 +959,12 @@ static bool push(struct store *s, void *ud)
 	if (!p->ready || !s->ncal)
 		return false;
 	place_new(p, s);
+	bool ok = true;
 	GHashTable *done = g_hash_table_new(g_str_hash, g_str_equal);
 	for (int i = 0; i < s->n; i++) {
 		struct entry *x = s->e[i];
-		if (!x->uid[0] || !x->item[0] || g_hash_table_contains(done, x->item))
-			continue;
+		if (!x->uid[0] || !x->item[0] || g_hash_table_contains(done, x->item) || !strcmp(x->item, p->gone))
+			continue; /* (deleted elsewhere, its page open: kept in the journal until answered) */
 		g_hash_table_add(done, x->item);
 		char coll[PL_HREF];
 		coll_of(x->item, coll, sizeof coll);
@@ -927,12 +980,25 @@ static bool push(struct store *s, void *ud)
 			free(t);
 			continue;
 		}
+		if (b && b->pending) { /* after the one on its way */
+			bool kept = box_keep(p, false, x->item, t, h);
+			free(t);
+			b->again = true;
+			if (!kept)
+				ok = false;
+			continue;
+		}
 		char et[ETAG] = "";
 		if (b)
 			snprintf(et, sizeof et, "%s", b->etag);
+		if (!box_keep(p, false, x->item, t, h)) {
+			free(t);
+			ok = false; /* (a full disk): kept in the journal */
+			continue;
+		}
 		b = base_put(p, x->item);
 		snprintf(b->uid, sizeof b->uid, "%s", x->uid);
-		b->hash = h, b->deleting = false;
+		b->hash = h, b->deleting = false, b->pending++;
 		char *gt = g_strdup(t);
 		free(t);
 		send_op(p, false, x->item, et, gt, h);
@@ -948,10 +1014,18 @@ static bool push(struct store *s, void *ud)
 			kept = !strcmp(s->e[j]->item, b->href);
 		if (kept)
 			continue;
-		b->deleting = true;
+		if (!box_keep(p, true, b->href, NULL, b->hash)) {
+			ok = false;
+			continue;
+		}
+		if (b->pending) { /* after the one on its way */
+			b->again = true;
+			continue;
+		}
+		b->deleting = true, b->pending++;
 		send_op(p, true, b->href, b->etag, NULL, b->hash);
 	}
-	return true;
+	return ok;
 }
 
 /* the outbox of an earlier run, over what the store has: its changes the planner's again,
@@ -1013,6 +1087,8 @@ int pim_dispatch(struct pim *p)
 			break;
 		case M_ITEM: {
 			struct base *b = base_find(p, m->href);
+			if (b && b->pending && !m->force)
+				break; /* a change made here is on its way: the later one, and it decides */
 			if (p->ready && b && !m->force && *b->uid && item_hash(s, b->uid, m->href) != b->hash) {
 				/* changed here too, not yet sent: the change made here is the later one;
 				 * sent against the store's version now */
@@ -1037,20 +1113,21 @@ int pim_dispatch(struct pim *p)
 				base_drop(p, m->href);
 				break;
 			}
+			if (b && b->pending)
+				break; /* a change made here is on its way: the later one, and it decides */
 			struct entry *w = p->watch ? store_get(s, p->watch) : NULL;
 			if (w && !strcmp(w->item, m->href)) {
 				/* its page is open: it stays until the person answers (FR-015) */
 				base_drop(p, m->href);
 				snprintf(p->gone, sizeof p->gone, "%s", m->href);
-				ret |= PIM_GONE;
+				snprintf(s->hold, sizeof s->hold, "%s", m->href);
+				ret |= PIM_GONE | PIM_SAVE;
 				break;
 			}
 			if (b && p->ready && *b->uid && item_hash(s, b->uid, m->href) != b->hash) {
 				/* deleted elsewhere, changed here since: made again with the next save */
 				base_drop(p, m->href);
-				for (int i = 0; i < s->n; i++)
-					if (!strcmp(s->e[i]->item, m->href))
-						s->e[i]->item[0] = 0;
+				items_move(s, NULL, m->href, "", NULL);
 				ret |= PIM_SAVE;
 				break;
 			}
@@ -1067,21 +1144,38 @@ int pim_dispatch(struct pim *p)
 			break;
 		case M_SENT: {
 			struct base *b = base_find(p, m->href);
+			box_done(p, m->href, m->del, m->hash);
+			if (b && b->pending)
+				b->pending--;
 			if (m->del) {
-				if (b && b->deleting)
+				if (b && b->deleting && !b->again)
 					base_drop(p, m->href);
-			} else if (b && b->hash == m->hash)
+				else if (b && b->deleting) /* made again here meanwhile: a new object */
+					b->deleting = false, b->again = false, b->etag[0] = 0, b->hash = 0, ret |= PIM_SAVE;
+			} else if (b) {
 				snprintf(b->etag, sizeof b->etag, "%s", m->etag);
-			box_done(p, m->href, m->hash);
+				if (b->hash != m->hash) /* (a hash of 0: refused meanwhile) */
+					b->hash = m->hash;
+				if (b->again)
+					b->again = false, ret |= PIM_SAVE;
+			}
 			break;
 		}
 		case M_REFUSED: {
 			struct base *b = base_find(p, m->href);
+			box_done(p, m->href, m->del, m->hash);
 			if (b) {
+				if (b->pending)
+					b->pending--;
+				if (!m->del && !*b->etag && *b->uid && !refused(p, b->uid)) {
+					/* a new object the store doesn't take: its entries stay here, in the
+					 * journal, and aren't offered again in this run */
+					p->refused = g_renew(hrefs, p->refused, p->nrefused + 1);
+					snprintf(p->refused[p->nrefused++], PL_HREF, "%s", b->uid);
+				}
 				b->hash = 0; /* the store's version comes next and is taken */
-				b->deleting = false;
+				b->deleting = false, b->again = false;
 			}
-			box_done(p, m->href, m->hash);
 			break;
 		}
 		}
@@ -1102,13 +1196,12 @@ void pim_gone_answer(struct pim *p, bool keep)
 	if (!p || !p->gone[0])
 		return;
 	struct store *s = p->s;
-	if (keep) { /* written again as it is: a new object, sent with the next save */
-		for (int i = 0; i < s->n; i++)
-			if (!strcmp(s->e[i]->item, p->gone))
-				s->e[i]->item[0] = 0;
-	} else
+	if (keep) /* written again as it is: a new object, sent with the next save */
+		items_move(s, NULL, p->gone, "", NULL);
+	else
 		store_drop_item(s, p->gone);
 	p->gone[0] = 0;
+	s->hold[0] = 0;
 }
 
 int pim_fd(const struct pim *p)

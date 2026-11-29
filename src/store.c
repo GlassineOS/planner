@@ -4096,10 +4096,11 @@ char *store_item_ics(struct store *s, const char *uid, const char *item)
 			y.habit = 0;
 			struct buf t = { 0 };
 			entry_ics(s, &t, &y);
-			char *end = h && t.p ? strstr(t.p, "END:VJOURNAL") : NULL;
+			const char *hu = h ? h->uid : x->rel; /* its habit not read (yet): as it came */
+			char *end = hu && *hu && t.p ? strstr(t.p, "END:VJOURNAL") : NULL;
 			if (end) { /* the mark names its habit by uid */
 				bput(&body, t.p, end - t.p);
-				line(&body, "RELATED-TO", h->uid);
+				line(&body, "RELATED-TO", hu);
 				bput(&body, end, strlen(end));
 			} else if (t.p)
 				bput(&body, t.p, t.n);
@@ -4145,9 +4146,15 @@ bool store_take_item(struct store *s, const char *coll, const char *href, const 
 	store_init(&o, NULL);
 	o.zones = s->zones ? strdup(s->zones) : NULL;
 	store_parse_ics(&o, text);
-	zones_take(s, &o);
 	if (uid && n)
 		*uid = 0;
+	if (!o.n || !text || !strstr(text, "END:VCALENDAR")) {
+		/* nothing the planner reads (cut off, empty, only what it doesn't show): what
+		 * it held stays as it is, and the object is never deleted for it */
+		store_free(&o);
+		return false;
+	}
+	zones_take(s, &o);
 	bool *mine = calloc(s->n + o.n + 1, sizeof *mine); /* which of s's entries it holds now */
 	for (int i = 0; i < o.n; i++) {
 		struct entry *x = o.e[i], *y = NULL;
@@ -4207,12 +4214,17 @@ bool store_pim_replay(struct store *s)
 	int nj = journals(s, &jl), k = 0;
 	for (int i = 0; i < nj; i++) {
 		int pid = atoi(strrchr(jl[i].name, '.') + 1);
-		if (pid == jid_of(s) || (pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)))
-			continue; /* this one's, or a running instance's: that one sends its own */
+		bool own = pid == jid_of(s);
+		if (!own && pid > 0 && (kill(pid, 0) == 0 || errno == EPERM))
+			continue; /* a running instance's: that one sends its own */
+		/* this one's too: before the store was read once, this run's changes, or an earlier
+		 * run's with the same pid (after a restart): all go to the store now */
 		char *t = read_all(s->dir, jl[i].name);
 		if (t)
 			replay(s, t);
 		free(t);
+		if (own)
+			continue; /* removed by the save that hands it over, kept when it can't */
 		char (*r)[64] = realloc(s->replayed, (s->nrep + 1) * sizeof *r);
 		if (r) {
 			s->replayed = r;
@@ -4230,9 +4242,25 @@ static bool pim_save(struct store *s)
 	ph_keep_changed(s);
 	if (!s->push || !s->push(s, s->push_ud))
 		return false; /* kept in the journal until a save can hand them over */
-	char p[4096];
-	snprintf(p, sizeof p, "%s/pim.journal.%d", s->dir, jid_of(s));
-	unlink(p);
+	/* handed over; what has no calendar object yet (no calendar takes it, the store refused
+	 * it, deleted elsewhere while its page is open) stays in the journal alone */
+	struct buf b = { 0 };
+	for (int i = 0; i < s->n; i++) {
+		struct entry *x = s->e[i];
+		if (!x->uid[0] || (x->item[0] && strcmp(x->item, s->hold)))
+			continue;
+		ev_sync(s, x);
+		rule_sync(x);
+		zones_needed(s, x);
+		entry_ics(s, &b, x);
+	}
+	char name[64], p[4096];
+	snprintf(name, sizeof name, "pim.journal.%d", jid_of(s));
+	snprintf(p, sizeof p, "%s/%s", s->dir, name);
+	bool ok = !b.n ? (unlink(p) == 0 || errno == ENOENT) : write_atomic(s->dir, name, b.p);
+	free(b.p);
+	if (!ok)
+		return false;
 	for (int i = 0; i < s->nrep; i++) {
 		snprintf(p, sizeof p, "%s/%s", s->dir, s->replayed[i]);
 		unlink(p);

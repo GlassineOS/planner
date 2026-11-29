@@ -276,6 +276,9 @@ struct store {
 	bool (*push)(struct store *s, void *ud);
 	void *push_ud;
 	char cdef[3][PL_HREF];
+	/* pim: the object deleted elsewhere while its page is open (FR-015): its entries are kept
+	 * in the journal until the person answers */
+	char hold[PL_HREF];
 	char (*hide)[PL_HREF];
 	int nhide;
 };

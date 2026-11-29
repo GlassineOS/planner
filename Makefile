@@ -103,6 +103,10 @@ $(O)/glassine-planner: $(O)/wl.o $(O)/pim.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ)
 $(O)/test_pim: test/test_pim.c $(O)/pim.o $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(PIM_CFLAGS) -o $@ $< $(O)/pim.o $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
 
+# its queue without a store (part of check)
+$(O)/test_pimq: test/test_pimq.c src/pim.c $(CORE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) -Wno-unused-function $(PIM_CFLAGS) -o $@ $< $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
+
 check-pim: $(O)/test_pim
 	./$(O)/test_pim
 
@@ -154,12 +158,13 @@ $(O)/test_scale: test/test_scale.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/
 $(O)/render: test/render.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_store $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/render all
+check: $(O)/test_store $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/test_pimq $(O)/render all
 	./$(O)/test_store
 	./$(O)/test_tz
 	./$(O)/test_rrule
 	./$(O)/test_repeat
 	./$(O)/test_calendars
+	./$(O)/test_pimq
 	./$(O)/test_settle
 	./$(O)/test_lanes
 	./$(O)/test_content
