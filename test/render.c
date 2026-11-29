@@ -601,9 +601,10 @@ int main(int argc, char **argv)
 	if (tz0)
 		snprintf(tzk, sizeof tzk, "%s", tz0);
 	setenv("GLASSINE_PLANNER_TZ", "Europe/Berlin", 1);
-	static const char *const CN[] = { "sync.settings", "sync.settings.hidden", "sync.page", "sync.readonly.card", "sync.readonly" };
+	static const char *const CN[] = { "sync.settings", "sync.settings.hidden", "sync.page", "sync.readonly.card", "sync.readonly",
+					      "sync.deleted" };
 	for (int vi = 0; vi < 3; vi++)
-		for (int k = 0; k < 5; k++)
+		for (int k = 0; k < 6; k++)
 			for (int land = 0; land < 2; land++) {
 				struct store o;
 				store_init(&o, NULL);
@@ -640,8 +641,10 @@ int main(int argc, char **argv)
 					store_cal_show(&o, "/me/team-1/", false);
 				if (k == 2 && pc)
 					v.ov = OV_PAGE, v.title = pc->id;
-				if (k >= 3 && ho)
+				if ((k == 3 || k == 4) && ho)
 					v.ov = k == 3 ? OV_CARD : OV_PAGE, v.title = ho->id;
+				if (k == 5 && pc) /* its page open when its deletion arrives (FR-015) */
+					v.ov = OV_PAGE, v.title = pc->id, v.pg_gone = true;
 				char name[64];
 				snprintf(name, sizeof name, "%s%s", CN[k], land ? ".landscape" : "");
 				shot(&o, VOICES[vi], &v, name);

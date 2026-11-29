@@ -36,6 +36,7 @@
 #include "viewporter-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "view.h"
+#include "pim.h"
 #include "xdg-shell-client-protocol.h"
 
 #define PAUSE_MS 1200 /* the pause after the pen lifts before the page settles (FR-046) */
@@ -53,6 +54,7 @@ struct buffer {
 };
 
 static struct {
+	struct pim *pim; /* the person's store (pim.h); NULL: the planner's own file */
 	struct wl_display *dpy;
 	struct wl_compositor *comp;
 	struct wl_shm *shm;
@@ -254,10 +256,39 @@ static void open_accounts(void)
 
 static void save(void)
 {
-	if (!store_save(&P.s))
-		fprintf(stderr, "glassine-planner: could not save the entries\n");
-	else
+	if (store_save(&P.s))
 		P.save_due = 0;
+	else if (P.pim) /* the person's store not read yet: kept in the journal, sent later */
+		P.save_due = now_ms() + SAVE_IDLE_MS;
+	else
+		fprintf(stderr, "glassine-planner: could not save the entries\n");
+}
+
+static void layout(void);
+static void relayout_later(void);
+
+/* what came from the person's store, at the pen's pause (spec 002 FR-014): the views show
+ * it at once, an open card or page its new version (FR-015) */
+static void pim_take(void)
+{
+	pim_watch(P.pim, P.v.ov == OV_PAGE ? P.v.title : 0);
+	int r = pim_dispatch(P.pim);
+	if (r & PIM_GONE)
+		P.v.pg_gone = true;
+	if ((P.v.ov == OV_CARD || P.v.ov == OV_PAGE || P.v.ov == OV_TITLE) && !store_get(&P.s, P.v.title)) {
+		P.v.ov = OV_NONE; /* deleted elsewhere: a card closes */
+		P.v.pg_gone = false;
+		r |= PIM_ENTRIES;
+	}
+	if (r & PIM_SAVE && !P.save_due)
+		P.save_due = now_ms() + 1;
+	if (r & (PIM_ENTRIES | PIM_CALENDARS | PIM_GONE)) {
+		if (P.W > 0)
+			layout(); /* now: the calendars' rows and the entries' targets are the store's */
+		else
+			relayout_later();
+		P.dirty = true;
+	}
 }
 
 /* an entry changed by the pen: journalled at once (FR-024), planner.ics written after the
@@ -1343,7 +1374,7 @@ static void tap_(double x, double y, bool finger)
 		}
 		break;
 	case A_EV_OPEN: /* the card's Open: the event's own page */
-		v->ov = OV_PAGE, v->page_ask = false;
+		v->ov = OV_PAGE, v->page_ask = false, v->pg_gone = false;
 		if ((e = store_get(&P.s, h->id)))
 			P.pg_s0 = e->start, P.pg_e0 = e->end, P.pg_day0 = e->per.start;
 		relayout_later();
@@ -1351,7 +1382,23 @@ static void tap_(double x, double y, bool finger)
 	case A_EV_ASK: /* the card's Delete event: it asks */
 		delete_ask(h->id, false);
 		break;
+	case A_PG_GONE: /* deleted elsewhere: Keep it writes it again, Close lets it go */
+		pim_gone_answer(P.pim, h->arg == 1);
+		v->pg_gone = false;
+		if (h->arg != 1)
+			v->ov = OV_NONE;
+		save();
+		relayout_later();
+		break;
 	case A_PG_BACK: /* to the day the event is on */
+		if (v->pg_gone) { /* deleted elsewhere and left unanswered: it stays deleted */
+			pim_gone_answer(P.pim, false);
+			v->pg_gone = false;
+			v->ov = OV_NONE;
+			save();
+			relayout_later();
+			break;
+		}
 		v->ov = OV_NONE;
 		if ((e = store_get(&P.s, h->id)) && !(v->per.kind == P_DAY && v->per.start == e->per.start) &&
 		    !(e->per.start >= v->per.start && e->per.start <= period_end(v->per)))
@@ -2483,6 +2530,7 @@ int main(int argc, char **argv)
 	char dir[PATH_MAX];
 	data_dir(dir, sizeof dir);
 	store_init(&P.s, dir);
+	P.pim = pim_open(&P.s, dir); /* the person's store, when the session has it */
 	store_load(&P.s);
 	if (P.s.nrep)
 		P.save_due = 1; /* journals of an earlier run: into planner.ics when idle */
@@ -2594,12 +2642,15 @@ int main(int argc, char **argv)
 			P.v.focus = 0;
 			P.dirty = true;
 		}
+		bool pim_now = P.pim && !P.pen_down && !P.v.wr; /* never while the pen writes */
+		if (pim_now)
+			pim_take();
 		if (P.save_due && !P.pen_down && now_ms() >= P.save_due)
-			save(); /* the journal into planner.ics, idle */
+			save(); /* the journal into planner.ics (or the person's store), idle */
 		if (P.dirty || P.part.w > 0)
 			draw();
 		wl_display_flush(P.dpy);
-		struct pollfd fds[2] = { { wl_display_get_fd(P.dpy), POLLIN, 0 }, { P.ino, POLLIN, 0 } };
+		struct pollfd fds[3] = { { wl_display_get_fd(P.dpy), POLLIN, 0 }, { P.ino, POLLIN, 0 }, { pim_now ? pim_fd(P.pim) : -1, POLLIN, 0 } };
 		int timeout = -1;
 		if (P.st.asked || P.v.wr) {
 			long long left = PAUSE_MS - (now_ms() - P.pen_up_ms);
@@ -2627,7 +2678,7 @@ int main(int argc, char **argv)
 			wl_display_dispatch_pending(P.dpy);
 			continue;
 		}
-		int r = poll(fds, P.ino >= 0 ? 2 : 1, timeout);
+		int r = poll(fds, 3, timeout);
 		if (r > 0 && (fds[0].revents & POLLIN)) {
 			if (wl_display_read_events(P.dpy) < 0)
 				break;
@@ -2648,6 +2699,12 @@ int main(int argc, char **argv)
 	 * planner.ics now (a save merges another instance's entries, never writes over them) */
 	if (P.save_due)
 		save();
+	/* what is being sent: a moment to reach the store (what doesn't is in the outbox) */
+	for (int i = 0; P.pim && i < 300 && !pim_idle(P.pim); i++) {
+		usleep(10000);
+		pim_dispatch(P.pim);
+	}
+	pim_close(P.pim);
 	for (struct region *x = P.regions; x;) {
 		struct region *n = x->next;
 		ghw_region_destroy(x->r);
