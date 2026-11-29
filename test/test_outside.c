@@ -722,5 +722,68 @@ int main(void)
 		CHECK(!strcmp(view_sample(3), "duck parade") && !strcmp(view_sample(-1), view_sample(7)) && view_sample(12345));
 		store_free(&s);
 	}
+	/* ---- words from elsewhere never move (FR-010): a region's layout, an earlier one kept ----
+	 * The region is given an outside title as text and answers with its own layout of the
+	 * words, set as it would set the person's (wider, spread along the line, on their own
+	 * heights); the planner's typed line stays as it was drawn first */
+	for (int round = 0; round < 3; round++) {
+		struct store s;
+		store_init(&s, NULL);
+		static const char EV[] = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Calendar Server//EN\r\n"
+					 "BEGIN:VEVENT\r\nUID:theater-1@cloud.example.org\r\nDTSTAMP:20270301T080000Z\r\n"
+					 "DTSTART:20270311T150000\r\nDTEND:20270311T170000\r\n"
+					 "SUMMARY:Theaterkinder mit Omigret\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+		/* round 2: the entry came back from the store with a spread layout kept with it */
+		char ev[1024];
+		snprintf(ev, sizeof ev, "%s", EV);
+		CHECK(store_parse_ics(&s, ev));
+		struct entry *e = by_text(&s, "Theaterkinder mit Omigret");
+		CHECK(e != NULL);
+		if (!e)
+			break;
+		struct pl_word sp[3] = {
+			{ .start = 0, .len = 13, .set = true, .box = { 0, 14, 190, 30 } },
+			{ .start = 14, .len = 3, .set = true, .box = { 260, 21, 50, 26 } },
+			{ .start = 18, .len = 7, .set = true, .box = { 380, 22, 120, 28 } },
+		};
+		if (round == 2)
+			field_set_words(&e->f, sp, 3);
+		struct period d = period_of(P_DAY, e->per.start);
+		store_choose(&s, d, d.start, "day-agenda");
+		struct look L;
+		look_init(&L, "white");
+		struct view v = { .per = d, .today = e->per.start, .W = 702, .H = 896, .hidden_kind = -1 };
+		uint32_t id = e->id;
+		if (round == 1) { /* the region answers before the first drawing: no layout taken */
+			field_value(&s, &id, EF_TITLE, "Theaterkinder mit Omigret", sp, 3, NULL, 0, NULL, 0);
+			e = by_text(&s, "Theaterkinder mit Omigret");
+			CHECK(e && e->f.nw == 0);
+			if (!e)
+				break;
+		}
+		lay(&s, &v, &L); /* drawn first */
+		float first[3][4];
+		CHECK_INT(e->f.nw, 3);
+		for (int i = 0; i < 3 && i < e->f.nw; i++)
+			memcpy(first[i], e->f.w[i].box, sizeof first[i]);
+		/* one baseline, typed spacing */
+		CHECK(e->f.nw == 3 && e->f.w[0].box[1] == e->f.w[1].box[1] && e->f.w[1].box[1] == e->f.w[2].box[1]);
+		CHECK(e->f.nw == 3 && e->f.w[1].box[0] - (e->f.w[0].box[0] + e->f.w[0].box[2]) < 12 &&
+		      e->f.w[2].box[0] - (e->f.w[1].box[0] + e->f.w[1].box[2]) < 12);
+		/* the region's answer: nothing new, and the words stay where they were */
+		id = e->id;
+		CHECK(field_value_same(&s, id, EF_TITLE, "Theaterkinder mit Omigret", sp, 3, 0, NULL, 0));
+		field_value(&s, &id, EF_TITLE, "Theaterkinder mit Omigret", sp, 3, NULL, 0, NULL, 0);
+		lay(&s, &v, &L);
+		e = by_text(&s, "Theaterkinder mit Omigret");
+		CHECK(e && e->f.nw == 3);
+		for (int i = 0; e && i < 3 && i < e->f.nw; i++) {
+			CHECK(fabsf(e->f.w[i].box[0] - first[i][0]) < 0.01f);
+			CHECK(fabsf(e->f.w[i].box[1] - first[i][1]) < 0.01f);
+		}
+		/* the person's ink after them: the region's layout is taken for the ink, the words
+		 * from elsewhere stay */
+		store_free(&s);
+	}
 	return t_done("outside");
 }

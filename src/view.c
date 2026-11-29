@@ -423,11 +423,19 @@ static void outside_words(struct ctx *c, const struct field *f, double ox, doubl
 	if (store_outside_font(c->s, NULL) && cl == c->L->ink)
 		cl = c->L->pen; /* a handwriting font: in the pen colour, plainly not the person's ink */
 	size_t vl = strlen(f->value);
+	/* a handwriting font: the words of a run (one after another on a line) in the font's own
+	 * spacing from the run's first place, not in the typed face's places */
+	bool flow = store_outside_font(c->s, NULL) != NULL;
+	double run = -1, run_y = 0;
 	for (int i = 0; i < f->nw; i++) {
 		const struct pl_word *w = &f->w[i];
-		if (w->nks || !w->len || w->start + w->len > vl || !field_outside(f, w->start, w->len))
+		if (w->nks || !w->len || w->start + w->len > vl || !field_outside(f, w->start, w->len)) {
+			run = -1;
 			continue;
+		}
 		double x = ox + w->box[0] * k, y = oy + w->box[1] * k;
+		if (flow && run >= 0 && fabs(y - run_y) < 1 && run < x)
+			x = run;
 		int n = 0;
 		const struct pl_stroke *g = hand ? c->v->hand.word(c->v->hand.ud, f->value + w->start, w->len, TYPED_PX, &n) : NULL;
 		if (g && n > 0) { /* another hand: its strokes, drawn as ink is */
@@ -452,31 +460,47 @@ static void outside_words(struct ctx *c, const struct field *f, double ox, doubl
 				cairo_stroke(cr);
 			}
 			cairo_restore(cr);
+			run = -1; /* (its strokes keep the word's place) */
 			continue;
 		}
 		char *t = strndup(f->value + w->start, w->len);
 		if (!t)
 			continue;
-		double h, ww = ui_text_w(&c->g, &tf, t, &h), bw = w->box[2] * k;
+		double h, ww = ui_text_w(&c->g, &tf, t, &h), bw = (w->box[0] + w->box[2]) * k + ox - x;
 		UiFont wf = tf;
-		if (bw > 0 && ww > bw * 1.02) /* laid out in another face: kept in its place, no wider */
-			wf.px = (float)(tf.px * bw / ww);
+		if (bw > 0 && ww > bw * 1.02) /* no wider than its place: never over what follows */
+			wf.px = (float)(tf.px * bw / ww), ww = bw;
 		ui_text(&c->g, &wf, t, x, y, 0, 0, cl, &h);
 		free(t);
+		run = x + ww + TYPED_GAP * k, run_y = y;
 	}
 }
 
-/* An outside field as it arrived has its text and no layout: its words laid out here, typed on
- * the field's first line (set words without ink or outline, so the extent and the region's
- * places follow them); the region's own layout replaces this one when it has read the text */
+/* An outside field's words are laid out here, typed on the field's first line in the face's
+ * own spacing (set words without ink or outline, so the extent and the region's places follow
+ * them): as it arrived (no layout), and whenever a layout put them elsewhere (an earlier one
+ * kept with the entry, a region's) while the field has no ink: words from elsewhere never move
+ * (spec 002 FR-010). A field with the person's ink keeps its layout */
+static bool outside_only(const struct field *f)
+{
+	if (f->ns)
+		return false;
+	for (int i = 0; i < f->nw; i++)
+		if (f->w[i].nks || !field_outside(f, f->w[i].start, f->w[i].len))
+			return false;
+	return true;
+}
+
 static void outside_layout(struct ctx *c)
 {
 	struct store *s = c->s;
-	UiFont tf = outside_font(c, TYPED_PX);
+	/* in the typed face: the layout is kept with the entry, the same for every choice of how
+	 * outside words are shown (a handwriting font is set in these places, outside_words) */
+	UiFont tf = typed_font(c->L, TYPED_PX);
 	for (int i = 0; i < s->n + s->nph; i++) /* the entries and the occurrences shown */
 		for (int sub = 0; sub < EF_N; sub++) {
 			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
-			if (!f || !f->nout || f->nw || f->ns || !f->value)
+			if (!f || !f->nout || !f->value || !outside_only(f))
 				continue;
 			struct pl_word w[MAXE];
 			int n = 0;
@@ -491,7 +515,13 @@ static void outside_layout(struct ctx *c)
 							   .box = { (float)x, (float)TYPED_TOP, (float)ww, (float)h } };
 				x += ww + TYPED_GAP;
 			}
-			if (n)
+			bool same = n == f->nw;
+			for (int j = 0; same && j < n; j++) { /* (a face measured a little otherwise: kept) */
+				const struct pl_word *a = &f->w[j];
+				same = a->start == w[j].start && a->len == w[j].len && fabsf(a->box[1] - w[j].box[1]) < 1 &&
+				       fabsf(a->box[0] - w[j].box[0]) < 2 + 0.05f * w[j].box[0];
+			}
+			if (n && !same)
 				field_set_words(f, w, n);
 		}
 }

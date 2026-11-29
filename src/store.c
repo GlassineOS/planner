@@ -902,6 +902,45 @@ static bool words_same(const struct field *f, const struct pl_word *w, int n)
 	return true;
 }
 
+/* The region's layout of a field's words, with the words from elsewhere where the planner
+ * laid them out (spec 002 FR-010): typed on one line in its own spacing, never moved by the
+ * region, which sets them as it would set the person's words. A word from elsewhere without ink
+ * of its own in w takes the box the same word had (in order, by its text); none had one (not
+ * laid out yet) and every word is such a word: no layout, the view lays them out. o: nw words */
+static int outside_keep(const struct field *f, const char *text, const struct pl_word *w, int nw, struct pl_word *o)
+{
+	if (!f->nout || !f->value || !text)
+		goto as_is;
+	size_t tl = strlen(text), vl = strlen(f->value);
+	int j = 0, plain = 0;
+	for (int i = 0; i < nw; i++) {
+		o[i] = w[i];
+		if (w[i].nks || w[i].start + w[i].len > tl)
+			continue;
+		bool kept = false;
+		for (int k = j; k < f->nw && !kept; k++) {
+			const struct pl_word *a = &f->w[k];
+			if (a->nks || a->start + a->len > vl || a->len != w[i].len || !field_outside(f, a->start, a->len) ||
+			    memcmp(f->value + a->start, text + w[i].start, a->len))
+				continue;
+			memcpy(o[i].box, a->box, sizeof a->box);
+			o[i].set = a->set, o[i].dx = a->dx, o[i].dy = a->dy, o[i].path = NULL, o[i].npath = 0;
+			j = k + 1, kept = true;
+		}
+		if (!kept && !f->nw) { /* not laid out here yet: one from elsewhere? */
+			for (int q = 0; q < f->nout && !kept; q++)
+				kept = f->out[q].len == w[i].len && f->out[q].start + f->out[q].len <= vl &&
+				       !memcmp(f->value + f->out[q].start, text + w[i].start, w[i].len);
+			plain += kept;
+		}
+	}
+	return !f->nw && nw && plain == nw ? 0 : nw;
+as_is:
+	for (int i = 0; i < nw; i++)
+		o[i] = w[i];
+	return nw;
+}
+
 bool field_value_same(struct store *s, uint32_t entry, int sub, const char *text, const struct pl_word *w, int nw,
 		      size_t ngone, const void *state, size_t len)
 {
@@ -910,8 +949,12 @@ bool field_value_same(struct store *s, uint32_t entry, int sub, const char *text
 	if (!f || ngone)
 		return false;
 	const char *was = f->value ? f->value : "", *now = text ? text : "";
-	return !strcmp(was, now) && f->state_len == (state ? len : 0) && (!f->state_len || !memcmp(f->state, state, len)) &&
-	       words_same(f, w, nw);
+	struct pl_word *o = nw ? calloc(nw, sizeof *o) : NULL;
+	int n = o ? outside_keep(f, text, w, nw, o) : 0;
+	bool same = !strcmp(was, now) && f->state_len == (state ? len : 0) && (!f->state_len || !memcmp(f->state, state, len)) &&
+		    (o || !nw) && words_same(f, o, n);
+	free(o);
+	return same;
 }
 
 bool field_value(struct store *s, uint32_t *entry, int sub, const char *text, const struct pl_word *w, int nw,
@@ -928,9 +971,12 @@ bool field_value(struct store *s, uint32_t *entry, int sub, const char *text, co
 		return false;
 	for (size_t i = 0; i < ngone; i++)
 		field_remove_stroke(f, gone[i]);
+	struct pl_word *o = nw ? calloc(nw, sizeof *o) : NULL;
+	int n = o ? outside_keep(f, text, w, nw, o) : 0; /* (against the marks as they were) */
 	outside_follow(f, text, w, nw);
 	field_set_value(f, text, state, len);
-	field_set_words(f, w, nw);
+	field_set_words(f, o ? o : w, o ? n : nw);
+	free(o);
 	if (!sub && e->kind != E_EVENT && field_empty(f)) {
 		/* all its ink went (struck out): the row is empty again, not an entry */
 		store_delete(s, e->id);
