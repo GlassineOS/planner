@@ -9,8 +9,12 @@
  *   - an earlier run's journal under this pid is replayed;
  *   - an entry no calendar takes, one the store refused and one deleted elsewhere while
  *     its page is open stay in the journal, and a refusal isn't sent again;
- *   - a mark read before its habit is written as it came. */
+ *   - a mark read before its habit is written as it came;
+ *   - showing entries made elsewhere writes nothing: laid out, their region's answer (before
+ *     or after the first drawing), a layout kept with them by an earlier version; the
+ *     person's ink in one is written with its layout. */
 #include "../src/pim.c"
+#include "../src/view.h"
 #include "t.h"
 
 static struct pim *mk(struct store *s, const char *dir)
@@ -296,6 +300,103 @@ int main(void)
 		CHECK(store_save(&s));
 		b = base_find(p, "/u/cal/mark.ics");
 		CHECK(b && !b->pending); /* nothing sent */
+		store_free(&s);
+	}
+
+	/* showing entries made elsewhere sends nothing (round 0: the region answers after the
+	 * first drawing, 1: before it, 2: as an earlier version wrote it, with the region's spread
+	 * layout kept, 3: then the person writes into it, which is sent with its layout) */
+	for (int round = 0; round < 4; round++) {
+		FRESH();
+		struct store s;
+		store_init(&s, dir);
+		struct pim *p = mk(&s, dir);
+		struct pl_cal c = CAL;
+		c.kinds = CK_EVENT;
+		store_cal_set(&s, &c);
+		struct pl_word sp[3] = { { .start = 0, .len = 13, .set = true, .box = { 0, 14, 190, 30 } },
+					 { .start = 14, .len = 3, .set = true, .box = { 260, 21, 50, 26 } },
+					 { .start = 18, .len = 7, .set = true, .box = { 380, 22, 120, 28 } } };
+		char words[512] = "";
+		if (round == 2) {
+			/* (the layout's property as written for a field of the planner's own) */
+			struct store o;
+			store_init(&o, NULL);
+			struct entry *x = add(&o, E_EVENT, "Theaterkinder mit Omigret");
+			if (x)
+				field_set_words(&x->f, sp, 3);
+			char *all = store_ics(&o), *l = all ? strstr(all, "X-GLASSINE-WORDS:") : NULL, *end = l;
+			while (end && (end = strstr(end, "\r\n")) && end[2] == ' ')
+				end += 2; /* (folded lines) */
+			CHECK(end != NULL);
+			if (end)
+				snprintf(words, sizeof words, "%.*s\r\nX-GLASSINE-OUTSIDE:0+13 14+3 18+7\r\n", (int)(end - l), l);
+			free(all);
+			store_free(&o);
+		}
+		char ev[1200];
+		snprintf(ev, sizeof ev,
+			 "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Calendar Server//EN\r\nBEGIN:VEVENT\r\n"
+			 "UID:theater-1@cloud.example.org\r\nDTSTAMP:20271201T080000Z\r\nDTSTART:20271204T150000\r\n"
+			 "DTEND:20271204T170000\r\nSUMMARY:Theaterkinder mit Omigret\r\nLOCATION:Aula der Schule\r\n%s"
+			 "END:VEVENT\r\nEND:VCALENDAR\r\n",
+			 words);
+		answer(p, M_ITEM, "/u/cal/theater.ics", false, 1, ev);
+		pim_dispatch(p);
+		struct entry *e = NULL;
+		for (int i = 0; i < s.n; i++)
+			if (s.e[i]->f.value && !strcmp(s.e[i]->f.value, "Theaterkinder mit Omigret"))
+				e = s.e[i];
+		CHECK(e != NULL);
+		struct base *b = base_find(p, "/u/cal/theater.ics");
+		CHECK(b && !b->pending);
+		if (!e || !b)
+			break;
+		if (round == 2) /* the kept layout read back: spread */
+			CHECK(e->f.nw == 3 && e->f.w[2].box[0] > 300);
+		uint32_t id = e->id;
+		if (round == 1 && !field_value_same(&s, id, EF_TITLE, e->f.value, sp, 3, 0, "st", 2))
+			field_value(&s, &id, EF_TITLE, e->f.value, sp, 3, NULL, 0, "st", 2);
+		struct period d = period_of(P_DAY, e->per.start);
+		store_choose(&s, d, d.start, "day-agenda");
+		struct look L;
+		look_init(&L, "white");
+		struct view v = { .per = d, .today = e->per.start, .W = 702, .H = 896, .hidden_kind = -1 };
+		cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 702, 896);
+		cairo_t *cr = cairo_create(sf);
+		view_layout(&v, &s, &L, cr);
+		view_paint(&v, &s, &L, cr);
+		CHECK(e->f.nw == 3 && e->f.w[1].box[1] == e->f.w[0].box[1]); /* drawn typed, one line */
+		if (round != 1 && !field_value_same(&s, id, EF_TITLE, e->f.value, sp, 3, 0, "st", 2))
+			field_value(&s, &id, EF_TITLE, e->f.value, sp, 3, NULL, 0, "st", 2);
+		view_layout(&v, &s, &L, cr);
+		view_paint(&v, &s, &L, cr);
+		CHECK(e->f.nw == 3 && e->f.w[2].box[1] == e->f.w[0].box[1]);
+		CHECK(store_note(&s, id));
+		CHECK(store_save(&s));
+		b = base_find(p, "/u/cal/theater.ics");
+		CHECK(b && b->pending == 0); /* nothing sent */
+		CHECK(box(p, "/u/cal/theater.ics") == NULL);
+		char *t = store_item_ics(&s, e->uid, "/u/cal/theater.ics");
+		CHECK(t && !strstr(t, "X-GLASSINE-WORDS") && !strstr(t, "X-GLASSINE-STATE"));
+		free(t);
+		if (round == 3) {
+			struct pl_point pt[2] = { { 300, 20, 0, 0.5f }, { 320, 22, 10, 0.5f } };
+			field_add_stroke(&e->f, 1, pt, 2);
+			uint32_t ks = 1;
+			struct pl_word iw[4] = { sp[0], sp[1], sp[2], { .start = 26, .len = 3, .box = { 300, 14, 40, 30 } } };
+			iw[3].ks = &ks, iw[3].nks = 1;
+			id = e->id;
+			field_value(&s, &id, EF_TITLE, "Theaterkinder mit Omigret und", iw, 4, NULL, 0, "st", 2);
+			CHECK(store_save(&s));
+			b = base_find(p, "/u/cal/theater.ics");
+			CHECK(b && b->pending == 1); /* sent */
+			char *o = box(p, "/u/cal/theater.ics");
+			CHECK(o && strstr(o, "X-GLASSINE-INK") && strstr(o, "X-GLASSINE-WORDS"));
+			g_free(o);
+		}
+		cairo_destroy(cr);
+		cairo_surface_destroy(sf);
 		store_free(&s);
 	}
 

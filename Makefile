@@ -104,8 +104,8 @@ $(O)/test_pim: test/test_pim.c $(O)/pim.o $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(PIM_CFLAGS) -o $@ $< $(O)/pim.o $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
 
 # its queue without a store (part of check)
-$(O)/test_pimq: test/test_pimq.c src/pim.c $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) -Wno-unused-function $(PIM_CFLAGS) -o $@ $< $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
+$(O)/test_pimq: test/test_pimq.c src/pim.c $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) -Wno-unused-function $(PIM_CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(SCREEN_OBJ) $(CORE_OBJ) $(PIM_LIBS) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
 check-pim: $(O)/test_pim
 	./$(O)/test_pim
@@ -164,7 +164,7 @@ check: $(O)/test_store $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_c
 	./$(O)/test_rrule
 	./$(O)/test_repeat
 	./$(O)/test_calendars
-	./$(O)/test_pimq
+	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_pimq
 	./$(O)/test_settle
 	./$(O)/test_lanes
 	./$(O)/test_content
