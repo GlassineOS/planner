@@ -29,6 +29,9 @@ void pim_watch(struct pim *p, uint32_t id);
 /* the answer: Keep it (written again as it is on the page, with the next save) or Close (it
  * goes) */
 void pim_gone_answer(struct pim *p, bool keep);
+/* where new entries of a kind go (0 events, 1 to-dos and priorities, 2 notes and habit marks):
+ * the store's default for every client (Store.SetDefault; spec 002 FR-002) */
+void pim_set_default(struct pim *p, int kind, const char *href);
 /* the store has been read once since start (before that, saves wait in the journal) */
 bool pim_ready(const struct pim *p);
 /* nothing waits to be sent (tests) */

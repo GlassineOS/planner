@@ -61,6 +61,10 @@ enum act {
 	A_PICKER, A_PICK, A_SCOPE, A_HABIT, A_EVENT, A_MORE,
 	A_SETTINGS, A_SET_NEATEN, A_SET_STRENGTH, A_SET_AUTOGRAPH, /* the settings sheet */
 	A_SET_CAL, A_SET_ACCOUNTS, /* its calendars (spec 002 FR-004): a Show switch (arg the calendar), Settings' accounts page */
+	A_SET_PAGE,    /* the settings' pager: arg -1 or +1 (FR-004) */
+	A_SET_SHEET,   /* a sheet of the settings: arg 1 Outside entries, 2 New entries go to */
+	A_SET_FACE,    /* how outside words are shown: arg OUT_* (spec 002 FR-016) */
+	A_SET_DEFAULT, /* where new entries go: arg the calendar, id the kind (0 events, 1 to-dos, 2 notes; FR-002) */
 	A_TM_NEATEN, A_TM_AUTOGRAPH, A_TM_DONE,                   /* the bar above the keyboard */
 	A_SEARCH, A_RESULT,                                         /* search in the (i) popover */
 	A_OPEN, A_MOVE, A_MOVE_NAV, A_MOVE_TO,  /* the hidden list's Open and Move; Move's calendar: arg -1/+1, a day */
@@ -213,6 +217,9 @@ struct view {
 	int q_cur;
 	uint32_t title;     /* OV_TITLE: the event whose cut title shows whole, or an entry opened */
 	bool pg_gone;       /* OV_PAGE: its event was deleted elsewhere (spec 002 FR-015) */
+	/* OV_SETTINGS: its sheet (0 the settings, 1 Outside entries, 2 New entries go to), its page
+	 * and how many the layout made (FR-004), and the sample's title (FR-016: one per showing) */
+	int set_sheet, set_page, set_pages, sample;
 	enum overlay back;  /* OV_TITLE, OV_MOVE: where Close goes back to */
 	uint32_t move;      /* OV_MOVE: the entry being moved */
 	int move_at;        /* OV_MOVE: a day of the month (the year, for a month's entry) shown */
@@ -344,6 +351,8 @@ void view_margin_span(const struct vfield *f, double y0, double y1, int *start, 
 bool view_covered(const struct view *v, const struct vfield *f);
 /* the event page's Remind choices, in minutes before its start (-1: none) */
 extern const int VIEW_REMIND_MIN[5];
+/* the made-up sample title i (spec 002 FR-016; any i) */
+const char *view_sample(int i);
 /* a choice of template as the picker and the year list name it: from the period of kind k at
  * day from to the one at day to (to < 0: on from there, to == from: that period only), its year
  * added where it isn't shown_year: "weeks 1–13 · Jan–Mar", "from week 14 on · from Apr",

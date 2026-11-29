@@ -846,6 +846,62 @@ static void send_op(struct pim *p, bool del, const char *href, const char *etag,
 	g_main_context_invoke(p->ctx, w_op, o);
 }
 
+/* the store's default calendar of a kind (Store.SetDefault), the thread's; the answer comes
+ * back as DefaultsChanged, or a refusal as the defaults as they are */
+struct defop {
+	struct pim *p;
+	int kind;
+	char href[PL_HREF];
+};
+
+static gboolean w_default(gpointer ud)
+{
+	struct defop *o = ud;
+	struct pim *p = o->p;
+	static const char *const K[] = { "event", "todo", "journal" };
+	GError *err = NULL;
+	GVariant *v = p->bus ? g_dbus_connection_call_sync(p->bus, NAME, OPATH, I_STORE, "SetDefault",
+							      g_variant_new("(ss)", K[o->kind], o->href), NULL,
+							      G_DBUS_CALL_FLAGS_NONE, 30000, NULL, &err)
+			     : NULL;
+	if (v)
+		g_variant_unref(v);
+	else {
+		fprintf(stderr, "glassine-planner: the person's store: SetDefault: %s\n", err ? err->message : "no bus");
+		g_clear_error(&err);
+		GVariant *d = p->bus ? call(p, I_STORE, "GetDefaults", "(a{ss})", 30000) : NULL;
+		if (d) { /* refused: the defaults as the store keeps them */
+			struct msg *dm = g_new0(struct msg, 1);
+			dm->kind = M_DEFS;
+			GVariant *map = g_variant_get_child_value(d, 0);
+			const char *s;
+			for (int i = 0; i < 3; i++)
+				if (g_variant_lookup(map, K[i], "&s", &s))
+					snprintf(dm->defs[i], sizeof dm->defs[i], "%s", s);
+			g_variant_unref(map);
+			g_variant_unref(d);
+			post(p, dm);
+		}
+	}
+	g_atomic_int_add(&p->inflight, -1);
+	g_free(o);
+	return G_SOURCE_REMOVE;
+}
+
+void pim_set_default(struct pim *p, int kind, const char *href)
+{
+	if (!p || kind < 0 || kind > 2 || !href || !*href)
+		return;
+	const char *v[3] = { NULL, NULL, NULL };
+	v[kind] = href;
+	store_cal_defaults(p->s, v[0], v[1], v[2]); /* shown at once; the store's word follows */
+	struct defop *o = g_new0(struct defop, 1);
+	o->p = p, o->kind = kind;
+	snprintf(o->href, sizeof o->href, "%s", href);
+	g_atomic_int_add(&p->inflight, 1);
+	g_main_context_invoke(p->ctx, w_default, o);
+}
+
 static int comp_kind(enum ekind k)
 {
 	return k == E_EVENT ? CK_EVENT : k == E_TODO || k == E_PRIO ? CK_TODO : CK_JOURNAL;

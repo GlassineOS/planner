@@ -1261,7 +1261,44 @@ static void tap_(double x, double y, bool finger)
 		return;
 	struct entry *e;
 	switch (h->a) {
-	case A_SETTINGS: v->ov = OV_SETTINGS; relayout_later(); break;
+	case A_SETTINGS:
+		v->ov = OV_SETTINGS, v->set_sheet = 0, v->set_page = 0;
+		{ /* the sample: one per showing (FR-016) */
+			struct timespec ts;
+			clock_gettime(CLOCK_MONOTONIC, &ts);
+			v->sample = (int)((ts.tv_nsec / 1000) ^ ts.tv_sec) & 0x7fff;
+		}
+		relayout_later();
+		break;
+	case A_SET_PAGE:
+		v->set_page += h->arg;
+		relayout_later();
+		break;
+	case A_SET_SHEET:
+		v->set_sheet = h->arg, v->set_page = 0;
+		relayout_later();
+		break;
+	case A_SET_FACE: /* spec 002 FR-016: how outside words are shown */
+		if (h->arg >= 0 && h->arg < OUT_N && (h->arg != OUT_HAND || P.s.hand_ready)) {
+			P.s.outside_hand = h->arg;
+			store_save_settings(&P.s);
+			P.dirty = true;
+		}
+		relayout_later();
+		break;
+	case A_SET_DEFAULT: /* spec 002 FR-002: the store's default for the kind */
+		if (h->arg >= 0 && h->arg < P.s.ncal && h->id < 3) {
+			if (P.pim)
+				pim_set_default(P.pim, (int)h->id, P.s.cals[h->arg].href);
+			else {
+				const char *d[3] = { NULL, NULL, NULL };
+				d[h->id] = P.s.cals[h->arg].href;
+				store_cal_defaults(&P.s, d[0], d[1], d[2]);
+			}
+			P.dirty = true;
+		}
+		relayout_later();
+		break;
 	case A_TEXTMODE: /* the cog's text mode for the whole view (FR-013) */
 		v->ov = OV_NONE;
 		tm_open(NULL);
@@ -1537,6 +1574,8 @@ static void tap_(double x, double y, bool finger)
 			v->year = false, v->rg_n = 0, v->rg_tmpl[0] = 0;
 		else if ((v->ov == OV_TITLE || v->ov == OV_MOVE) && v->back != OV_NONE)
 			v->ov = v->back, v->back = OV_NONE;
+		else if (v->ov == OV_SETTINGS && v->set_sheet) /* a sheet of the settings: back to them */
+			v->set_sheet = 0, v->set_page = 0;
 		else
 			v->ov = OV_NONE;
 		relayout_later();

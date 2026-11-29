@@ -239,9 +239,9 @@ struct store {
 	bool neaten, autograph;
 	float strength;    /* neatening, 0..1 */
 	int min_lane;      /* the day agenda's smallest lane, logical px (BK_MIN_LANE) */
-	/* spec 002 FR-016: outside entries typed (0, the default) or in another hand (1), the
-	 * person's choice; hand_ready: the system announces another hand available (handwriting
-	 * 007 FR-004). Another hand is used only with both */
+	/* spec 002 FR-016: how outside entries' words are shown, the person's choice (OUT_*: typed,
+	 * the default; another hand; a shipped handwriting font); hand_ready: the system announces
+	 * another hand available (handwriting 007 FR-004). Another hand is used only with both */
 	int outside_hand;
 	bool hand_ready;
 	/* the file's time zones (VTIMEZONE), as they came: outside entries' times name them */
@@ -356,8 +356,15 @@ bool store_save(struct store *s);
 bool store_note(struct store *s, uint32_t id);
 bool store_save_choices(struct store *s);
 bool store_save_settings(struct store *s);
+/* spec 002 FR-016: the choices for outside words */
+enum { OUT_TYPED, OUT_HAND, OUT_PATRICK, OUT_ITIM, OUT_N };
 /* outside words are shown in another hand: chosen, and available (spec 002 FR-016) */
 bool store_outside_hand(const struct store *s);
+/* the shipped handwriting font outside words are set in (its family and its size against the
+ * typed face, *k), NULL: typed or another hand */
+const char *store_outside_font(const struct store *s, double *k);
+/* choice c's font (NULL: none), its name in the settings and its size against the typed face */
+const char *store_face_font(int c, const char **name, double *k);
 /* the entries' file as text (tests: a template switch must leave it byte for byte) */
 char *store_ics(const struct store *s);
 bool store_parse_ics(struct store *s, const char *text);

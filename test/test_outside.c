@@ -115,6 +115,25 @@ static int dark(cairo_surface_t *sf, int x0, int y0, int x1, int y1)
 }
 
 /* the day agenda of the sample's Thursday painted; the outside "team call"'s title field on it */
+#define ANY (-999)
+static const struct vhit *find_hit(const struct view *v, enum act a, int arg, int id)
+{
+	for (int i = 0; i < v->nh; i++)
+		if (v->hit[i].a == a && (arg == ANY || v->hit[i].arg == arg) && (id < 0 || v->hit[i].id == (uint32_t)id))
+			return &v->hit[i];
+	return NULL;
+}
+
+static void lay(struct store *s, struct view *v, const struct look *L)
+{
+	cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, (int)v->W, (int)v->H);
+	cairo_t *cr = cairo_create(sf);
+	view_layout(v, s, L, cr);
+	view_paint(v, s, L, cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(sf);
+}
+
 static cairo_surface_t *paint_day(struct store *s, struct view *v, const struct look *L, const struct vfield **tf)
 {
 	cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 702, 896);
@@ -536,6 +555,125 @@ int main(void)
 		CHECK(strstr(t, "ATTENDEE;CN=") != NULL);
 		free(t);
 		store_free(&r);
+		store_free(&s);
+	}
+	/* ---- the handwriting fonts (FR-016): chosen, kept, used for every outside word ---- */
+	{
+		char dir[] = "/tmp/pl-outside-XXXXXX";
+		CHECK(mkdtemp(dir) != NULL);
+		struct store s;
+		store_init(&s, dir);
+		double k = 0;
+		CHECK(store_outside_font(&s, &k) == NULL && k == 1); /* typed by default */
+		const char *nm = NULL;
+		CHECK(store_face_font(OUT_PATRICK, &nm, &k) && !strcmp(nm, "Patrick Hand") && k > 1);
+		CHECK(store_face_font(OUT_ITIM, &nm, NULL) && !strcmp(nm, "Itim"));
+		CHECK(store_face_font(OUT_N + 3, &nm, NULL) == NULL && !strcmp(nm, "Typed")); /* out of range: typed */
+		static const int C[] = { OUT_PATRICK, OUT_ITIM, OUT_HAND, OUT_TYPED };
+		for (int i = 0; i < 4; i++) {
+			s.outside_hand = C[i];
+			CHECK(store_save_settings(&s));
+			struct store r;
+			store_init(&r, dir);
+			store_load(&r);
+			CHECK_INT(r.outside_hand, C[i]);
+			CHECK((store_outside_font(&r, NULL) != NULL) == (C[i] == OUT_PATRICK || C[i] == OUT_ITIM));
+			CHECK(!store_outside_hand(&r)); /* another hand: never without the generator */
+			store_free(&r);
+		}
+		store_free(&s);
+		char cmd[96];
+		snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
+		CHECK(system(cmd) == 0);
+	}
+	/* in the font, the outside title is drawn in the pen colour and the stored text is the same */
+	{
+		struct store s;
+		store_init(&s, NULL);
+		sample_fill(&s);
+		for (int i = 0; i < s.n; i++)
+			if (s.e[i]->f.value && !strcmp(s.e[i]->f.value, "team call") && s.e[i]->per.start == day_today()) {
+				store_delete(&s, s.e[i]->id);
+				break;
+			}
+		CHECK(store_parse_ics(&s, OUTSIDE_DAY11));
+		int today = day_today();
+		struct period d = period_of(P_DAY, today);
+		store_choose(&s, d, d.start, "day-agenda");
+		struct look L;
+		look_init(&L, "white");
+		struct view v = { .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1 };
+		const struct vfield *tf;
+		cairo_surface_destroy(paint_day(&s, &v, &L, &tf));
+		char *before = store_ics(&s); /* laid out typed */
+		s.outside_hand = OUT_ITIM;
+		struct view w = { .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1 };
+		cairo_surface_t *b = paint_day(&s, &w, &L, &tf);
+		CHECK(tf != NULL);
+		int tb_ = tf ? dark(b, (int)tf->x, (int)tf->y, (int)(tf->x + fmin(tf->w, 120)), (int)(tf->y + 28)) : 0;
+		CHECK(tb_ > 20); /* drawn, kept in the words' places */
+		cairo_surface_destroy(b);
+		s.outside_hand = OUT_TYPED;
+		char *after = store_ics(&s);
+		CHECK(before && after && !strcmp(before, after)); /* the stored text the same with every choice */
+		free(before), free(after);
+		store_free(&s);
+	}
+	/* ---- the settings (FR-002, FR-004, FR-016): two pages upright, one turned; the sheets ---- */
+	{
+		static const struct pl_cal CALS[] = {
+			{ "/me/calendar/", "Personal", "on this device", CK_EVENT | CK_TODO | CK_JOURNAL, false, true, false },
+			{ "/me/team-1/", "Team", "cloud.example.org", CK_EVENT | CK_TODO, false, false, false },
+			{ "/me/family-2/", "Family", "cloud.example.org", CK_EVENT, false, false, false },
+			{ "/me/holidays-3/", "Holidays", "example.org", CK_EVENT, true, false, false },
+		};
+		struct store s;
+		store_init(&s, NULL);
+		for (size_t c = 0; c < sizeof CALS / sizeof *CALS; c++)
+			store_cal_set(&s, &CALS[c]);
+		store_cal_defaults(&s, "/me/calendar/", "/me/team-1/", "/me/calendar/");
+		sample_fill(&s);
+		int today = day_today();
+		struct period d = period_of(P_DAY, today);
+		store_choose(&s, d, d.start, "day-agenda");
+		struct look L;
+		look_init(&L, "white");
+		struct view v = { .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1, .ov = OV_SETTINGS };
+		lay(&s, &v, &L);
+		CHECK_INT(v.set_pages, 2);
+		CHECK(find_hit(&v, A_SET_PAGE, 1, -1) && !find_hit(&v, A_SET_PAGE, -1, -1));
+		CHECK(find_hit(&v, A_SET_SHEET, 1, -1) && find_hit(&v, A_SET_SHEET, 2, -1));
+		CHECK(find_hit(&v, A_SET_CAL, 3, -1)); /* Holidays: its Show switch */
+		v.set_page = 1;
+		lay(&s, &v, &L);
+		CHECK(find_hit(&v, A_SET_PAGE, -1, -1) && !find_hit(&v, A_SET_PAGE, 1, -1));
+		CHECK(!find_hit(&v, A_SET_CAL, ANY, -1)); /* the calendars are on the first page */
+		v.set_page = 7; /* past the last: the last */
+		lay(&s, &v, &L);
+		CHECK_INT(v.set_page, 1);
+		struct view t = v;
+		t.W = 936, t.H = 662, t.set_page = 0;
+		lay(&s, &t, &L);
+		CHECK_INT(t.set_pages, 1); /* turned: two columns, one page */
+		CHECK(!find_hit(&t, A_SET_PAGE, ANY, -1));
+		/* where new entries go: per kind, only writable calendars that take it */
+		v.set_sheet = 2, v.set_page = 0;
+		lay(&s, &v, &L);
+		CHECK(find_hit(&v, A_SET_DEFAULT, 0, 0) && find_hit(&v, A_SET_DEFAULT, 1, 0) && find_hit(&v, A_SET_DEFAULT, 2, 0));
+		CHECK(!find_hit(&v, A_SET_DEFAULT, 3, -1)); /* (any kind) */ /* Holidays: read-only */
+		CHECK(find_hit(&v, A_SET_DEFAULT, 1, 1) && !find_hit(&v, A_SET_DEFAULT, 2, 1)); /* Family takes no to-dos */
+		CHECK(find_hit(&v, A_SET_DEFAULT, 0, 2) && !find_hit(&v, A_SET_DEFAULT, 1, 2)); /* notes: Personal only */
+		/* how outside words are shown: Another hand can't be picked without the generator */
+		v.set_sheet = 1;
+		lay(&s, &v, &L);
+		CHECK(find_hit(&v, A_SET_FACE, OUT_TYPED, -1) && find_hit(&v, A_SET_FACE, OUT_PATRICK, -1) &&
+		      find_hit(&v, A_SET_FACE, OUT_ITIM, -1));
+		CHECK(!find_hit(&v, A_SET_FACE, OUT_HAND, -1));
+		s.hand_ready = true;
+		lay(&s, &v, &L);
+		CHECK(find_hit(&v, A_SET_FACE, OUT_HAND, -1));
+		/* the samples: any index gives one of the made-up titles */
+		CHECK(!strcmp(view_sample(3), "duck parade") && !strcmp(view_sample(-1), view_sample(7)) && view_sample(12345));
 		store_free(&s);
 	}
 	return t_done("outside");

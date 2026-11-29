@@ -601,10 +601,15 @@ int main(int argc, char **argv)
 	if (tz0)
 		snprintf(tzk, sizeof tzk, "%s", tz0);
 	setenv("GLASSINE_PLANNER_TZ", "Europe/Berlin", 1);
+	/* and (boards sync.defaults, sync.hand.settings, sync.hand.entry, sync.hand): the settings'
+	 * two pages, where new entries go (events Personal, to-dos Team), how outside words are
+	 * shown (the sample "duck parade", or "pancake review" on the sheet), and the day and the
+	 * planning call's page in Patrick Hand */
 	static const char *const CN[] = { "sync.settings", "sync.settings.hidden", "sync.page", "sync.readonly.card", "sync.readonly",
-					      "sync.deleted" };
+					      "sync.deleted", "sync.defaults", "sync.defaults.more", "sync.defaults.pick",
+					      "sync.hand.settings.typed", "sync.hand.settings.font", "sync.hand.entry.page", "sync.hand" };
 	for (int vi = 0; vi < 3; vi++)
-		for (int k = 0; k < 6; k++)
+		for (int k = 0; k < 13; k++)
 			for (int land = 0; land < 2; land++) {
 				struct store o;
 				store_init(&o, NULL);
@@ -645,6 +650,24 @@ int main(int argc, char **argv)
 					v.ov = k == 3 ? OV_CARD : OV_PAGE, v.title = ho->id;
 				if (k == 5 && pc) /* its page open when its deletion arrives (FR-015) */
 					v.ov = OV_PAGE, v.title = pc->id, v.pg_gone = true;
+				if (k >= 6) {
+					store_cal_defaults(&o, NULL, "/me/team-1/", NULL);
+					o.outside_hand = k == 9 ? OUT_TYPED : OUT_PATRICK;
+				}
+				if (k >= 6 && k <= 10)
+					v.ov = OV_SETTINGS, v.sample = k >= 9 ? 0 : 3;
+				if (k == 7)
+					v.set_page = 1;
+				if (k == 8)
+					v.set_sheet = 2;
+				if (k == 9 || k == 10)
+					v.set_sheet = 1;
+				if (k == 11 && pc)
+					v.ov = OV_PAGE, v.title = pc->id;
+				if (k == 7 && land) { /* turned, one page holds them all */
+					store_free(&o);
+					continue;
+				}
 				char name[64];
 				snprintf(name, sizeof name, "%s%s", CN[k], land ? ".landscape" : "");
 				shot(&o, VOICES[vi], &v, name);
