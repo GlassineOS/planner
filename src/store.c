@@ -902,6 +902,8 @@ static bool words_same(const struct field *f, const struct pl_word *w, int n)
 	return true;
 }
 
+static bool field_only_outside(const struct field *f);
+
 /* The region's layout of a field's words, with the words from elsewhere where the planner
  * laid them out (spec 002 FR-010): typed on one line in its own spacing, never moved by the
  * region, which sets them as it would set the person's words. A word from elsewhere without ink
@@ -949,6 +951,13 @@ bool field_value_same(struct store *s, uint32_t entry, int sub, const char *text
 	if (!f || ngone)
 		return false;
 	const char *was = f->value ? f->value : "", *now = text ? text : "";
+	if (field_only_outside(f) && !strcmp(was, now)) { /* the region holding text from elsewhere */
+		bool ink = false;
+		for (int i = 0; i < nw && !ink; i++)
+			ink = w[i].nks != 0;
+		if (!ink)
+			return true; /* its layout and state are the view's: nothing of the entry's changed */
+	}
 	struct pl_word *o = nw ? calloc(nw, sizeof *o) : NULL;
 	int n = o ? outside_keep(f, text, w, nw, o) : 0;
 	bool same = !strcmp(was, now) && f->state_len == (state ? len : 0) && (!f->state_len || !memcmp(f->state, state, len)) &&
@@ -1564,9 +1573,23 @@ static const char *REP_FREQ[] = { "", "DAILY", "WEEKLY", "MONTHLY", "YEARLY" };
  * X-GLASSINE-<pre>INK and so on (pre "" for an entry's own field) */
 static unsigned long long value_sum(const char *v);
 
+/* a field holding only words from elsewhere, no ink: its layout and the region's state are
+ * the view's, laid out again at each showing, never written (spec 002 FR-010: showing an entry
+ * made elsewhere changes nothing in it) */
+static bool field_only_outside(const struct field *f)
+{
+	if (!f->nout || f->ns || f->nneat)
+		return false;
+	for (int i = 0; i < f->nw; i++)
+		if (f->w[i].nks || !field_outside(f, f->w[i].start, f->w[i].len))
+			return false;
+	return true;
+}
+
 static void field_ics(struct buf *b, const struct field *f, const char *txt, const char *pre, const char *raw)
 {
 	char n[48], v[64];
+	bool view_only = field_only_outside(f);
 	if (raw)
 		lines_out(b, raw);
 	else if (f->value) {
@@ -1589,7 +1612,7 @@ static void field_ics(struct buf *b, const struct field *f, const char *txt, con
 		line(b, n, t);
 		free(t);
 	}
-	if (f->nw) {
+	if (f->nw && !view_only) {
 		char *t = words_b64(f);
 		snprintf(n, sizeof n, "X-GLASSINE-%sWORDS", pre);
 		line(b, n, t);
@@ -1614,7 +1637,7 @@ static void field_ics(struct buf *b, const struct field *f, const char *txt, con
 		line(b, n, o.p ? o.p : "");
 		free(o.p);
 	}
-	if (f->state_len) {
+	if (f->state_len && !view_only) {
 		char *t = b64(f->state, f->state_len);
 		snprintf(n, sizeof n, "X-GLASSINE-%sSTATE", pre);
 		line(b, n, t);
