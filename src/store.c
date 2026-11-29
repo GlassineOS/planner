@@ -468,7 +468,34 @@ static void outside_follow(struct field *f, const char *text, const struct pl_wo
 
 bool store_outside_hand(const struct store *s)
 {
-	return s->outside_hand && s->hand_ready;
+	return s->outside_hand == OUT_HAND && s->hand_ready;
+}
+
+/* the shipped fonts (data/fonts/NOTICE.md), each at the typed face's height: Patrick Hand's
+ * letters are smaller for their size (GlassineOS/ui designs/planner PL.HANDS) */
+const char *store_face_font(int c, const char **name, double *k)
+{
+	static const struct {
+		const char *fam, *name;
+		double k;
+	} F[OUT_N] = { [OUT_TYPED] = { NULL, "Typed", 1 },
+		       [OUT_HAND] = { NULL, "Another hand", 1 },
+		       [OUT_PATRICK] = { "Patrick Hand", "Patrick Hand", 1.12 },
+		       [OUT_ITIM] = { "Itim", "Itim", 1.0 } };
+	if (c < 0 || c >= OUT_N)
+		c = OUT_TYPED;
+	if (name)
+		*name = F[c].name;
+	if (k)
+		*k = F[c].k;
+	return F[c].fam;
+}
+
+const char *store_outside_font(const struct store *s, double *k)
+{
+	if (k)
+		*k = 1;
+	return store_face_font(s->outside_hand, NULL, k);
 }
 
 /* ---- entries ---- */
@@ -3873,7 +3900,11 @@ bool store_save_settings(struct store *s)
 	struct buf b = { 0 };
 	char l[PL_HREF + 16];
 	snprintf(l, sizeof l, "# the planner's settings\nneaten %d\nstrength %.2f\nautograph %d\nmin_lane %d\n%s", s->neaten,
-		 s->strength, s->autograph, s->min_lane, s->outside_hand ? "outside hand\n" : "");
+		 s->strength, s->autograph, s->min_lane,
+		 s->outside_hand == OUT_HAND	  ? "outside hand\n"
+		 : s->outside_hand == OUT_PATRICK ? "outside patrick-hand\n"
+		 : s->outside_hand == OUT_ITIM	  ? "outside itim\n"
+						  : "");
 	bput(&b, l, strlen(l));
 	for (int i = 0; i < s->nhide; i++) { /* spec 002 FR-004: a calendar hidden here */
 		snprintf(l, sizeof l, "hide %s\n", s->hide[i]);
@@ -3927,7 +3958,11 @@ bool store_load(struct store *s)
 			else if (sscanf(l, "min_lane %d", &v) == 1 && v >= 80 && v <= 800)
 				s->min_lane = v; /* the agenda's smallest lane, logical px */
 			else if (!strcmp(l, "outside hand"))
-				s->outside_hand = 1; /* spec 002 FR-016: Another hand (else Typed) */
+				s->outside_hand = OUT_HAND; /* spec 002 FR-016 (else Typed) */
+			else if (!strcmp(l, "outside patrick-hand"))
+				s->outside_hand = OUT_PATRICK;
+			else if (!strcmp(l, "outside itim"))
+				s->outside_hand = OUT_ITIM;
 			else if (!strncmp(l, "hide ", 5) && l[5])
 				store_cal_show(s, l + 5, false);
 		}

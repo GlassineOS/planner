@@ -47,7 +47,9 @@ what arrives while the pen writes waits for its pause. A change is journalled at
 the store has it, so an instance that ends or a store that doesn't answer loses nothing; a
 change made here to an object another app changed meanwhile is the later one and is written
 over it whole (pim spec 001). An event deleted elsewhere while its page is open stays on the
-page with Keep it and Close. `planner.ics` is neither read nor written then.
+page with Keep it and Close. `planner.ics` is neither read nor written then. Where new entries
+of each kind go is picked in the planner's settings and written as the store's default
+(`SetDefault`).
 `GLASSINE_PLANNER_PIM=off` keeps the planner's own file. The template choices are kept in
 `templates.conf` in that directory, and templates made or edited on the device in
 `templates/ID.tmpl` (one file each; the format is described in `src/tfile.h`; a file with a
@@ -58,6 +60,10 @@ habit marks `VJOURNAL` (`X-GLASSINE-KIND` says which). A handwriting field's rea
 standard text (`SUMMARY`, `DESCRIPTION`, `LOCATION`); its ink, neatened ink, word layout and
 display state are `X-GLASSINE-<field>INK`, `…NEAT`, `…WORDS`, `…SHOW` and `…STATE`.
 Participants as written are `X-GLASSINE-WITH`, Repeat is `RRULE` and Remind a `VALARM`.
+
+The words of entries made elsewhere are shown typed, or, as the person picks in the settings,
+in one of the handwriting fonts the planner ships (Patrick Hand, Itim; SIL OFL 1.1, installed
+into `share/fonts/glassine-planner/`, see `data/fonts/NOTICE.md`).
 
 Times follow spec 002 FR-040 to FR-044. A timed event the planner makes or moves is written in
 the device's time zone (`DTSTART;TZID=…`, with a `VTIMEZONE` for that zone made from the

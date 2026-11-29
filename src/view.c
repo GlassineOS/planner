@@ -405,12 +405,23 @@ static UiFont typed_font(const struct look *L, double px)
 	return fam(L->text, 400, 0, (float)px);
 }
 
+/* the face outside words are set in: the chosen handwriting font (spec 002 FR-016, at the typed
+ * face's height), else the voice's text face */
+static UiFont outside_font(const struct ctx *c, double px)
+{
+	double k;
+	const char *f = store_outside_font(c->s, &k);
+	return f ? fam(f, 400, 0, (float)(px * k)) : typed_font(c->L, px);
+}
+
 static void outside_words(struct ctx *c, const struct field *f, double ox, double oy, double k, ui_col cl)
 {
 	if (!c->paint || !f->nout || !f->value)
 		return;
 	bool hand = store_outside_hand(c->s) && c->v->hand.word;
-	UiFont tf = typed_font(c->L, TYPED_PX * k);
+	UiFont tf = outside_font(c, TYPED_PX * k);
+	if (store_outside_font(c->s, NULL) && cl == c->L->ink)
+		cl = c->L->pen; /* a handwriting font: in the pen colour, plainly not the person's ink */
 	size_t vl = strlen(f->value);
 	for (int i = 0; i < f->nw; i++) {
 		const struct pl_word *w = &f->w[i];
@@ -446,8 +457,11 @@ static void outside_words(struct ctx *c, const struct field *f, double ox, doubl
 		char *t = strndup(f->value + w->start, w->len);
 		if (!t)
 			continue;
-		double h;
-		ui_text(&c->g, &tf, t, x, y, 0, 0, cl, &h);
+		double h, ww = ui_text_w(&c->g, &tf, t, &h), bw = w->box[2] * k;
+		UiFont wf = tf;
+		if (bw > 0 && ww > bw * 1.02) /* laid out in another face: kept in its place, no wider */
+			wf.px = (float)(tf.px * bw / ww);
+		ui_text(&c->g, &wf, t, x, y, 0, 0, cl, &h);
 		free(t);
 	}
 }
@@ -458,7 +472,7 @@ static void outside_words(struct ctx *c, const struct field *f, double ox, doubl
 static void outside_layout(struct ctx *c)
 {
 	struct store *s = c->s;
-	UiFont tf = typed_font(c->L, TYPED_PX);
+	UiFont tf = outside_font(c, TYPED_PX);
 	for (int i = 0; i < s->n + s->nph; i++) /* the entries and the occurrences shown */
 		for (int sub = 0; sub < EF_N; sub++) {
 			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
@@ -2774,6 +2788,274 @@ static const char *strength_name(float s)
 	return s < 0.5f ? "Light" : s < 0.85f ? "Medium" : "Strong";
 }
 
+/* a settings row (planner.css .pl-mi in a .pl-hl.is-settings sheet) */
+struct srow {
+	const char *head;   /* its group's head, above it ("": none) */
+	const char *cap;    /* a caption line above it (.pl-set-cap) */
+	char t[96], sub[200];
+	const char *end;    /* at its right, small (or NULL) */
+	const char *eg;     /* a sample at its right (.pl-set-eg), in egf */
+	UiFont egf;
+	ui_col egc;
+	const char *why;    /* a line under it with the info icon (.pl-set-why) */
+	char whyb[96];      /* (its words, when made for it) */
+	int tog;            /* a switch: -1 none, 0 off, 1 on */
+	int rad;            /* a choice: -1 none, 0 off, 1 on, 2 can't be picked */
+	enum act a, ta;     /* the row's tap, the switch's tap */
+	int arg;
+	uint32_t id;
+	bool strength;      /* Neaten's: its strength the row's last word */
+	bool soft;          /* can't be picked: its words soft */
+};
+
+/* the calendars' kinds in words ("events, to-dos and notes") */
+static void cal_kinds(const struct pl_cal *k, char *o, size_t n)
+{
+	*o = 0;
+	if (k->ro) {
+		snprintf(o, n, "read-only");
+		return;
+	}
+	const char *w[3];
+	int nw = 0;
+	if (k->kinds & CK_EVENT)
+		w[nw++] = "events";
+	if (k->kinds & CK_TODO)
+		w[nw++] = "to-dos";
+	if (k->kinds & CK_JOURNAL)
+		w[nw++] = "notes";
+	for (int j = 0; j < nw; j++)
+		snprintf(o + strlen(o), n - strlen(o), "%s%s", j ? j == nw - 1 ? " and " : ", " : "", w[j]);
+}
+
+static void cal_sub(const struct pl_cal *k, char *o, size_t n)
+{
+	char kinds[48];
+	cal_kinds(k, kinds, sizeof kinds);
+	snprintf(o, n, "%s%s%s", k->where, *k->where && *kinds ? " · " : "", kinds);
+}
+
+/* the made-up titles a sample is picked from (GlassineOS/ui designs/planner PL.SAMPLES) */
+static const char *const SAMPLES[] = { "pancake review", "sock audit", "nap rehearsal", "duck parade",
+				       "cake summit",	 "moon watch", "kite meeting",	"snack council" };
+
+const char *view_sample(int i)
+{
+	int n = (int)(sizeof SAMPLES / sizeof *SAMPLES);
+	return SAMPLES[((i % n) + n) % n];
+}
+
+/* the sample's face for outside-words choice o (the typed one in the voice's text face) */
+static UiFont face_of(const struct ctx *c, int o, ui_col *cl)
+{
+	double k;
+	const char *f = store_face_font(o, NULL, &k);
+	*cl = f ? c->L->pen : c->L->ink;
+	return f ? fam(f, 400, 0, (float)(17 * k)) : fam(c->L->text, 400, 0, 16);
+}
+
+static const char *const DEF_HEAD[3] = { "Events", "To-dos and priorities", "Notes and habit marks" };
+static const int DEF_KIND[3] = { CK_EVENT, CK_TODO, CK_JOURNAL };
+
+/* the rows of the settings sheet v->set_sheet: 0 the planner's settings (board cog.settings,
+ * sync.defaults), 1 Outside entries (sync.hand.settings), 2 New entries go to (sync.defaults) */
+static int settings_rows(struct ctx *c, struct srow *r, int max)
+{
+	const struct store *s = c->s;
+	struct view *v = c->v;
+	int n = 0;
+#define ROW() (n < max ? (r[n] = (struct srow){ .head = "", .tog = -1, .rad = -1, .a = A_NONE, .ta = A_NONE }, &r[n++]) : NULL)
+	struct srow *x;
+	if (v->set_sheet == 1) { /* spec 002 FR-016: how outside words are shown */
+		for (int o = 0; o < OUT_N; o++) {
+			static const int ORDER[OUT_N] = { OUT_TYPED, OUT_PATRICK, OUT_ITIM, OUT_HAND };
+			int ch = ORDER[o];
+			if (!(x = ROW()))
+				break;
+			const char *nm;
+			store_face_font(ch, &nm, NULL);
+			snprintf(x->t, sizeof x->t, "%s", nm);
+			x->head = o == 0 ? "Show their words" : "";
+			x->cap = ch == OUT_PATRICK ? "In a handwriting font" : NULL;
+			bool avail = ch != OUT_HAND || s->hand_ready;
+			int cur = s->outside_hand == OUT_HAND && !s->hand_ready ? OUT_TYPED : s->outside_hand;
+			x->rad = !avail ? 2 : cur == ch; /* another hand chosen, not there: typed, as shown */
+			x->soft = !avail;
+			if (ch == OUT_TYPED)
+				snprintf(x->sub, sizeof x->sub, "in the voice’s text face");
+			else if (ch == OUT_HAND)
+				snprintf(x->sub, sizeof x->sub, "%s", avail ? "written by the handwriting generator, plainly not your hand"
+									    : "written by the handwriting generator");
+			if (ch != OUT_HAND) {
+				x->eg = view_sample(v->sample);
+				x->egf = face_of(c, ch, &x->egc);
+			}
+			if (!avail)
+				x->why = "Another hand needs the handwriting generator, which isn’t installed.";
+			else
+				x->a = A_SET_FACE, x->arg = ch;
+		}
+		return n;
+	}
+	if (v->set_sheet == 2) { /* spec 002 FR-002: where new entries go, by kind */
+		for (int k = 0; k < 3; k++) {
+			const char *d = s->cdef[k];
+			int first = n, nk = 0, local = -1;
+			for (int i = 0; i < s->ncal; i++) {
+				const struct pl_cal *cl = &s->cals[i];
+				if (cl->ro || cl->hidden || !(cl->kinds & DEF_KIND[k]) || !(x = ROW()))
+					continue; /* (a hidden one takes no new entries: store_cal_new) */
+				x->head = n - 1 == first ? DEF_HEAD[k] : "";
+				snprintf(x->t, sizeof x->t, "%s", cl->name);
+				cal_sub(cl, x->sub, sizeof x->sub);
+				x->rad = !strcmp(d, cl->href);
+				x->a = A_SET_DEFAULT, x->arg = i, x->id = (uint32_t)k;
+				nk++;
+				local = n - 1;
+			}
+			if (nk == 1 && local >= 0) { /* one calendar takes it: said in one line */
+				static const char *const KW[3] = { "events", "to-dos and priorities", "notes and habit marks" };
+				struct srow *o = &r[local];
+				if (s->cals[o->arg].local)
+					o->why = k == 2 ? "Notes stay on this device; no synced calendar takes them."
+					       : k == 1 ? "To-dos stay on this device; no synced calendar takes them."
+							: "Events stay on this device; no synced calendar takes them.";
+				else {
+					snprintf(o->whyb, sizeof o->whyb, "Only %s takes %s.", s->cals[o->arg].name, KW[k]);
+					o->why = o->whyb;
+				}
+			}
+		}
+		return n;
+	}
+	/* the store's calendars, a Show switch each, where new entries go, and where calendars are
+	 * added (spec 002 FR-002, FR-004; board sync.settings, sync.defaults) */
+	for (int i = 0; i < s->ncal; i++) {
+		const struct pl_cal *k = &s->cals[i];
+		if (!(x = ROW()))
+			break;
+		x->head = i == 0 ? "Calendars" : "";
+		snprintf(x->t, sizeof x->t, "%s", k->name);
+		cal_sub(k, x->sub, sizeof x->sub);
+		if (k->hidden)
+			snprintf(x->sub + strlen(x->sub), sizeof x->sub - strlen(x->sub), " · hidden here, still synced");
+		x->tog = !k->hidden, x->ta = A_SET_CAL, x->arg = i;
+	}
+	if (s->ncal) {
+		if ((x = ROW())) {
+			snprintf(x->t, sizeof x->t, "New entries go to");
+			static const char *const W3[3] = { "events", "to-dos", "notes" };
+			for (int k = 0; k < 3; k++) {
+				const struct pl_cal *d = store_cal(s, s->cdef[k]);
+				if (d)
+					snprintf(x->sub + strlen(x->sub), sizeof x->sub - strlen(x->sub), "%s%s %s", *x->sub ? " · " : "", W3[k],
+						 d->name);
+			}
+			x->end = "›", x->a = A_SET_SHEET, x->arg = 2;
+		}
+		if ((x = ROW())) {
+			snprintf(x->t, sizeof x->t, "Add a calendar in Settings");
+			snprintf(x->sub, sizeof x->sub, "accounts and their calendars are set up there; opens Settings › Accounts");
+			x->end = "Open ›", x->a = A_SET_ACCOUNTS;
+		}
+	}
+	/* spec 002 FR-016: how outside words are shown, right after Calendars */
+	if ((x = ROW())) {
+		x->head = "Outside entries";
+		snprintf(x->t, sizeof x->t, "How their words are shown");
+		int o = s->outside_hand == OUT_HAND && !s->hand_ready ? OUT_TYPED : s->outside_hand;
+		const char *nm;
+		store_face_font(o, &nm, NULL);
+		snprintf(x->sub, sizeof x->sub, "%s%s", nm,
+			 o == OUT_TYPED ? " · in the voice’s text face" : o == OUT_HAND ? " · written by the handwriting generator" : " · a handwriting font");
+		if (o != OUT_HAND) {
+			x->eg = view_sample(v->sample);
+			x->egf = face_of(c, o, &x->egc);
+		}
+		x->end = "›", x->a = A_SET_SHEET, x->arg = 1;
+	}
+	static char nsub[96];
+	snprintf(nsub, sizeof nsub, "straighter lines, a steady slant, even sizes · %s", strength_name(s->strength));
+	if ((x = ROW())) {
+		x->head = "Ink in every field";
+		snprintf(x->t, sizeof x->t, "Neaten");
+		snprintf(x->sub, sizeof x->sub, "%s", nsub);
+		x->tog = s->neaten, x->ta = A_SET_NEATEN, x->a = A_SET_STRENGTH, x->strength = true;
+	}
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "Set in Autograph");
+		snprintf(x->sub, sizeof x->sub, "each word that was read, in your font");
+		x->tog = s->autograph, x->ta = A_SET_AUTOGRAPH;
+	}
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "One field’s own choice wins");
+		snprintf(x->sub, sizeof x->sub, "set it in that field’s text mode");
+	}
+	/* the agenda's hours: of this template's first agenda */
+	static char hend[16];
+	char hours[64] = "";
+	hend[0] = 0;
+	for (int i = 0; i < v->g.n && !hours[0]; i++)
+		if (v->g.p[i].n->wg == W_AGENDA || v->g.p[i].n->wg == W_CAGENDA) {
+			snprintf(hours, sizeof hours, "per template; this one: %02d:00–%02d:00", v->g.p[i].n->from, v->g.p[i].n->to);
+			snprintf(hend, sizeof hend, "%02d–%02d", v->g.p[i].n->from, v->g.p[i].n->to);
+		}
+	if (!hours[0])
+		snprintf(hours, sizeof hours, "per template; this one has no agenda");
+	if ((x = ROW())) {
+		x->head = "Agenda";
+		snprintf(x->t, sizeof x->t, "Hours shown");
+		snprintf(x->sub, sizeof x->sub, "%s", hours);
+		x->end = hend;
+	}
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "Steps");
+		snprintf(x->sub, sizeof x->sub, "moving and stretching an event");
+		x->end = "30 min";
+	}
+	if ((x = ROW())) {
+		x->head = "From the system";
+		snprintf(x->t, sizeof x->t, "First day of the week, date and time");
+		snprintf(x->sub, sizeof x->sub, "follow Settings › Language and region");
+		x->end = "Monday";
+	}
+#undef ROW
+	return n;
+}
+
+/* a choice's mark (planner.css .pl-rad): a ring, filled when on, dashed when it can't be picked */
+static void radio(struct ctx *c, double cx, double cy, int on)
+{
+	const struct look *L = c->L;
+	if (!c->paint)
+		return;
+	cairo_t *cr = c->cr;
+	bool sq = L->voice == V_EDITORIAL;
+	cairo_save(cr);
+	cairo_new_path(cr);
+	if (sq)
+		cairo_rectangle(cr, cx - 9.25, cy - 9.25, 18.5, 18.5);
+	else
+		cairo_arc(cr, cx, cy, 9.25, 0, 2 * M_PI);
+	col(cr, on == 2 ? L->soft : L->ink);
+	cairo_set_line_width(cr, 1.5);
+	if (on == 2) {
+		double d[] = { 3, 2.5 };
+		cairo_set_dash(cr, d, 2, 0);
+	}
+	cairo_stroke(cr);
+	cairo_set_dash(cr, NULL, 0, 0);
+	if (on == 1) {
+		col(cr, L->ink);
+		if (sq)
+			cairo_rectangle(cr, cx - 5, cy - 5, 10, 10);
+		else
+			cairo_arc(cr, cx, cy, 5, 0, 2 * M_PI);
+		cairo_fill(cr);
+	}
+	cairo_restore(cr);
+}
+
 static void settings(struct ctx *c)
 {
 	const struct look *L = c->L;
@@ -2788,136 +3070,165 @@ static void settings(struct ctx *c)
 		} else
 			lk_rule(c->cr, 0, y, W, 1.5, L->ink, 0);
 	}
-	UiFont h2 = fpx(L->h1, 21);
-	tc(c, &h2, "Planner settings", 16, y + 14 + 20, 0, W - 140, L->ink);
-	UiFont bf = btn_font(L);
-	double bw = tw(c, &bf, "Close") + 28;
-	box(c, W - 16 - bw, y + 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &bf, "Close", W - 16 - bw / 2, y + 34, 1, 0, L->ink);
-	hit(c, W - 16 - bw, y + 14, bw, 40, A_CLOSE, 0, 0);
-	UiFont lf = fam(L->text, 400, 0, 14);
-	tc(c, &lf, "Ink is always kept as written; these change only how it is shown.", 16, y + 64 + 9, 0, W - 32, L->soft);
-	double yy = y + 64 + 28;
-	/* the agenda's hours: of this template's first agenda */
-	char hours[64] = "", hend[16] = "";
-	for (int i = 0; i < v->g.n && !hours[0]; i++)
-		if (v->g.p[i].n->wg == W_AGENDA || v->g.p[i].n->wg == W_CAGENDA) {
-			snprintf(hours, sizeof hours, "per template; this one: %02d:00–%02d:00", v->g.p[i].n->from, v->g.p[i].n->to);
-			snprintf(hend, sizeof hend, "%02d–%02d", v->g.p[i].n->from, v->g.p[i].n->to);
-		}
-	if (!hours[0])
-		snprintf(hours, sizeof hours, "per template; this one has no agenda");
-	char nsub[96];
-	snprintf(nsub, sizeof nsub, "straighter lines, a steady slant, even sizes · %s", strength_name(c->s->strength));
-	struct {
-		const char *head, *t, *sub, *end;
-		int tog; /* 1 Neaten, 2 Set in Autograph */
-		enum act a;
-	} it[] = {
-		{ "Ink in every field", "Neaten", nsub, "", 1, A_SET_NEATEN },
-		{ NULL, "Set in Autograph", "each word that was read, in your font", "", 2, A_SET_AUTOGRAPH },
-		{ NULL, "One field’s own choice wins", "set it in that field’s text mode", "", 0, A_NONE },
-		{ "Agenda", "Hours shown", hours, hend, 0, A_NONE },
-		{ NULL, "Steps", "moving and stretching an event", "30 min", 0, A_NONE },
-		{ "From the system", "First day of the week, date and time", "follow Settings › Language and region", "Monday", 0, A_NONE },
+	static const char *const TITLE[3] = { "Planner settings", "Outside entries", "New entries go to" };
+	static const char *const LEAD[3] = {
+		"Ink is always kept as written; these change only how it is shown.",
+		"How the words of entries you didn’t write here are shown: events and to-dos from your phone or a shared calendar. "
+		"The same for every calendar; your own ink and words never change.",
+		"The calendar an entry you write here goes to, by its kind. Only calendars that take that kind are listed; "
+		"read-only ones never are. Moving one entry: its page’s Calendar row.",
 	};
+	int sheet = v->set_sheet >= 0 && v->set_sheet < 3 ? v->set_sheet : 0;
+	UiFont h2 = fpx(L->h1, 21), bf = btn_font(L), pf = fam(L->mono, 400, 0, 13);
+	double bw = tw(c, &bf, "Close") + 28, bx = W - 16 - bw;
+	box(c, bx, y + 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
+	tc(c, &bf, "Close", bx + bw / 2, y + 34, 1, 0, L->ink);
+	hit(c, bx, y + 14, bw, 40, A_CLOSE, 0, 0);
+	UiFont lf = fam(L->text, 400, 0, 14);
+	UiGc mg = c->g;
+	mg.paint = 0;
+	double lh = ui_text_wrap(&mg, &lf, LEAD[sheet], 0, 0, W - 32, 3, 1.35, L->soft);
+	ui_text_wrap(&c->g, &lf, LEAD[sheet], 16, y + 64, W - 32, 3, 1.35, L->soft);
+	double top = y + 64 + lh + 10, bottom = y + sh - 12;
 	UiFont kf = L->label, tf = fam(L->text, 400, 0, L->voice == V_STATIONERY ? 18 : 16), sf = fam(L->text, 400, 0, 12.5f),
-	       ef = fam(L->mono, 400, 0, 12);
+	       ef = fam(L->mono, 400, 0, 12), cf = fam(L->text, 400, 0, L->voice == V_STATIONERY ? 15 : 12.5f),
+	       wf = fam(L->text, 400, 0, L->voice == V_STATIONERY ? 16 : 13.5f);
 	if (L->voice == V_WHITE)
 		kf = fam(L->mono, 600, 0, 11), kf.tcase = UI_CASE_UPPER, kf.ls = 0.08f;
-	/* the store's calendars, a Show switch each, and where they are added (spec 002 FR-004;
-	 * board sync.settings) */
-	for (int i = 0; i <= c->s->ncal && c->s->ncal; i++) {
-		const struct pl_cal *k = i < c->s->ncal ? &c->s->cals[i] : NULL;
-		if (!i) {
-			double kh;
-			ui_text_w(&c->g, &kf, "Calendars", &kh);
-			if (c->paint)
-				ui_text(&c->g, &kf, "Calendars", 16, yy + 10, 0, W - 32, L->ink, &kh);
-			yy += 10 + kh + 2;
-		} else
-			rule(c, 16, yy, W - 32);
-		char sub[160], kinds[48] = "";
-		const char *t = k ? k->name : "Add a calendar in Settings";
-		if (k) {
-			if (k->ro)
-				snprintf(kinds, sizeof kinds, "read-only");
-			else {
-				const char *w[3];
-				int nw = 0;
-				if (k->kinds & CK_EVENT)
-					w[nw++] = "events";
-				if (k->kinds & CK_TODO)
-					w[nw++] = "to-dos";
-				if (k->kinds & CK_JOURNAL)
-					w[nw++] = "notes";
-				for (int j = 0; j < nw; j++)
-					snprintf(kinds + strlen(kinds), sizeof kinds - strlen(kinds), "%s%s", j ? j == nw - 1 ? " and " : ", " : "", w[j]);
-			}
-			snprintf(sub, sizeof sub, "%s%s%s%s", k->where, *k->where && *kinds ? " · " : "", kinds,
-				 k->hidden ? " · hidden here, still synced" : "");
-		} else
-			snprintf(sub, sizeof sub, "accounts and their calendars are set up there; opens Settings › Accounts");
-		double h1, h2, ew = k ? 0 : tw(c, &ef, "Open ›") + 12, tw_ = W - 32 - (k ? 52 : 0) - ew;
-		ui_text_w(&c->g, &tf, t, &h1);
-		UiGc mg = c->g;
-		mg.paint = 0;
-		h2 = ui_text_wrap(&mg, &sf, sub, 0, 0, tw_, 2, 0, L->soft);
-		double ih = fmax(48, 6 + h1 + 2 + h2 + 6), ty = yy + (ih - h1 - 2 - h2) / 2;
-		if (c->paint) {
-			ui_text(&c->g, &tf, t, 16, ty, 0, tw_, L->ink, &h1);
-			ui_text_wrap(&c->g, &sf, sub, 16, ty + h1 + 2, tw_, 2, 0, L->soft);
-		}
-		if (k) {
-			tog(c, W - 16 - 40, yy + ih / 2, !k->hidden);
-			hit(c, W - 16 - 56, yy, 56, ih, A_SET_CAL, i, 0);
-		} else {
-			tc(c, &ef, "Open ›", W - 16, yy + ih / 2, 2, 0, L->ink);
-			hit(c, 16, yy, W - 32, ih, A_SET_ACCOUNTS, 0, 0);
-		}
-		yy += ih;
+	int max = 3 * c->s->ncal + 16;
+	struct srow *r = calloc(max, sizeof *r);
+	double *hgt = calloc(max, sizeof *hgt), *hh = calloc(max, sizeof *hh), *ry = calloc(max, sizeof *ry);
+	int *page = calloc(max, sizeof *page), *colm = calloc(max, sizeof *colm);
+	if (!r || !hgt || !hh || !ry || !page || !colm) {
+		free(r), free(hgt), free(hh), free(ry), free(page), free(colm);
+		return;
 	}
-	for (size_t i = 0; i < sizeof it / sizeof *it; i++) {
-		if (it[i].head) {
+	int n = settings_rows(c, r, max);
+	/* turned: two columns; the rows flow down each, a group's head kept with its first row;
+	 * what doesn't fit goes to the next page (FR-004: ‹ and › beside Close) */
+	bool land = W > v->H;
+	int ncol = land ? 2 : 1;
+	double gap = 28, cw = (W - 32 - gap * (ncol - 1)) / ncol;
+	for (int i = 0; i < n; i++) {
+		struct srow *x = &r[i];
+		double kh = 0, h1, h2 = 0;
+		if (x->head && *x->head)
+			ui_text_w(&c->g, &kf, x->head, &kh), kh += 10 + 2;
+		if (x->cap)
+			kh += ui_text_wrap(&mg, &cf, x->cap, 0, 0, cw, 1, 1.2, L->soft) + 8;
+		double ox = x->rad >= 0 ? 32 : 0, ew = (x->end ? tw(c, &ef, x->end) + 12 : 0) + (x->eg ? tw(c, &x->egf, x->eg) + 12 : 0);
+		double tw_ = cw - ox - (x->tog >= 0 ? 52 : 0) - ew;
+		ui_text_w(&c->g, &tf, x->t, &h1);
+		if (*x->sub)
+			h2 = 2 + ui_text_wrap(&mg, &sf, x->sub, 0, 0, tw_, 2, 0, L->soft);
+		double ih = fmax(x->rad >= 0 && !*x->sub ? 40 : 48, 6 + h1 + h2 + 6);
+		if (x->why)
+			ih += ui_text_wrap(&mg, &wf, x->why, 0, 0, cw - ox - 26, 2, 1.35, L->ink) + 8;
+		hh[i] = kh, hgt[i] = ih;
+	}
+	/* the pages: where each row goes */
+	int pg = 0, cl = 0;
+	double yy = top;
+	for (int i = 0; i < n; i++) {
+		if (yy + hh[i] + hgt[i] > bottom && yy > top) {
+			if (++cl >= ncol)
+				cl = 0, pg++;
+			yy = top;
+		}
+		page[i] = pg, colm[i] = cl, ry[i] = yy;
+		yy += hh[i] + hgt[i];
+	}
+	v->set_pages = pg + 1;
+	if (v->set_page >= v->set_pages)
+		v->set_page = v->set_pages - 1;
+	if (v->set_page < 0)
+		v->set_page = 0;
+	UiFont h2c = h2;
+	double tmax = bx - 16 - 16;
+	if (v->set_pages > 1) { /* the pager: ‹ n / m › */
+		char t[16];
+		snprintf(t, sizeof t, "%d / %d", v->set_page + 1, v->set_pages);
+		double x = bx - 12 - 40;
+		box(c, x, y + 14, 40, 40, L->ui_r, L->edge, v->set_page + 1 < v->set_pages ? L->ink : L->soft, L->paper);
+		tc(c, &bf, "›", x + 20, y + 34, 1, 0, v->set_page + 1 < v->set_pages ? L->ink : L->soft);
+		if (v->set_page + 1 < v->set_pages)
+			hit(c, x, y + 14, 40, 40, A_SET_PAGE, 1, 0);
+		double pw = tw(c, &pf, t);
+		x -= 8 + pw;
+		tc(c, &pf, t, x, y + 34, 0, 0, L->soft);
+		x -= 8 + 40;
+		box(c, x, y + 14, 40, 40, L->ui_r, L->edge, v->set_page > 0 ? L->ink : L->soft, L->paper);
+		tc(c, &bf, "‹", x + 20, y + 34, 1, 0, v->set_page > 0 ? L->ink : L->soft);
+		if (v->set_page > 0)
+			hit(c, x, y + 14, 40, 40, A_SET_PAGE, -1, 0);
+		tmax = x - 16 - 16;
+	}
+	tc(c, &h2c, TITLE[sheet], 16, y + 14 + 20, 0, tmax, L->ink);
+	for (int i = 0; i < n; i++) {
+		if (page[i] != v->set_page)
+			continue;
+		struct srow *x = &r[i];
+		double x0 = 16 + colm[i] * (cw + gap), yy0 = ry[i];
+		if (x->head && *x->head) {
 			double kh;
-			ui_text_w(&c->g, &kf, it[i].head, &kh);
+			ui_text_w(&c->g, &kf, x->head, &kh);
 			if (c->paint)
-				ui_text(&c->g, &kf, it[i].head, 16, yy + 10, 0, W - 32, L->ink, &kh);
-			yy += 10 + kh + 2;
-		} else
-			rule(c, 16, yy, W - 32);
-		double h1, h2, ew = *it[i].end ? tw(c, &ef, it[i].end) + 12 : 0;
-		double tw_ = W - 32 - (it[i].tog ? 52 : 0) - ew;
-		ui_text_w(&c->g, &tf, it[i].t, &h1);
-		UiGc mg = c->g;
-		mg.paint = 0;
-		h2 = ui_text_wrap(&mg, &sf, it[i].sub, 0, 0, tw_, 2, 0, L->soft);
-		double ih = fmax(48, 6 + h1 + 2 + h2 + 6), ty = yy + (ih - h1 - 2 - h2) / 2;
+				ui_text(&c->g, &kf, x->head, x0, yy0 + 10, 0, cw, L->ink, &kh);
+			yy0 += 10 + kh + 2;
+		} else if (i && page[i - 1] == page[i] && colm[i - 1] == colm[i])
+			rule(c, x0, yy0, cw);
+		if (x->cap) {
+			double ch = ui_text_wrap(&mg, &cf, x->cap, 0, 0, cw - 32, 1, 1.2, L->soft);
+			ui_text_wrap(&c->g, &cf, x->cap, x0 + 32, yy0 + 6, cw - 32, 1, 1.2, L->soft);
+			yy0 += ch + 8;
+		}
+		double ox = x->rad >= 0 ? 32 : 0, egw = x->eg ? tw(c, &x->egf, x->eg) : 0,
+		       ew = (x->end ? tw(c, &ef, x->end) + 12 : 0) + (x->eg ? egw + 12 : 0);
+		double tw_ = cw - ox - (x->tog >= 0 ? 52 : 0) - ew, h1, h2 = 0;
+		ui_text_w(&c->g, &tf, x->t, &h1);
+		if (*x->sub)
+			h2 = 2 + ui_text_wrap(&mg, &sf, x->sub, 0, 0, tw_, 2, 0, L->soft);
+		double wh = x->why ? ui_text_wrap(&mg, &wf, x->why, 0, 0, cw - ox - 26, 2, 1.35, L->ink) + 8 : 0;
+		double ih = hgt[i] - wh, ty = yy0 + (ih - h1 - h2) / 2, cy = yy0 + ih / 2;
+		ui_col tc_ = x->soft ? L->soft : L->ink;
+		if (x->rad >= 0)
+			radio(c, x0 + 10, cy, x->rad);
 		if (c->paint) {
-			ui_text(&c->g, &tf, it[i].t, 16, ty, 0, tw_, L->ink, &h1);
-			if (it[i].tog == 1 && c->s->neaten) {
+			ui_text(&c->g, &tf, x->t, x0 + ox, ty, 0, tw_, tc_, &h1);
+			if (x->strength && c->s->neaten) {
 				/* the strength (.pl-str): the row's last word, in ink, dotted beneath */
 				const char *sw = strength_name(c->s->strength);
-				double hs, ww = ui_text_w(&c->g, &sf, sw, &hs), all = ui_text_w(&c->g, &sf, it[i].sub, &hs);
-				double sx = 16 + all - ww, sy = ty + h1 + 2;
-				char pre[96];
-				snprintf(pre, sizeof pre, "%.*s", (int)(strlen(it[i].sub) - strlen(sw)), it[i].sub);
-				ui_text(&c->g, &sf, pre, 16, sy, 0, 0, L->soft, &hs);
+				double hs, ww = ui_text_w(&c->g, &sf, sw, &hs), all = ui_text_w(&c->g, &sf, x->sub, &hs);
+				double sx = x0 + all - ww, sy = ty + h1 + 2;
+				char pre[160];
+				snprintf(pre, sizeof pre, "%.*s", (int)(strlen(x->sub) - strlen(sw)), x->sub);
+				ui_text(&c->g, &sf, pre, x0, sy, 0, 0, L->soft, &hs);
 				ui_text(&c->g, &sf, sw, sx, sy, 0, 0, L->ink, &hs);
 				lk_rule(c->cr, sx, sy + hs, ww, 1, L->ink, 2);
-			} else
-				ui_text_wrap(&c->g, &sf, it[i].sub, 16, ty + h1 + 2, tw_, 2, 0, L->soft);
+			} else if (*x->sub)
+				ui_text_wrap(&c->g, &sf, x->sub, x0 + ox, ty + h1 + 2, tw_, 2, 0, L->soft);
 		}
-		if (it[i].tog) {
-			tog(c, W - 16 - 40, yy + ih / 2, it[i].tog == 1 ? c->s->neaten : c->s->autograph);
-			hit(c, W - 16 - 56, yy, 56, ih, it[i].a, 0, 0);
-			if (it[i].tog == 1) /* the row's text: the strength, Light, Medium, Strong */
-				hit(c, 16, yy, W - 32 - 56, ih, A_SET_STRENGTH, 0, 0);
+		double rx = x0 + cw;
+		if (x->tog >= 0) {
+			tog(c, rx - 40, cy, x->tog == 1);
+			hit(c, rx - 56, yy0, 56, ih, x->ta, x->arg, 0);
+			rx -= 52;
 		}
-		if (*it[i].end)
-			tc(c, &ef, it[i].end, W - 16, yy + ih / 2, 2, 0, L->soft);
-		yy += ih;
+		if (x->end) {
+			tc(c, &ef, x->end, rx, cy, 2, 0, x->a != A_NONE && x->a != A_SET_SHEET ? L->ink : L->soft);
+			rx -= tw(c, &ef, x->end) + 12;
+		}
+		if (x->eg)
+			tc(c, &x->egf, x->eg, rx, cy, 2, 0, x->egc);
+		if (x->why) {
+			double wy = yy0 + ih - 2;
+			icon(c, IC_INFO, x0 + ox + 9, wy + 10, 18, L->ink);
+			ui_text_wrap(&c->g, &wf, x->why, x0 + ox + 26, wy, cw - ox - 26, 2, 1.35, L->ink);
+		}
+		if (x->a != A_NONE)
+			hit(c, x0, yy0, cw - (x->tog >= 0 ? 56 : 0), ih, x->a, x->arg, x->id);
 	}
+	free(r), free(hgt), free(hh), free(ry), free(page), free(colm);
 	hit(c, 0, y, W, sh, A_NONE, 0, 0); /* the sheet takes its taps: after its own targets */
 }
 

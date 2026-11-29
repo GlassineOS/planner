@@ -188,6 +188,8 @@ renders: $(O)/render
 install: all
 	install -Dm755 $(O)/glassine-planner $(DESTDIR)$(PREFIX)/bin/glassine-planner
 	install -Dm644 data/glassine-planner.desktop $(DESTDIR)$(PREFIX)/share/applications/glassine-planner.desktop
+	for f in PatrickHand-Regular.ttf PatrickHand-OFL.txt Itim-Regular.ttf Itim-OFL.txt NOTICE.md; do \
+		install -Dm644 data/fonts/$$f $(DESTDIR)$(PREFIX)/share/fonts/glassine-planner/$$f || exit 1; done
 
 clean:
 	rm -rf $(O)

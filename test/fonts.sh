@@ -3,8 +3,9 @@
 # The voices' text fonts for the renders, in out/fonts (fetched once, pinned like
 # GlassineOS/shell's fonts/fetch-fonts.sh), and a fontconfig file that adds them to
 # the system's: prints its path. White = IBM Plex Sans/Mono, Editorial = Source
-# Serif 4, Stationery = EB Garamond (Alpine's font-eb-garamond). Offline: the
-# renders use fallback fonts, and this says so on stderr.
+# Serif 4, Stationery = EB Garamond (Alpine's font-eb-garamond); and the planner's
+# own handwriting fonts for outside words (data/fonts). Offline: the renders use
+# fallback fonts, and this says so on stderr.
 set -eu
 O=$(cd "$(dirname "$0")/.." && pwd)/out
 F=$O/fonts
@@ -31,6 +32,7 @@ cat > "$O/fonts.conf" <<CONF
 <fontconfig>
   <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
   <dir>$F</dir>
+  <dir>$(cd "$(dirname "$0")/.." && pwd)/data/fonts</dir>
   <cachedir>$O/fontcache</cachedir>
 </fontconfig>
 CONF
