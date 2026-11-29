@@ -466,9 +466,21 @@ static void outside_words(struct ctx *c, const struct field *f, double ox, doubl
 	}
 }
 
-/* An outside field as it arrived has its text and no layout: its words laid out here, typed on
- * the field's first line (set words without ink or outline, so the extent and the region's
- * places follow them); the region's own layout replaces this one when it has read the text */
+/* An outside field's words are laid out here, typed on the field's first line in the face's
+ * own spacing (set words without ink or outline, so the extent and the region's places follow
+ * them): as it arrived (no layout), and whenever a layout put them elsewhere (an earlier one
+ * kept with the entry, a region's) while the field has no ink: words from elsewhere never move
+ * (spec 002 FR-010). A field with the person's ink keeps its layout */
+static bool outside_only(const struct field *f)
+{
+	if (f->ns)
+		return false;
+	for (int i = 0; i < f->nw; i++)
+		if (f->w[i].nks || !field_outside(f, f->w[i].start, f->w[i].len))
+			return false;
+	return true;
+}
+
 static void outside_layout(struct ctx *c)
 {
 	struct store *s = c->s;
@@ -476,7 +488,7 @@ static void outside_layout(struct ctx *c)
 	for (int i = 0; i < s->n + s->nph; i++) /* the entries and the occurrences shown */
 		for (int sub = 0; sub < EF_N; sub++) {
 			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
-			if (!f || !f->nout || f->nw || f->ns || !f->value)
+			if (!f || !f->nout || !f->value || !outside_only(f))
 				continue;
 			struct pl_word w[MAXE];
 			int n = 0;
@@ -491,7 +503,13 @@ static void outside_layout(struct ctx *c)
 							   .box = { (float)x, (float)TYPED_TOP, (float)ww, (float)h } };
 				x += ww + TYPED_GAP;
 			}
-			if (n)
+			bool same = n == f->nw;
+			for (int j = 0; same && j < n; j++) { /* (a face measured a little otherwise: kept) */
+				const struct pl_word *a = &f->w[j];
+				same = a->start == w[j].start && a->len == w[j].len && fabsf(a->box[1] - w[j].box[1]) < 1 &&
+				       fabsf(a->box[0] - w[j].box[0]) < 2 + 0.05f * w[j].box[0];
+			}
+			if (n && !same)
 				field_set_words(f, w, n);
 		}
 }
