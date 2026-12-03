@@ -533,6 +533,15 @@ int main(int argc, char **argv)
 	free(got);
 	CHECK(pump(no_title, "planning call"));
 
+	/* each object's text is the store's byte for byte */
+	for (int i = 0; i < S.norig; i++) {
+		if (!S.orig[i].item[0])
+			continue;
+		char *there = peer("get '%s'", S.orig[i].item, NULL);
+		CHECK_STR(S.orig[i].text ? S.orig[i].text : "", there ? there : "");
+		free(there);
+	}
+
 	/* planner.ics as it was; the outbox empty */
 	char *now = file(ics);
 	CHECK(now && !strcmp(now, OLD));

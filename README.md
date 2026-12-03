@@ -50,7 +50,10 @@ and fold the person didn't change stays byte for byte, and only what they change
 the planner's `X-GLASSINE-*`, `DTSTAMP`, and `LAST-MODIFIED` and (no `ORGANIZER`, its times
 changed) `SEQUENCE` when it has them. An object another app changed meanwhile gets the same
 change put into its new text. The text a change was made to is kept with it, in the outbox and
-beside the journal (`pim.orig.<pid>.*`), so this holds over a restart too. An event deleted elsewhere while its page is open stays on the
+beside the journal (`pim.orig.<pid>.*`), so this holds over a restart too. At the start the objects as they were last read are shown from `pim.cache` (0600; each object's
+href, etag and text, with a checksum; none of it when it isn't whole, and none of a calendar that
+isn't listed or is another account's now), then those whose etag differs are read. The cache is
+never a reason to send anything. An event deleted elsewhere while its page is open stays on the
 page with Keep it and Close. `planner.ics` is neither read nor written then. Where new entries
 of each kind go is picked in the planner's settings and written as the store's default
 (`SetDefault`).

@@ -130,6 +130,7 @@ struct pl_cal {
 	char where[96];
 	uint8_t kinds;
 	bool ro, local, hidden;
+	char account[64]; /* its account's id ("": on this device) */
 };
 
 struct entry {
@@ -291,6 +292,12 @@ struct store {
 	char hold[PL_HREF];
 	struct pl_orig *orig;
 	int norig;
+	/* what of the journals was replayed over the cached entries, before the store was read
+	 * (store_pim_replay_early) */
+	struct pl_del *early;
+	int nearly;
+	char (*earlyj)[64];
+	int nearlyj;
 	bool origkept; /* some of its pim.orig files may be there */
 	char (*hide)[PL_HREF];
 	int nhide;
@@ -315,6 +322,8 @@ char *store_item_body(struct store *s, const char *uid, const char *item, bool s
 void store_item_sent(struct store *s, const char *item, const char *text);
 /* item's text as the store has it; NULL none */
 const char *store_orig(const struct store *s, const char *item);
+/* item is deleted: its text is nothing to write into any more */
+void store_orig_drop(struct store *s, const char *item);
 /* another app changed item meanwhile: what is changed here goes into text now */
 void store_orig_text(struct store *s, const char *item, const char *text);
 /* entries' object item ("": uid's) is another one now */
@@ -327,6 +336,9 @@ void store_drop_item(struct store *s, const char *href);
 /* the journals of instances that ended before saving, over what the store holds now (after
  * the first reading of the person's store); true: there were some, a save is due */
 bool store_pim_replay(struct store *s);
+/* the same for what the store held when it was last read (its entries cached), before the first
+ * reading: the changes to those; the rest waits for store_pim_replay */
+void store_pim_replay_early(struct store *s);
 void store_free(struct store *s);
 struct entry *store_add(struct store *s, enum ekind k, struct period per);
 struct entry *store_get(struct store *s, uint32_t id);
