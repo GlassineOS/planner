@@ -44,9 +44,13 @@ read and written over the store's local CalDAV server (`GetAccess`), with the ca
 the changes other apps make (`Changed`, `CollectionsChanged`, `DefaultsChanged`) from the bus;
 what arrives while the pen writes waits for its pause. A change is journalled at once
 (`pim.journal.<pid>`), handed to the store after the idle time and kept in `pim-outbox/` until
-the store has it, so an instance that ends or a store that doesn't answer loses nothing; a
-change made here to an object another app changed meanwhile is the later one and is written
-over it whole (pim spec 001). An event deleted elsewhere while its page is open stays on the
+the store has it, so an instance that ends or a store that doesn't answer loses nothing. A change
+is put into the object's own text (`src/ics.c`): every property, parameter, component, time zone
+and fold the person didn't change stays byte for byte, and only what they changed differs, with
+the planner's `X-GLASSINE-*`, `DTSTAMP`, and `LAST-MODIFIED` and (no `ORGANIZER`, its times
+changed) `SEQUENCE` when it has them. An object another app changed meanwhile gets the same
+change put into its new text. The text a change was made to is kept with it, in the outbox and
+beside the journal (`pim.orig.<pid>.*`), so this holds over a restart too. An event deleted elsewhere while its page is open stays on the
 page with Keep it and Close. `planner.ics` is neither read nor written then. Where new entries
 of each kind go is picked in the planner's settings and written as the store's default
 (`SetDefault`).

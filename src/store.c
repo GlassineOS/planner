@@ -18,6 +18,7 @@
 
 #include "rrule.h"
 #include "store.h"
+#include "ics.h"
 #include "tz.h"
 
 struct tzc {
@@ -529,6 +530,9 @@ void store_free(struct store *s)
 	free(s->ph);
 	free(s->cals);
 	free(s->hide);
+	for (int i = 0; i < s->norig; i++)
+		free(s->orig[i].text), free(s->orig[i].base), free(s->orig[i].next);
+	free(s->orig);
 	for (int i = 0; i < s->ntzc; i++)
 		tz_free(s->tzc[i].own);
 	free(s->tzc);
@@ -679,6 +683,9 @@ bool store_cal_move(struct store *s, uint32_t id, const char *href)
 	char uid[PL_UID], from[PL_HREF];
 	snprintf(uid, sizeof uid, "%s", m->uid);
 	snprintf(from, sizeof from, "%s", m->cal);
+	for (int i = 0; i < s->n; i++) /* its object's text goes along */
+		if (!strcmp(s->e[i]->uid, uid) && !strcmp(s->e[i]->cal, from) && s->e[i]->item[0])
+			store_orig_move(s, uid, s->e[i]->item, "");
 	for (int i = 0; i < s->n; i++)
 		if (!strcmp(s->e[i]->uid, uid) && !strcmp(s->e[i]->cal, from))
 			snprintf(s->e[i]->cal, sizeof s->e[i]->cal, "%s", href), s->e[i]->item[0] = 0; /* an object there */
@@ -1266,16 +1273,82 @@ static const char *kept(const struct entry *x, int g)
 	}
 }
 
-/* an event's alarms past the one its Remind was read from */
-static const char *alarms_more(const struct entry *x)
+/* the alarm an event's Remind was read from (the first with a relative trigger, as the parser
+ * takes it): its lines in the alarms as they came, *end past it; NULL none */
+static const char *alarm_read(const struct entry *x, const char **end)
 {
 	const struct keep *k = x->keep;
-	const char *g = k ? k->g[K_ALARM] : NULL;
-	if (!g || k->remind < 0)
-		return g;
-	const char *e = strstr(g, "END:VALARM");
-	e = e ? strchr(e, '\n') : NULL;
-	return e ? e + 1 : NULL;
+	const char *from = NULL, *got = NULL;
+	int depth = 0;
+	if (!k || !k->g[K_ALARM] || k->remind < 0)
+		return NULL;
+	for (const char *p = k->g[K_ALARM]; *p;) {
+		const char *nl = strchr(p, '\n');
+		const char *nx = nl ? nl + 1 : p + strlen(p);
+		if (!strncasecmp(p, "BEGIN:", 6) && !depth++)
+			from = p;
+		else if (!strncasecmp(p, "TRIGGER", 7) && depth == 1 && !got && strchr(":;", p[7])) {
+			const char *v = strchr(p, ':');
+			bool q = false;
+			for (v = p; v < nx && (q || *v != ':'); v++)
+				if (*v == '"')
+					q = !q;
+			v += v < nx;
+			v += *v == '-' || *v == '+';
+			if (*v == 'P')
+				got = from;
+		} else if (!strncasecmp(p, "END:", 4) && !--depth && got == from && got) {
+			*end = nx;
+			return got;
+		}
+		p = nx;
+	}
+	return NULL;
+}
+
+/* a reminder's trigger, minutes before the start */
+static void trigger(char *v, size_t n, int m)
+{
+	if (m == 0)
+		snprintf(v, n, "PT0S");
+	else if (m % 1440 == 0)
+		snprintf(v, n, "-P%dD", m / 1440);
+	else if (m % 60 == 0)
+		snprintf(v, n, "-PT%dH", m / 60);
+	else
+		snprintf(v, n, "-PT%dM", m);
+}
+
+/* the alarms with the one Remind was read from changed to it (its trigger, its other lines as
+ * they came), or taken out; the others as they came (FR-011) */
+static void alarms_out(struct buf *b, const struct entry *x)
+{
+	const char *g = x->keep ? x->keep->g[K_ALARM] : NULL, *e = NULL;
+	const char *a = alarm_read(x, &e);
+	char v[64];
+	if (!a) {
+		if (x->remind >= 0) {
+			line(b, "BEGIN", "VALARM");
+			line(b, "ACTION", "DISPLAY");
+			line(b, "DESCRIPTION", "Reminder");
+			trigger(v, sizeof v, x->remind);
+			line(b, "TRIGGER", v);
+			line(b, "END", "VALARM");
+		}
+		lines_out(b, g);
+		return;
+	}
+	for (const char *p = g; *p;) {
+		const char *nl = strchr(p, '\n');
+		const char *nx = nl ? nl + 1 : p + strlen(p);
+		bool in = p >= a && p < e;
+		if (in && x->remind >= 0 && !strncasecmp(p, "TRIGGER", 7) && strchr(":;", p[7])) {
+			trigger(v, sizeof v, x->remind);
+			line(b, "TRIGGER", v);
+		} else if (!in || x->remind >= 0)
+			fold(b, p, (size_t)((nl ? nl : nx) - p));
+		p = nx;
+	}
 }
 
 static int count_lines(const char *t, const char *name)
@@ -1328,10 +1401,12 @@ void store_also(const struct entry *x, char *o, size_t n)
 	}
 	free(own);
 	/* the ones besides its Remind, as they are written */
-	const char *more = x->kind != E_EVENT ? k->g[K_ALARM] : kept(x, K_ALARM) ? kept(x, K_ALARM) : alarms_more(x);
-	int al = more ? count_lines(more, "BEGIN") : 0;
-	if (more && more == k->g[K_ALARM] && k->remind >= 0 && x->kind == E_EVENT)
-		al--; /* the first is its Remind */
+	const char *e;
+	int al = 0;
+	for (const char *q = k->g[K_ALARM]; q && (q = strcasestr(q, "BEGIN:VALARM")); q++)
+		al++;
+	if (x->kind == E_EVENT && alarm_read(x, &e))
+		al--;
 	if (al > 0)
 		snprintf(o + strlen(o), n - strlen(o), "%s%d more reminder%s", *o ? " · " : "", al, al > 1 ? "s" : "");
 	if (x->kind == E_EVENT && k->g[K_STATUS] && !strstr(k->g[K_STATUS], "CANCELLED"))
@@ -1752,6 +1827,65 @@ static void key_line(struct store *s, struct buf *b, const struct entry *m, cons
 	line(b, n, v);
 }
 
+static long long value_key(struct store *s, const struct entry *m, int k, long long w, const char *tz);
+static bool param_get(const char *ps, const char *key, char *out, size_t n);
+static char *value_at(char *l);
+
+/* a series' EXDATEs and RDATEs after a change: each line that came as it came, without the
+ * dates that went (one all of whose dates went goes), then those that came new */
+static void dates_out(struct store *s, struct buf *b, const struct entry *x)
+{
+	const long long *keys[2] = { x->exd, x->rdt };
+	const int nk[2] = { x->nexd, x->nrdt };
+	static const char *const NAME[2] = { "EXDATE", "RDATE" };
+	for (int r = 0; r < 2; r++) {
+		bool *put = calloc(nk[r] + 1, 1);
+		for (const char *p = x->keep ? x->keep->g[K_EXR] : NULL; put && p && *p;) {
+			size_t n = strcspn(p, "\n");
+			char *l = strndup(p, n);
+			p += n + (p[n] == '\n');
+			char *v = l ? value_at(l) : NULL;
+			if (!v || strncasecmp(l, NAME[r], strlen(NAME[r]))) {
+				free(l);
+				continue;
+			}
+			*v++ = 0;
+			const char *semi = strchr(l, ';');
+			char tz[128] = "", vt[16] = "";
+			param_get(semi ? semi + 1 : "", "TZID", tz, sizeof tz);
+			param_get(semi ? semi + 1 : "", "VALUE", vt, sizeof vt);
+			struct buf o = { 0 };
+			bput(&o, l, strlen(l));
+			bool any = false;
+			for (const char *q = v; *q;) {
+				size_t m = strcspn(q, ",");
+				char one[64];
+				snprintf(one, sizeof one, "%.*s", (int)(m < 63 ? m : 63), q);
+				long long w;
+				int k = tz_parse_value(one, &w);
+				bool here = k < 0; /* one the planner can't read: as it came */
+				long long key = k < 0 ? 0 : value_key(s, x, k > 0 && !strcasecmp(vt, "DATE") ? 0 : k, w, tz);
+				for (int i = 0; k >= 0 && i < nk[r]; i++)
+					if (keys[r][i] == key)
+						here = put[i] = true;
+				if (here) {
+					bput(&o, any ? "," : ":", 1);
+					bput(&o, q, m);
+					any = true;
+				}
+				q += m + (q[m] == ',');
+			}
+			if (any)
+				fold(b, o.p, o.n);
+			free(o.p), free(l);
+		}
+		for (int i = 0; put && i < nk[r]; i++)
+			if (!put[i])
+				key_line(s, b, x, NAME[r], keys[r][i]);
+		free(put);
+	}
+}
+
 /* a series' rule and dates, an exception's RECURRENCE-ID: as they came while unchanged */
 static void series_ics(struct store *s, struct buf *b, const struct entry *x)
 {
@@ -1770,12 +1904,34 @@ static void series_ics(struct store *s, struct buf *b, const struct entry *x)
 		line(b, "RRULE", x->rule);
 	if (kept(x, K_EXR))
 		lines_out(b, kept(x, K_EXR));
-	else {
-		for (int i = 0; i < x->nexd; i++)
-			key_line(s, b, x, "EXDATE", x->exd[i]);
-		for (int i = 0; i < x->nrdt; i++)
-			key_line(s, b, x, "RDATE", x->rdt[i]);
+	else
+		dates_out(s, b, x);
+}
+
+/* ls's lines of property name, as they came; returns whether there are any */
+static bool lines_named(struct buf *b, const char *ls, const char *name)
+{
+	bool any = false;
+	size_t k = strlen(name);
+	for (const char *p = ls; p && *p;) {
+		size_t n = strcspn(p, "\n");
+		if (!strncasecmp(p, name, k) && strchr(":;", p[k])) {
+			any = true;
+			if (b)
+				fold(b, p, n);
+		}
+		p += n + (p[n] == '\n');
 	}
+	return any;
+}
+
+/* an event made elsewhere with no DTEND, only moved: it gets none */
+static bool same_length(const struct entry *x)
+{
+	const struct keep *k = x->keep;
+	if (!k || !k->g[K_DT] || x->kind != E_EVENT || x->allday != k->allday || lines_named(NULL, k->g[K_DT], "DTEND"))
+		return false;
+	return x->allday ? x->end - x->start == k->end - k->start : x->u1 - x->u0 == k->u1 - k->u0;
 }
 
 static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
@@ -1808,11 +1964,15 @@ static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 			fmt_date(v, sizeof v, x->per.start);
 			line(b, "DTSTART;VALUE=DATE", v);
 			fmt_date(w, sizeof w, x->per.start + (x->end > x->start ? x->end : 1));
-			line(b, "DTEND;VALUE=DATE", w);
+			if (!same_length(x))
+				line(b, "DTEND;VALUE=DATE", w);
 		} else {
 			dt_line(s, b, x, "DTSTART", x->u0);
-			dt_line(s, b, x, "DTEND", x->u1);
+			if (!same_length(x))
+				dt_line(s, b, x, "DTEND", x->u1);
 		}
+		if (!dt && same_length(x)) /* moved, as long as before: its DURATION as it came */
+			lines_named(b, x->keep->g[K_DT], "DURATION");
 	} else if (x->kind != E_HABIT) {
 		if (dt)
 			lines_out(b, dt);
@@ -1839,6 +1999,7 @@ static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 				}
 				line(b, nm, v);
 			}
+			lines_named(b, x->keep->g[K_DT], "DURATION");
 		} else {
 			fmt_date(v, sizeof v, x->per.start);
 			line(b, "DTSTART;VALUE=DATE", v);
@@ -1883,23 +2044,8 @@ static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 		}
 		if (kept(x, K_ALARM))
 			lines_out(b, kept(x, K_ALARM));
-		else if (x->remind >= 0) {
-			line(b, "BEGIN", "VALARM");
-			line(b, "ACTION", "DISPLAY");
-			line(b, "DESCRIPTION", "Reminder");
-			if (x->remind == 0)
-				snprintf(v, sizeof v, "PT0S");
-			else if (x->remind % 1440 == 0)
-				snprintf(v, sizeof v, "-P%dD", x->remind / 1440);
-			else if (x->remind % 60 == 0)
-				snprintf(v, sizeof v, "-PT%dH", x->remind / 60);
-			else
-				snprintf(v, sizeof v, "-PT%dM", x->remind);
-			line(b, "TRIGGER", v);
-			line(b, "END", "VALARM");
-		}
-		if (!kept(x, K_ALARM))
-			lines_out(b, alarms_more(x)); /* the others, as they came (FR-011) */
+		else
+			alarms_out(b, x);
 	} else if (kept(x, K_ALARM))
 		lines_out(b, kept(x, K_ALARM));
 	series_ics(s, b, x);
@@ -3105,6 +3251,25 @@ static void rid_resolve(struct store *s, struct entry *x)
 	}
 }
 
+/* where a content line's value starts: the first ':' outside quotes; NULL none */
+static char *value_at(char *l)
+{
+	bool q = false;
+	for (; *l; l++)
+		if (*l == '"')
+			q = !q;
+		else if (*l == ':' && !q)
+			return l;
+	return NULL;
+}
+
+static void up_case(char *t)
+{
+	for (; *t; t++)
+		if (*t >= 'a' && *t <= 'z')
+			*t -= 'a' - 'A';
+}
+
 bool store_parse_ics(struct store *s, const char *text)
 {
 	/* unfold */
@@ -3146,20 +3311,24 @@ bool store_parse_ics(struct store *s, const char *text)
 	int npd = 0;
 	memset(&P0, 0, sizeof P0);
 	bool alarm = false; /* inside an event's VALARM */
+	int adepth = 0;	    /* in a component inside it (a VLOCATION) */
 	bool planner = false; /* the entry has the planner's data (else it came from elsewhere) */
 	int depth = 0;        /* inside a component of the entry the planner doesn't model */
 	char *zone = NULL;    /* a VTIMEZONE's lines, while it is read */
 	for (char *l = strtok(u.p, "\n"); l; l = strtok(NULL, "\n")) {
-		char *c = strchr(l, ':');
+		char *c = value_at(l);
 		if (!c)
 			continue;
 		/* the line as it came, for what the planner keeps of it */
-		char *raw = (x || zone || !strncmp(l, "BEGIN:VTIMEZONE", 15)) ? strdup(l) : NULL;
+		char *raw = (x || zone || !strncasecmp(l, "BEGIN:VTIMEZONE", 15)) ? strdup(l) : NULL;
 		*c = 0;
 		char *name = l, *val = c + 1, *semi = strchr(name, ';');
 		if (semi)
 			*semi = 0;
 		const char *params = semi ? semi + 1 : "";
+		up_case(name); /* names in any case (RFC 5545 2) */
+		if (!strcmp(name, "BEGIN") || !strcmp(name, "END"))
+			up_case(val);
 		if (!x && (zone || (!strcmp(name, "BEGIN") && !strcmp(val, "VTIMEZONE")))) {
 			/* a time zone of the file: kept whole, for the entries that name it */
 			if (raw)
@@ -3209,20 +3378,25 @@ bool store_parse_ics(struct store *s, const char *text)
 				depth--;
 			goto keep;
 		}
-		if (!strcmp(name, "BEGIN") && strcmp(val, "VALARM")) {
+		if (!alarm && !strcmp(name, "BEGIN") && strcmp(val, "VALARM")) {
 			depth = 1;
 			goto keep;
 		}
-		if (!strcmp(name, "BEGIN") && !strcmp(val, "VALARM")) {
+		if (!alarm && !strcmp(name, "BEGIN") && !strcmp(val, "VALARM")) {
 			alarm = true;
+			adepth = 0;
 			to = K ? &K->g[K_ALARM] : NULL;
 			goto keep;
 		}
 		if (alarm) { /* its reminder: minutes before the start */
 			to = K ? &K->g[K_ALARM] : NULL;
-			if (!strcmp(name, "END"))
+			if (!strcmp(name, "BEGIN"))
+				adepth++;
+			else if (!strcmp(name, "END") && adepth)
+				adepth--;
+			else if (!strcmp(name, "END"))
 				alarm = false;
-			else if (!strcmp(name, "TRIGGER")) {
+			else if (!strcmp(name, "TRIGGER") && !adepth) {
 				const char *t = val;
 				bool before = *t == '-';
 				t += *t == '-' || *t == '+';
@@ -3799,6 +3973,8 @@ static int journals(struct store *s, struct journal **out)
 }
 
 static bool pim_save(struct store *s);
+static struct pl_orig *orig_find(const struct store *s, const char *uid, const char *item);
+static bool orig_keep(struct store *s, struct pl_orig *o);
 
 bool store_save(struct store *s)
 {
@@ -3901,6 +4077,8 @@ bool store_note(struct store *s, uint32_t id)
 	if (x->kind == E_MARK)
 		return store_save(s);
 	mkdirs(s->dir);
+	if (s->pim && x->uid[0]) /* what the change is made to, before the change is noted */
+		orig_keep(s, orig_find(s, x->uid, x->item));
 	struct buf b = { 0 };
 	ev_sync(s, x);
 	rule_sync(x);
@@ -4176,7 +4354,21 @@ static void marks_link(struct store *s)
 	}
 }
 
-char *store_item_ics(struct store *s, const char *uid, const char *item)
+/* one component's lines with its entry's tag after its BEGIN */
+static void tag_put(struct buf *b, const char *t, uint32_t id)
+{
+	const char *e = t ? strchr(t, '\n') : NULL;
+	if (!e)
+		return;
+	char v[16];
+	snprintf(v, sizeof v, "%u", id);
+	bput(b, t, (size_t)(e + 1 - t));
+	line(b, ICS_TAG, v);
+	bput(b, e + 1, strlen(e + 1));
+}
+
+/* tags: each component names its entry (ICS_TAG), so a rendering is matched with a later one */
+static char *item_render(struct store *s, const char *uid, const char *item, bool tags)
 {
 	ph_keep_changed(s);
 	struct buf body = { 0 };
@@ -4192,7 +4384,11 @@ char *store_item_ics(struct store *s, const char *uid, const char *item)
 			rule_sync(x);
 			zones_needed(s, x);
 			if (x->kind != E_MARK) {
-				entry_ics(s, &body, x);
+				struct buf t = { 0 };
+				entry_ics(s, tags ? &t : &body, x);
+				if (tags)
+					tag_put(&body, t.p, x->id);
+				free(t.p);
 				continue;
 			}
 			struct entry y = *x;
@@ -4202,13 +4398,18 @@ char *store_item_ics(struct store *s, const char *uid, const char *item)
 			entry_ics(s, &t, &y);
 			const char *hu = h ? h->uid : x->rel; /* its habit not read (yet): as it came */
 			char *end = hu && *hu && t.p ? strstr(t.p, "END:VJOURNAL") : NULL;
+			struct buf m = { 0 };
 			if (end) { /* the mark names its habit by uid */
-				bput(&body, t.p, end - t.p);
-				line(&body, "RELATED-TO", hu);
-				bput(&body, end, strlen(end));
+				bput(&m, t.p, end - t.p);
+				line(&m, "RELATED-TO", hu);
+				bput(&m, end, strlen(end));
 			} else if (t.p)
-				bput(&body, t.p, t.n);
-			free(t.p);
+				bput(&m, t.p, t.n);
+			if (tags)
+				tag_put(&body, m.p, x->id);
+			else if (m.p)
+				bput(&body, m.p, m.n);
+			free(m.p), free(t.p);
 		}
 	if (!any) {
 		free(body.p);
@@ -4244,15 +4445,179 @@ char *store_item_ics(struct store *s, const char *uid, const char *item)
 	return b.p;
 }
 
-bool store_take_item(struct store *s, const char *coll, const char *href, const char *text, char *uid, size_t n)
+char *store_item_ics(struct store *s, const char *uid, const char *item)
 {
+	return item_render(s, uid, item, false);
+}
+
+/* ---- the objects' own texts (ics.h) ---- */
+
+static struct pl_orig *orig_find(const struct store *s, const char *uid, const char *item)
+{
+	for (int i = 0; i < s->norig; i++)
+		if (!strcmp(s->orig[i].item, item) && (item[0] || !strcmp(s->orig[i].uid, uid)))
+			return &s->orig[i];
+	return NULL;
+}
+
+static struct pl_orig *orig_put(struct store *s, const char *uid, const char *item)
+{
+	struct pl_orig *o = orig_find(s, uid, item);
+	if (!o) {
+		struct pl_orig *n = realloc(s->orig, (s->norig + 1) * sizeof *n);
+		if (!n)
+			return NULL;
+		s->orig = n;
+		o = &n[s->norig++];
+		memset(o, 0, sizeof *o);
+		snprintf(o->item, sizeof o->item, "%s", item);
+	}
+	snprintf(o->uid, sizeof o->uid, "%s", uid);
+	return o;
+}
+
+static void orig_drop(struct store *s, struct pl_orig *o)
+{
+	if (!o)
+		return;
+	free(o->text), free(o->base), free(o->next);
+	*o = s->orig[--s->norig];
+}
+
+static void str_set(char **p, const char *v)
+{
+	char *c = v ? strdup(v) : NULL;
+	free(*p);
+	*p = c;
+}
+
+const char *store_orig(const struct store *s, const char *item)
+{
+	const struct pl_orig *o = item[0] ? orig_find(s, "", item) : NULL;
+	return o ? o->text : NULL;
+}
+
+void store_orig_text(struct store *s, const char *item, const char *text)
+{
+	struct pl_orig *o = orig_find(s, "", item);
+	if (o && o->text && text && strcasestr(text, "END:VCALENDAR"))
+		str_set(&o->text, text);
+}
+
+void store_orig_move(struct store *s, const char *uid, const char *from, const char *to)
+{
+	struct pl_orig *o = orig_find(s, uid ? uid : "", from);
+	if (!o || !strcmp(from, to))
+		return;
+	char u[PL_UID];
+	snprintf(u, sizeof u, "%s", o->uid);
+	struct pl_orig m = *o;
+	*o = s->orig[--s->norig];
+	orig_drop(s, orig_find(s, u, to)); /* (one left from before) */
+	struct pl_orig *n = orig_put(s, u, to);
+	if (!n) {
+		free(m.text), free(m.base), free(m.next);
+		return;
+	}
+	n->text = m.text, n->base = m.base, n->next = m.next;
+}
+
+char *store_item_body(struct store *s, const char *uid, const char *item, bool sending)
+{
+	char *r = item_render(s, uid, item, true);
+	if (!r)
+		return NULL;
+	struct pl_orig *o = orig_find(s, uid, item);
+	char *t;
+	if (o && o->text) {
+		char at[24];
+		time_t now = time(NULL);
+		struct tm tm;
+		gmtime_r(&now, &tm);
+		strftime(at, sizeof at, "%Y%m%dT%H%M%SZ", &tm);
+		t = ics_patch(o->text, o->base, r, at);
+	} else {
+		o = sending ? orig_put(s, uid, item) : NULL;
+		t = item_render(s, uid, item, false);
+	}
+	if (sending && o && t) {
+		free(o->next);
+		o->next = r;
+	} else
+		free(r);
+	return t;
+}
+
+void store_item_sent(struct store *s, const char *item, const char *text)
+{
+	struct pl_orig *o = orig_find(s, "", item);
+	if (!o || !o->next)
+		return;
+	if (text) {
+		str_set(&o->text, text);
+		free(o->base);
+		o->base = o->next, o->next = NULL;
+	} else { /* not known what was sent: changes go on into what is known */
+		free(o->next);
+		o->next = NULL;
+		if (!o->text)
+			orig_drop(s, o);
+	}
+}
+
+static struct entry *by_key_item(struct store *s, const struct entry *x, const char *item)
+{
+	for (int i = 0; i < s->n; i++) {
+		struct entry *c = s->e[i];
+		if (c->has_rid == x->has_rid && (!x->has_rid || c->rid == x->rid) && !strcmp(c->uid, x->uid) && !strcmp(c->item, item))
+			return c;
+	}
+	return NULL;
+}
+
+/* text as uid's object of the entries in item, for an object the store doesn't have now: what
+ * the planner reads from it rendered, each component with the entry it is now */
+static void orig_attach(struct store *s, const char *uid, const char *item, const char *text)
+{
+	struct store o;
+	store_init(&o, NULL);
+	o.zones = s->zones ? strdup(s->zones) : NULL;
+	store_parse_ics(&o, text);
+	zones_take(s, &o);
+	char *base = NULL;
+	if (o.n) {
+		for (int i = 0; i < o.n; i++)
+			o.e[i]->id = 0x80000000u + (uint32_t)i;
+		for (int i = 0; i < o.n; i++) {
+			struct entry *y = by_key_item(s, o.e[i], item);
+			if (y)
+				o.e[i]->id = y->id;
+		}
+		base = item_render(&o, o.e[0]->uid, "", true);
+	}
+	store_free(&o);
+	struct pl_orig *g = base ? orig_put(s, uid, item) : NULL;
+	if (g) {
+		str_set(&g->text, text);
+		free(g->base);
+		g->base = base;
+	} else
+		free(base);
+}
+
+/* orig: text is the store's version */
+static bool take_item(struct store *s, const char *coll, const char *href, const char *text, char *uid, size_t n, bool orig)
+{
+	char first[PL_UID] = "";
 	struct store o;
 	store_init(&o, NULL);
 	o.zones = s->zones ? strdup(s->zones) : NULL;
 	store_parse_ics(&o, text);
 	if (uid && n)
 		*uid = 0;
-	if (!o.n || !text || !strstr(text, "END:VCALENDAR")) {
+	if (o.n)
+		snprintf(first, sizeof first, "%s", o.e[0]->uid);
+	if (!o.n || !text || !strcasestr(text, "END:VCALENDAR")) {
 		/* nothing the planner reads (cut off, empty, only what it doesn't show): what
 		 * it held stays as it is, and the object is never deleted for it */
 		store_free(&o);
@@ -4298,16 +4663,180 @@ bool store_take_item(struct store *s, const char *coll, const char *href, const 
 	free(mine);
 	store_free(&o);
 	marks_link(s);
+	if (orig) {
+		struct pl_orig *g = orig_put(s, first, href);
+		char *base = g ? item_render(s, first, href, true) : NULL;
+		if (base) {
+			str_set(&g->text, text);
+			free(g->base), free(g->next);
+			g->base = base, g->next = NULL;
+		}
+	}
 	return any;
 }
 
+bool store_take_item(struct store *s, const char *coll, const char *href, const char *text, char *uid, size_t n)
+{
+	return take_item(s, coll, href, text, uid, n, true);
+}
+
+void store_take_change(struct store *s, const char *coll, const char *href, const char *base, const char *body)
+{
+	const char *now = store_orig(s, href);
+	if (!now) { /* not in the store (any more): as it was to be written */
+		take_item(s, coll, href, body, NULL, 0, true);
+		return;
+	}
+	char *m = base && strcmp(base, now) ? ics_patch(now, base, body, NULL) : NULL;
+	take_item(s, coll, href, m ? m : body, NULL, 0, false);
+	free(m);
+}
+
+
 void store_drop_item(struct store *s, const char *href)
 {
+	if (href[0])
+		orig_drop(s, orig_find(s, "", href));
 	for (int j = s->n - 1; j >= 0; j--)
 		if (href[0] && !strcmp(s->e[j]->item, href)) {
 			ph_drop(s, s->e[j]->id, true);
 			entry_remove(s, s->e[j]);
 		}
+}
+
+/* the texts of the objects changed here and not handed over yet, beside the journal: what a
+ * journalled change was made to (pim.orig.<jid>.<hash>: "href\nuid\ntext") */
+static void orig_name(struct store *s, const struct pl_orig *o, char *p, size_t n)
+{
+	snprintf(p, n, "pim.orig.%d.%016llx", jid_of(s), value_sum(o->item[0] ? o->item : o->uid));
+}
+
+static bool orig_keep(struct store *s, struct pl_orig *o)
+{
+	if (!o || !o->text || o->kept)
+		return true;
+	char name[64];
+	orig_name(s, o, name, sizeof name);
+	struct buf b = { 0 };
+	bput(&b, o->item, strlen(o->item));
+	bput(&b, "\n", 1);
+	bput(&b, o->uid, strlen(o->uid));
+	bput(&b, "\n", 1);
+	bput(&b, o->text, strlen(o->text));
+	o->kept = write_atomic(s->dir, name, b.p);
+	s->origkept = true;
+	free(b.p);
+	return o->kept;
+}
+
+/* an object's text as it was when a journalled change was made to it, and as it is now */
+struct was {
+	char item[PL_HREF], uid[PL_UID];
+	char coll[PL_HREF];
+	char *then, *now;
+};
+
+/* before the journals are replayed: an object other apps changed since is put back to what its
+ * change was made to, so the replay gives that change alone */
+static int origs_before(struct store *s, struct was **out)
+{
+	struct was *l = NULL;
+	int n = 0;
+	DIR *d = opendir(s->dir);
+	for (struct dirent *e; d && (e = readdir(d));) {
+		int pid;
+		if (sscanf(e->d_name, "pim.orig.%d.", &pid) != 1 || strstr(e->d_name, ".new"))
+			continue;
+		if (pid != jid_of(s) && pid > 0 && (kill(pid, 0) == 0 || errno == EPERM))
+			continue;
+		char *t = read_all(s->dir, e->d_name);
+		char *a = t ? strchr(t, '\n') : NULL, *b = a ? strchr(a + 1, '\n') : NULL;
+		if (b) {
+			*a = *b = 0;
+			const char *now = store_orig(s, t);
+			struct was *m = !now || strcmp(now, b + 1) ? realloc(l, (n + 1) * sizeof *m) : NULL;
+			if (m) {
+				l = m;
+				m = &l[n++];
+				memset(m, 0, sizeof *m);
+				snprintf(m->item, sizeof m->item, "%s", t);
+				snprintf(m->uid, sizeof m->uid, "%s", a + 1);
+				m->then = strdup(b + 1), m->now = now ? strdup(now) : NULL;
+				for (int i = 0; i < s->n && !m->coll[0]; i++)
+					if (m->item[0] && !strcmp(s->e[i]->item, m->item))
+						snprintf(m->coll, sizeof m->coll, "%s", s->e[i]->cal);
+				if (m->now)
+					take_item(s, m->coll, m->item, m->then, NULL, 0, true);
+			}
+		}
+		free(t);
+		if (pid == jid_of(s))
+			s->origkept = true;
+		else { /* with its journal: removed by the save that hands it over */
+			char (*r)[64] = realloc(s->replayed, (s->nrep + 1) * sizeof *r);
+			if (r) {
+				s->replayed = r;
+				snprintf(s->replayed[s->nrep++], 64, "%s", e->d_name);
+			}
+		}
+	}
+	if (d)
+		closedir(d);
+	*out = l;
+	return n;
+}
+
+/* after the replay: the changes it made, into those objects as they are now */
+static void origs_rebase(struct store *s, struct was *l, int n)
+{
+	for (int i = 0; i < n; i++) {
+		struct was *w = &l[i];
+		if (w->now) {
+			char *x = store_item_body(s, w->uid, w->item, false);
+			if (x) {
+				take_item(s, w->coll, w->item, w->now, NULL, 0, true);
+				store_take_change(s, w->coll, w->item, w->then, x);
+			} else
+				store_orig_text(s, w->item, w->now);
+			free(x);
+		} else /* gone from the store: its entries made again from it */
+			orig_attach(s, w->uid, "", w->then);
+		free(w->then), free(w->now);
+	}
+	free(l);
+}
+
+/* after a save: a text is kept while the journal has entries of it (in no object, or held) */
+static void origs_sweep(struct store *s)
+{
+	if (!s->origkept)
+		return;
+	for (int i = 0; i < s->norig; i++) {
+		struct pl_orig *o = &s->orig[i];
+		if (o->item[0] && strcmp(o->item, s->hold))
+			o->kept = false;
+	}
+	char pre[40], p[4400];
+	snprintf(pre, sizeof pre, "pim.orig.%d.", jid_of(s));
+	bool left = false;
+	DIR *d = opendir(s->dir);
+	for (struct dirent *e; d && (e = readdir(d));) {
+		if (strncmp(e->d_name, pre, strlen(pre)))
+			continue;
+		bool need = false;
+		for (int i = 0; i < s->norig && !need; i++) {
+			char name[64];
+			orig_name(s, &s->orig[i], name, sizeof name);
+			need = s->orig[i].kept && !strcmp(name, e->d_name);
+		}
+		snprintf(p, sizeof p, "%s/%s", s->dir, e->d_name);
+		if (!need)
+			unlink(p);
+		left = left || need;
+	}
+	if (d)
+		closedir(d);
+	s->origkept = left;
 }
 
 bool store_pim_replay(struct store *s)
@@ -4316,6 +4845,8 @@ bool store_pim_replay(struct store *s)
 		return false;
 	struct journal *jl = NULL;
 	int nj = journals(s, &jl), k = 0;
+	struct was *wo = NULL;
+	int nwo = origs_before(s, &wo);
 	for (int i = 0; i < nj; i++) {
 		int pid = atoi(strrchr(jl[i].name, '.') + 1);
 		bool own = pid == jid_of(s);
@@ -4338,6 +4869,7 @@ bool store_pim_replay(struct store *s)
 	}
 	free(jl);
 	marks_link(s);
+	origs_rebase(s, wo, nwo);
 	return k > 0;
 }
 
@@ -4356,6 +4888,7 @@ static bool pim_save(struct store *s)
 		ev_sync(s, x);
 		rule_sync(x);
 		zones_needed(s, x);
+		orig_keep(s, orig_find(s, x->uid, x->item));
 		entry_ics(s, &b, x);
 	}
 	char name[64], p[4096];
@@ -4365,6 +4898,7 @@ static bool pim_save(struct store *s)
 	free(b.p);
 	if (!ok)
 		return false;
+	origs_sweep(s);
 	for (int i = 0; i < s->nrep; i++) {
 		snprintf(p, sizeof p, "%s/%s", s->dir, s->replayed[i]);
 		unlink(p);
