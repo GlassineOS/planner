@@ -33,11 +33,12 @@
 
 typedef char hrefs[PL_HREF];
 
-enum { M_ITEM, M_GONE, M_CALS, M_DEFS, M_READY, M_SENT, M_REFUSED };
+enum { M_ITEM, M_GONE, M_CALS, M_DEFS, M_READY, M_SENT, M_REFUSED, M_CACHED };
 
 struct msg {
 	int kind;
 	bool del, force;
+	bool cached; /* M_ITEM: from the cache, the store not read yet */
 	bool merged; /* M_SENT: another app's changes are in what was sent */
 	char coll[PL_HREF], href[PL_HREF], etag[ETAG];
 	char *text;
@@ -94,13 +95,21 @@ struct pim {
 	char host[64];
 	int port;
 	char *auth;
-	struct known *kn;
-	int nkn;
+	GHashTable *kn; /* href -> etag */
+	char cache[PATH_MAX]; /* the objects as last read ("": none) */
+	bool cache_read;
+	bool gather; /* what is read is handed over together */
+	struct msg *gfirst, *glast;
+	gint64 gat;
 	char (*colls)[PL_HREF];
 	int ncolls;
 	/* the planner's thread's */
 	struct base *b;
 	int nb;
+	GHashTable *bi; /* href -> its place in b + 1 */
+	gint cwriting;
+	bool cdirty;       /* the cache isn't what the store has */
+	gint64 cwritten;
 	bool ready;
 	uint32_t watch;             /* the entry whose page is open */
 	hrefs *replayed;            /* objects whose outbox change is an earlier run's, until a save */
@@ -120,6 +129,7 @@ static unsigned long long fnv(const char *t)
 
 /* ---- the queue ---- */
 
+/* m and those linked to it, at once */
 static void post(struct pim *p, struct msg *m)
 {
 	g_mutex_lock(&p->lock);
@@ -127,6 +137,8 @@ static void post(struct pim *p, struct msg *m)
 		p->tail->next = m;
 	else
 		p->head = m;
+	while (m->next)
+		m = m->next;
 	p->tail = m;
 	g_mutex_unlock(&p->lock);
 	uint64_t one = 1;
@@ -386,32 +398,22 @@ static int list_members(struct pim *p, const char *coll, struct known **out)
 
 /* ---- the thread ---- */
 
-static struct known *known_find(struct pim *p, const char *href)
+static const char *known_find(struct pim *p, const char *href)
 {
-	for (int i = 0; i < p->nkn; i++)
-		if (!strcmp(p->kn[i].href, href))
-			return &p->kn[i];
-	return NULL;
+	return p->kn ? g_hash_table_lookup(p->kn, href) : NULL;
 }
 
 static void known_set(struct pim *p, const char *href, const char *etag)
 {
-	struct known *k = known_find(p, href);
-	if (!k) {
-		p->kn = g_renew(struct known, p->kn, p->nkn + 1);
-		k = &p->kn[p->nkn++];
-		snprintf(k->href, sizeof k->href, "%s", href);
-	}
-	snprintf(k->etag, sizeof k->etag, "%s", etag);
+	if (!p->kn)
+		p->kn = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	g_hash_table_replace(p->kn, g_strdup(href), g_strdup(etag));
 }
 
 static void known_drop(struct pim *p, const char *href)
 {
-	for (int i = 0; i < p->nkn; i++)
-		if (!strcmp(p->kn[i].href, href)) {
-			p->kn[i] = p->kn[--p->nkn];
-			return;
-		}
+	if (p->kn)
+		g_hash_table_remove(p->kn, href);
 }
 
 static GVariant *call(struct pim *p, const char *iface, const char *method, const char *type, int ms)
@@ -434,6 +436,31 @@ static void coll_of(const char *href, char *o, size_t n)
 		sl[1] = 0;
 }
 
+/* what the first reading gathered, at most every half second: the views are drawn once for it,
+ * not for each object */
+static void gathered(struct pim *p)
+{
+	if (p->gfirst)
+		post(p, p->gfirst);
+	p->gfirst = p->glast = NULL;
+	p->gat = g_get_monotonic_time();
+}
+
+static void give(struct pim *p, struct msg *m)
+{
+	if (!p->gather) {
+		post(p, m);
+		return;
+	}
+	if (p->glast)
+		p->glast->next = m;
+	else
+		p->gfirst = m;
+	p->glast = m;
+	if (g_get_monotonic_time() - p->gat > G_USEC_PER_SEC / 2)
+		gathered(p);
+}
+
 /* an object of the store into the planner's thread (force: even over a change made here) */
 static bool fetch(struct pim *p, const char *href, bool force)
 {
@@ -444,10 +471,10 @@ static bool fetch(struct pim *p, const char *href, bool force)
 		struct msg *m = g_new0(struct msg, 1);
 		m->kind = M_GONE;
 		snprintf(m->href, sizeof m->href, "%s", href);
-		post(p, m);
+		give(p, m);
 	} else if (ok && r.status / 100 == 2) {
-		struct known *k = known_find(p, href);
-		if (force || !k || strcmp(k->etag, r.etag)) {
+		const char *k = known_find(p, href);
+		if (force || !k || strcmp(k, r.etag)) {
 			known_set(p, href, r.etag);
 			struct msg *m = g_new0(struct msg, 1);
 			m->kind = M_ITEM, m->force = force;
@@ -455,7 +482,7 @@ static bool fetch(struct pim *p, const char *href, bool force)
 			snprintf(m->href, sizeof m->href, "%s", href);
 			snprintf(m->etag, sizeof m->etag, "%s", r.etag);
 			m->text = r.body, r.body = NULL;
-			post(p, m);
+			give(p, m);
 		}
 	} else
 		ok = false;
@@ -463,6 +490,95 @@ static bool fetch(struct pim *p, const char *href, bool force)
 		p->access = false; /* asked again before the next try */
 	resp_free(&r);
 	return ok;
+}
+
+/* ---- the cache: each object as it was last read, shown until the store has been read ----
+ *   glassine-planner pim cache 1
+ *   <SHA-256 of the rest>
+ *   C <calendar's href>\n<account>\n        (the calendars the objects are in)
+ *   O <bytes>\n<href>\n<etag>\n<text>\n
+ * Private (0600). One that isn't whole and as written is none. Nothing is sent for it: an
+ * object's text and etag are the store's, and a change here is put into it as into any other. */
+#define CACHE_HEAD "glassine-planner pim cache 1\n"
+
+static char *take_line(char **at, char *end)
+{
+	char *l = *at, *nl = l < end ? memchr(l, '\n', (size_t)(end - l)) : NULL;
+	if (!nl)
+		return NULL;
+	*nl = 0;
+	*at = nl + 1;
+	return l;
+}
+
+/* once, at the start: what it has of the calendars there are now (the same account's) */
+static struct msg *cache_load(struct pim *p, const struct msg *cals)
+{
+	if (p->cache_read || !p->cache[0])
+		return NULL;
+	p->cache_read = true;
+	char *t = NULL;
+	gsize n = 0;
+	if (!g_file_get_contents(p->cache, &t, &n, NULL))
+		return NULL;
+	struct msg *first = NULL, *last = NULL;
+	size_t hl = strlen(CACHE_HEAD);
+	char *at = t + hl, *end = t + n, *sum = n > hl && !memcmp(t, CACHE_HEAD, hl) ? take_line(&at, end) : NULL;
+	char *is = sum ? g_compute_checksum_for_data(G_CHECKSUM_SHA256, (guchar *)at, (gsize)(end - at)) : NULL;
+	GHashTable *mine = g_hash_table_new(g_str_hash, g_str_equal);
+	bool ok = is && !strcmp(is, sum), part = false;
+	while (ok && at < end) {
+		char *l = take_line(&at, end);
+		if (l && !strncmp(l, "C ", 2)) {
+			char *acc = take_line(&at, end);
+			for (int i = 0; acc && i < cals->ncal; i++)
+				if (!strcmp(cals->cals[i].href, l + 2) && !strcmp(cals->cals[i].account, acc))
+					g_hash_table_add(mine, l + 2);
+			ok = acc != NULL;
+			continue;
+		}
+		size_t len = l && !strncmp(l, "O ", 2) ? strtoul(l + 2, NULL, 10) : 0;
+		char *href = len ? take_line(&at, end) : NULL, *etag = href ? take_line(&at, end) : NULL;
+		ok = etag && (size_t)(end - at) > len;
+		if (!ok)
+			break;
+		char coll[PL_HREF];
+		coll_of(href, coll, sizeof coll);
+		if (g_hash_table_contains(mine, coll)) {
+			struct msg *m = g_new0(struct msg, 1);
+			m->kind = M_ITEM, m->cached = true;
+			snprintf(m->coll, sizeof m->coll, "%s", coll);
+			snprintf(m->href, sizeof m->href, "%s", href);
+			snprintf(m->etag, sizeof m->etag, "%s", etag);
+			m->text = g_strndup(at, len);
+			if (last)
+				last->next = m;
+			else
+				first = m;
+			last = m;
+		} else
+			part = true;
+		at += len + 1;
+	}
+	if (!ok) /* none of it */
+		while (first) {
+			struct msg *nx = first->next;
+			msg_free(first);
+			first = nx;
+		}
+	for (struct msg *m = first; m; m = m->next)
+		known_set(p, m->href, m->etag);
+	if (!first)
+		last = NULL;
+	struct msg *e = g_new0(struct msg, 1);
+	e->kind = M_CACHED, e->del = part || !ok;
+	if (last)
+		last->next = e;
+	else
+		first = e;
+	g_hash_table_destroy(mine);
+	g_free(is), g_free(t);
+	return first;
 }
 
 static bool w_access(struct pim *p)
@@ -490,8 +606,6 @@ static bool w_access(struct pim *p)
 /* every calendar, the defaults, and each object whose etag the thread doesn't have */
 static bool w_sync(struct pim *p)
 {
-	if (!p->access && !w_access(p))
-		return false;
 	/* where each account's calendars are: its server's host, else its name */
 	GHashTable *where = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 	GVariant *acc = call(p, I_ACCOUNTS, "ListAccounts", "(aa{sv})", 30000);
@@ -549,6 +663,7 @@ static bool w_sync(struct pim *p)
 			snprintf(pc->name, sizeof pc->name, "%s", name ? name : href);
 			const char *w = account && *account ? g_hash_table_lookup(where, account) : NULL;
 			snprintf(pc->where, sizeof pc->where, "%s", !account || !*account ? "on this device" : w ? w : "");
+			snprintf(pc->account, sizeof pc->account, "%s", account ? account : "");
 			pc->kinds = kinds, pc->ro = ro, pc->local = local || !account || !*account;
 			p->colls = g_renew(hrefs, p->colls, p->ncolls + 1);
 			snprintf(p->colls[p->ncolls++], PL_HREF, "%s", href);
@@ -558,7 +673,10 @@ static bool w_sync(struct pim *p)
 	g_variant_iter_free(it);
 	g_variant_unref(cols);
 	g_hash_table_destroy(where);
+	struct msg *shown = cache_load(p, cm); /* (cm is the planner's thread's once posted) */
 	post(p, cm);
+	if (shown)
+		post(p, shown);
 	GVariant *d = call(p, I_STORE, "GetDefaults", "(a{ss})", 30000);
 	if (d) {
 		struct msg *dm = g_new0(struct msg, 1);
@@ -573,10 +691,11 @@ static bool w_sync(struct pim *p)
 		g_variant_unref(d);
 		post(p, dm);
 	}
+	if (!p->access && !w_access(p))
+		return false;
 	/* the objects: each calendar's, those that changed or are new; those gone */
 	bool ok = true;
-	char (*seen)[PL_HREF] = NULL;
-	int nseen = 0;
+	GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (int i = 0; i < p->ncolls; i++) {
 		struct known *m;
 		int n = list_members(p, p->colls[i], &m);
@@ -585,28 +704,34 @@ static bool w_sync(struct pim *p)
 			p->access = false;
 			continue;
 		}
+		/* (one GET each: the store's multiget was measured slower, 3.9 against 1 ms an object on
+		 * a host, and its server ends every connection, test/pim-bench.sh) */
+		p->gather = true;
 		for (int j = 0; j < n; j++) {
-			struct known *k = known_find(p, m[j].href);
-			if (!k || strcmp(k->etag, m[j].etag))
+			g_hash_table_add(seen, g_strdup(m[j].href));
+			const char *k = known_find(p, m[j].href);
+			if (!k || strcmp(k, m[j].etag))
 				ok = fetch(p, m[j].href, false) && ok;
-			seen = g_renew(hrefs, seen, nseen + 1);
-			snprintf(seen[nseen++], PL_HREF, "%s", m[j].href);
 		}
+		p->gather = false;
+		gathered(p);
 		g_free(m);
 	}
-	for (int i = 0; ok && i < p->nkn; i++) {
-		bool there = false;
-		for (int j = 0; j < nseen && !there; j++)
-			there = !strcmp(seen[j], p->kn[i].href);
-		if (!there) {
+	if (ok && p->kn) {
+		GHashTableIter ki;
+		gpointer key;
+		g_hash_table_iter_init(&ki, p->kn);
+		while (g_hash_table_iter_next(&ki, &key, NULL)) {
+			if (g_hash_table_contains(seen, key))
+				continue;
 			struct msg *m = g_new0(struct msg, 1);
 			m->kind = M_GONE;
-			snprintf(m->href, sizeof m->href, "%s", p->kn[i].href);
+			snprintf(m->href, sizeof m->href, "%s", (char *)key);
 			post(p, m);
-			known_drop(p, p->kn[i--].href);
+			g_hash_table_iter_remove(&ki);
 		}
 	}
-	g_free(seen);
+	g_hash_table_destroy(seen);
 	if (ok && !p->readied) {
 		p->readied = true;
 		struct msg *m = g_new0(struct msg, 1);
@@ -835,10 +960,8 @@ static gpointer worker(gpointer d)
 
 static struct base *base_find(struct pim *p, const char *href)
 {
-	for (int i = 0; i < p->nb; i++)
-		if (!strcmp(p->b[i].href, href))
-			return &p->b[i];
-	return NULL;
+	int i = p->bi ? GPOINTER_TO_INT(g_hash_table_lookup(p->bi, href)) : 0;
+	return i ? &p->b[i - 1] : NULL;
 }
 
 static struct base *base_put(struct pim *p, const char *href)
@@ -846,20 +969,28 @@ static struct base *base_put(struct pim *p, const char *href)
 	struct base *b = base_find(p, href);
 	if (b)
 		return b;
+	if (!p->bi)
+		p->bi = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	p->b = g_renew(struct base, p->b, p->nb + 1);
 	b = &p->b[p->nb++];
 	memset(b, 0, sizeof *b);
 	snprintf(b->href, sizeof b->href, "%s", href);
+	g_hash_table_replace(p->bi, g_strdup(b->href), GINT_TO_POINTER(p->nb));
 	return b;
 }
 
 static void base_drop(struct pim *p, const char *href)
 {
-	for (int i = 0; i < p->nb; i++)
-		if (!strcmp(p->b[i].href, href)) {
-			p->b[i] = p->b[--p->nb];
-			return;
-		}
+	struct base *b = base_find(p, href);
+	if (!b)
+		return;
+	char h[PL_HREF];
+	snprintf(h, sizeof h, "%s", href);
+	int i = (int)(b - p->b);
+	*b = p->b[--p->nb];
+	if (i < p->nb)
+		g_hash_table_replace(p->bi, g_strdup(p->b[i].href), GINT_TO_POINTER(i + 1));
+	g_hash_table_remove(p->bi, h);
 }
 
 static unsigned long long item_hash(struct store *s, const char *uid, const char *href)
@@ -1162,8 +1293,8 @@ static bool push(struct store *s, void *ud)
 }
 
 /* the outbox of an earlier run, over what the store has: its changes the planner's again,
- * sent with the next save (which replaces them in the outbox) */
-static void box_replay(struct pim *p)
+ * sent with the next save (which replaces them in the outbox). early: those of cached objects */
+static void box_replay(struct pim *p, bool early)
 {
 	GDir *d = g_dir_open(p->outbox, 0, NULL);
 	const char *n;
@@ -1178,6 +1309,13 @@ static void box_replay(struct pim *p)
 				const char *href = l1 + 1;
 				char coll[PL_HREF];
 				coll_of(href, coll, sizeof coll);
+				bool done = early && !base_find(p, href);
+				for (int i = 0; i < p->nreplayed && !done; i++)
+					done = !strcmp(p->replayed[i], href);
+				if (done) {
+					g_free(t), g_free(f);
+					continue;
+				}
 				if (!strncmp(t, "DELETE", 6))
 					store_drop_item(p->s, href);
 				else {
@@ -1204,6 +1342,67 @@ static void box_replay(struct pim *p)
 		g_dir_close(d);
 }
 
+/* the cache as the store's objects are known now; what is on its way isn't in it */
+static GString *cache_text(struct pim *p)
+{
+	struct store *s = p->s;
+	GString *o = g_string_new(NULL);
+	for (int i = 0; i < s->ncal; i++)
+		if (!strchr(s->cals[i].href, '\n') && !strchr(s->cals[i].account, '\n'))
+			g_string_append_printf(o, "C %s\n%s\n", s->cals[i].href, s->cals[i].account);
+	for (int i = 0; i < p->nb; i++) {
+		struct base *b = &p->b[i];
+		char coll[PL_HREF];
+		coll_of(b->href, coll, sizeof coll);
+		const char *t = store_orig(s, b->href);
+		if (!t || !*t || !*b->etag || b->pending || b->deleting || strchr(b->href, '\n') || strchr(b->etag, '\n') ||
+		    !store_cal(s, coll))
+			continue;
+		g_string_append_printf(o, "O %zu\n%s\n%s\n%s\n", strlen(t), b->href, b->etag, t);
+	}
+	char *sum = g_compute_checksum_for_data(G_CHECKSUM_SHA256, (guchar *)o->str, o->len);
+	char *head = g_strdup_printf(CACHE_HEAD "%s\n", sum);
+	g_string_prepend(o, head);
+	g_free(sum), g_free(head);
+	return o;
+}
+
+static void cache_put(const char *path, const GString *t)
+{
+	char n[PATH_MAX + 16];
+	snprintf(n, sizeof n, "%s.%d.new", path, (int)getpid());
+	unlink(n);
+	int fd = open(n, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+	if (fd < 0)
+		return;
+	bool ok = true;
+	for (size_t k = 0; ok && k < t->len;) {
+		ssize_t w = write(fd, t->str + k, t->len - k);
+		if (w < 0 && errno == EINTR)
+			continue;
+		ok = w > 0;
+		k += w > 0 ? (size_t)w : 0;
+	}
+	close(fd); /* (not synced: one cut off isn't as written, so it is none) */
+	if (!ok || rename(n, path) < 0)
+		unlink(n);
+}
+
+struct cacheop {
+	struct pim *p;
+	GString *t;
+};
+
+static gboolean w_cache(gpointer d)
+{
+	struct cacheop *o = d;
+	cache_put(o->p->cache, o->t);
+	g_atomic_int_set(&o->p->cwriting, 0);
+	g_string_free(o->t, TRUE);
+	g_free(o);
+	return G_SOURCE_REMOVE;
+}
+
 int pim_dispatch(struct pim *p)
 {
 	uint64_t c;
@@ -1220,6 +1419,7 @@ int pim_dispatch(struct pim *p)
 		struct msg *nx = m->next;
 		switch (m->kind) {
 		case M_CALS:
+			p->cdirty = p->cdirty || p->ready;
 			store_cal_clear(s);
 			for (int i = 0; i < m->ncal; i++)
 				store_cal_set(s, &m->cals[i]);
@@ -1231,9 +1431,10 @@ int pim_dispatch(struct pim *p)
 			break;
 		case M_ITEM: {
 			struct base *b = base_find(p, m->href);
+			p->cdirty = p->cdirty || !m->cached;
 			if (b && b->pending && !m->force)
 				break; /* a change made here is on its way: the later one, and it decides */
-			if (p->ready && b && !m->force && *b->uid && item_hash(s, b->uid, m->href) != b->hash) {
+			if (b && !m->force && *b->uid && item_hash(s, b->uid, m->href) != b->hash) {
 				/* changed here too, not yet sent: the change made here is the later one;
 				 * sent against the store's version now */
 				snprintf(b->etag, sizeof b->etag, "%s", m->etag);
@@ -1255,8 +1456,10 @@ int pim_dispatch(struct pim *p)
 		}
 		case M_GONE: {
 			struct base *b = base_find(p, m->href);
+			p->cdirty = true;
 			if (b && b->deleting) {
 				base_drop(p, m->href);
+				store_orig_drop(s, m->href);
 				break;
 			}
 			if (b && b->pending)
@@ -1270,7 +1473,7 @@ int pim_dispatch(struct pim *p)
 				ret |= PIM_GONE | PIM_SAVE;
 				break;
 			}
-			if (b && p->ready && *b->uid && item_hash(s, b->uid, m->href) != b->hash) {
+			if (b && *b->uid && item_hash(s, b->uid, m->href) != b->hash) {
 				/* deleted elsewhere, changed here since: made again with the next save */
 				base_drop(p, m->href);
 				items_move(s, NULL, m->href, "", NULL);
@@ -1284,19 +1487,28 @@ int pim_dispatch(struct pim *p)
 		}
 		case M_READY:
 			p->ready = true;
-			box_replay(p);
+			box_replay(p, false);
 			store_pim_replay(s);
 			ret |= PIM_ENTRIES | PIM_SAVE;
 			break;
+		case M_CACHED:
+			p->cdirty = p->cdirty || m->del; /* some of it isn't the store's any more */
+			/* changes an earlier run left, to what it held: shown with it */
+			box_replay(p, true);
+			store_pim_replay_early(s);
+			ret |= PIM_ENTRIES;
+			break;
 		case M_SENT: {
+			p->cdirty = true;
 			struct base *b = base_find(p, m->href);
 			box_done(p, m->href, m->del, m->hash);
 			if (b && b->pending)
 				b->pending--;
 			if (m->del) {
-				if (b && b->deleting && !b->again)
+				if (b && b->deleting && !b->again) {
 					base_drop(p, m->href);
-				else if (b && b->deleting) /* made again here meanwhile: a new object */
+					store_orig_drop(s, m->href);
+				} else if (b && b->deleting) /* made again here meanwhile: a new object */
 					b->deleting = false, b->again = false, b->etag[0] = 0, b->hash = 0, ret |= PIM_SAVE;
 			} else if (b) {
 				snprintf(b->etag, sizeof b->etag, "%s", m->etag);
@@ -1336,6 +1548,14 @@ int pim_dispatch(struct pim *p)
 		}
 		msg_free(m);
 		m = nx;
+	}
+	if (p->cdirty && p->ready && p->cache[0] && (!p->cwritten || g_get_monotonic_time() - p->cwritten > 60 * G_USEC_PER_SEC)) {
+		struct cacheop *o = g_new0(struct cacheop, 1);
+		o->p = p, o->t = cache_text(p);
+		p->cdirty = false;
+		g_atomic_int_set(&p->cwriting, 1);
+		p->cwritten = g_get_monotonic_time();
+		g_main_context_invoke(p->ctx, w_cache, o);
 	}
 	return ret;
 }
@@ -1425,6 +1645,8 @@ struct pim *pim_open(struct store *s, const char *datadir)
 	p->s = s;
 	p->bus = bus;
 	snprintf(p->outbox, sizeof p->outbox, "%s/pim-outbox", datadir);
+	snprintf(p->cache, sizeof p->cache, "%s/pim.cache", datadir);
+	g_mkdir_with_parents(datadir, 0700);
 	p->efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 	g_mutex_init(&p->lock);
 	p->ctx = g_main_context_new();
@@ -1443,6 +1665,11 @@ void pim_close(struct pim *p)
 	g_main_loop_quit(p->loop);
 	g_main_context_wakeup(p->ctx);
 	g_thread_join(p->th);
+	if (p->ready && (p->cdirty || p->cwriting) && p->cache[0]) {
+		GString *t = cache_text(p);
+		cache_put(p->cache, t);
+		g_string_free(t, TRUE);
+	}
 	g_main_loop_unref(p->loop);
 	g_main_context_unref(p->ctx);
 	g_object_unref(p->bus);
@@ -1454,7 +1681,10 @@ void pim_close(struct pim *p)
 	g_mutex_clear(&p->lock);
 	close(p->efd);
 	g_free(p->auth);
-	g_free(p->kn);
+	if (p->kn)
+		g_hash_table_destroy(p->kn);
+	if (p->bi)
+		g_hash_table_destroy(p->bi);
 	g_free(p->colls);
 	g_free(p->b);
 	g_free(p->replayed);

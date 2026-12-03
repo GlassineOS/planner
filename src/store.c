@@ -533,6 +533,8 @@ void store_free(struct store *s)
 	for (int i = 0; i < s->norig; i++)
 		free(s->orig[i].text), free(s->orig[i].base), free(s->orig[i].next);
 	free(s->orig);
+	free(s->early);
+	free(s->earlyj);
 	for (int i = 0; i < s->ntzc; i++)
 		tz_free(s->tzc[i].own);
 	free(s->tzc);
@@ -3885,9 +3887,32 @@ static bool seen_same(const struct store *s, const struct stat *st)
 	       s->seen_mtime == (long long)st->st_mtim.tv_sec * 1000000000LL + st->st_mtim.tv_nsec;
 }
 
-/* the journal over what planner.ics held: each entry as last noted */
-static void replay(struct store *s, const char *text)
+static void del_add(struct pl_del **l, int *n, const struct entry *x)
 {
+	struct pl_del *d = realloc(*l, (*n + 1) * sizeof *d);
+	if (!d)
+		return;
+	*l = d;
+	snprintf(d[*n].uid, PL_UID, "%s", x->uid);
+	d[*n].has_rid = x->has_rid;
+	d[(*n)++].rid = x->rid;
+}
+
+static void name_add(char (**l)[64], int *n, const char *name)
+{
+	char (*r)[64] = realloc(*l, (*n + 1) * sizeof *r);
+	if (!r)
+		return;
+	*l = r;
+	snprintf(r[(*n)++], 64, "%s", name);
+}
+
+/* the journal over what planner.ics held: each entry as last noted. R_KNOWN: only those there
+ * are, remembered (returns whether that was all); R_REST: only those that weren't then */
+enum { R_ALL, R_KNOWN, R_REST };
+static bool replay(struct store *s, const char *text, int mode)
+{
+	bool all = true;
 	struct store o;
 	store_init(&o, NULL);
 	o.zones = s->zones ? strdup(s->zones) : NULL; /* the zones its entries name */
@@ -3898,6 +3923,20 @@ static void replay(struct store *s, const char *text)
 		struct entry *x = o.e[i], *y = by_key(s, x->uid, x->has_rid, x->rid);
 		if (x->kind == E_MARK || was_deleted(s, x))
 			continue;
+		if (mode == R_KNOWN) {
+			if (!y || !y->item[0]) {
+				all = false;
+				continue;
+			}
+			del_add(&s->early, &s->nearly, x);
+		} else if (mode == R_REST) {
+			bool was = false;
+			for (int j = 0; j < s->nearly && !was; j++)
+				was = s->early[j].has_rid == x->has_rid && (!x->has_rid || s->early[j].rid == x->rid) &&
+				      !strcmp(s->early[j].uid, x->uid);
+			if (was)
+				continue;
+		}
 		if (!y && !(y = store_put(s)))
 			break;
 		uint32_t id = y->id;
@@ -3914,6 +3953,7 @@ static void replay(struct store *s, const char *text)
 		entry_fields_given(x); /* the fields now belong to y */
 	}
 	store_free(&o);
+	return all;
 }
 
 static int jid_of(struct store *s)
@@ -4018,7 +4058,7 @@ bool store_save(struct store *s)
 		if (!alive && !seen) {
 			char *j = read_all(s->dir, jl[i].name);
 			if (j)
-				replay(s, j);
+				replay(s, j, R_ALL);
 			free(j);
 		} else if (alive) {
 			char *j = read_all(s->dir, jl[i].name);
@@ -4162,6 +4202,43 @@ bool store_save_settings(struct store *s)
 	return ok;
 }
 
+/* the journal and the texts beside it an earlier run under this pid left (a restart): an ended
+ * instance's (pid 0), apart from what this run notes */
+static void own_aside(struct store *s)
+{
+	char a[4400], b[4400], own[64];
+	snprintf(own, sizeof own, "pim.journal.%d", jid_of(s));
+	snprintf(a, sizeof a, "%s/%s", s->dir, own);
+	snprintf(b, sizeof b, "%s/pim.journal.0", s->dir);
+	if (access(a, F_OK) == 0 && access(b, F_OK) == 0) {
+		struct buf j = { 0 };
+		char *t = read_all(s->dir, "pim.journal.0"), *u = read_all(s->dir, own);
+		if (t && u) {
+			bput(&j, t, strlen(t));
+			bput(&j, u, strlen(u));
+			if (write_atomic(s->dir, "pim.journal.0", j.p))
+				unlink(a);
+		}
+		free(t), free(u), free(j.p);
+	} else
+		rename(a, b);
+	char pre[40];
+	snprintf(pre, sizeof pre, "pim.orig.%d.", jid_of(s));
+	DIR *d = opendir(s->dir);
+	for (struct dirent *e; d && (e = readdir(d));) {
+		if (strncmp(e->d_name, pre, strlen(pre)))
+			continue;
+		snprintf(a, sizeof a, "%s/%s", s->dir, e->d_name);
+		snprintf(b, sizeof b, "%s/pim.orig.0.%s", s->dir, e->d_name + strlen(pre));
+		if (access(b, F_OK) == 0)
+			unlink(a); /* the first text its change was made to */
+		else
+			rename(a, b);
+	}
+	if (d)
+		closedir(d);
+}
+
 bool store_load(struct store *s)
 {
 	if (!s->dir)
@@ -4177,12 +4254,14 @@ bool store_load(struct store *s)
 		if (have)
 			seen_set(s, &st);
 	}
+	if (s->pim)
+		own_aside(s);
 	struct journal *jl = NULL;
 	int nj = s->pim ? 0 : journals(s, &jl); /* the person's store's: after its first reading */
 	for (int i = 0; i < nj; i++) {
 		t = read_all(s->dir, jl[i].name);
 		if (t)
-			replay(s, t);
+			replay(s, t, R_ALL);
 		free(t);
 		char (*r)[64] = realloc(s->replayed, (s->nrep + 1) * sizeof *r);
 		if (r) {
@@ -4497,6 +4576,12 @@ const char *store_orig(const struct store *s, const char *item)
 	return o ? o->text : NULL;
 }
 
+void store_orig_drop(struct store *s, const char *item)
+{
+	if (item[0])
+		orig_drop(s, orig_find(s, "", item));
+}
+
 void store_orig_text(struct store *s, const char *item, const char *text)
 {
 	struct pl_orig *o = orig_find(s, "", item);
@@ -4738,7 +4823,7 @@ struct was {
 
 /* before the journals are replayed: an object other apps changed since is put back to what its
  * change was made to, so the replay gives that change alone */
-static int origs_before(struct store *s, struct was **out)
+static int origs_before(struct store *s, struct was **out, bool early)
 {
 	struct was *l = NULL;
 	int n = 0;
@@ -4747,13 +4832,18 @@ static int origs_before(struct store *s, struct was **out)
 		int pid;
 		if (sscanf(e->d_name, "pim.orig.%d.", &pid) != 1 || strstr(e->d_name, ".new"))
 			continue;
-		if (pid != jid_of(s) && pid > 0 && (kill(pid, 0) == 0 || errno == EPERM))
+		if (pid == jid_of(s) || has_name(s->replayed, s->nrep, e->d_name) ||
+		    (pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)))
 			continue;
 		char *t = read_all(s->dir, e->d_name);
 		char *a = t ? strchr(t, '\n') : NULL, *b = a ? strchr(a + 1, '\n') : NULL;
 		if (b) {
 			*a = *b = 0;
 			const char *now = store_orig(s, t);
+			if (early && !now) { /* not cached */
+				free(t);
+				continue;
+			}
 			struct was *m = !now || strcmp(now, b + 1) ? realloc(l, (n + 1) * sizeof *m) : NULL;
 			if (m) {
 				l = m;
@@ -4770,15 +4860,8 @@ static int origs_before(struct store *s, struct was **out)
 			}
 		}
 		free(t);
-		if (pid == jid_of(s))
-			s->origkept = true;
-		else { /* with its journal: removed by the save that hands it over */
-			char (*r)[64] = realloc(s->replayed, (s->nrep + 1) * sizeof *r);
-			if (r) {
-				s->replayed = r;
-				snprintf(s->replayed[s->nrep++], 64, "%s", e->d_name);
-			}
-		}
+		/* with its journal: removed by the save that hands it over */
+		name_add(&s->replayed, &s->nrep, e->d_name);
 	}
 	if (d)
 		closedir(d);
@@ -4839,38 +4922,45 @@ static void origs_sweep(struct store *s)
 	s->origkept = left;
 }
 
-bool store_pim_replay(struct store *s)
+static int pim_replay(struct store *s, bool early)
 {
 	if (!s->dir || !s->pim)
-		return false;
+		return 0;
 	struct journal *jl = NULL;
 	int nj = journals(s, &jl), k = 0;
 	struct was *wo = NULL;
-	int nwo = origs_before(s, &wo);
+	int nwo = origs_before(s, &wo, early);
 	for (int i = 0; i < nj; i++) {
 		int pid = atoi(strrchr(jl[i].name, '.') + 1);
-		bool own = pid == jid_of(s);
-		if (!own && pid > 0 && (kill(pid, 0) == 0 || errno == EPERM))
-			continue; /* a running instance's: that one sends its own */
-		/* this one's too: before the store was read once, this run's changes, or an earlier
-		 * run's with the same pid (after a restart): all go to the store now */
+		if (has_name(s->replayed, s->nrep, jl[i].name))
+			continue;
+		if (pid == jid_of(s) || (pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)))
+			continue; /* this run's changes are here; a running instance sends its own */
 		char *t = read_all(s->dir, jl[i].name);
-		if (t)
-			replay(s, t);
+		bool was = has_name(s->earlyj, s->nearlyj, jl[i].name);
+		bool all = !t || replay(s, t, early ? R_KNOWN : was ? R_REST : R_ALL);
 		free(t);
-		if (own)
-			continue; /* removed by the save that hands it over, kept when it can't */
-		char (*r)[64] = realloc(s->replayed, (s->nrep + 1) * sizeof *r);
-		if (r) {
-			s->replayed = r;
-			snprintf(s->replayed[s->nrep++], 64, "%s", jl[i].name);
+		if (early && !was)
+			name_add(&s->earlyj, &s->nearlyj, jl[i].name);
+		if (!early || all) { /* removed by the save that hands it over, kept when it can't */
+			name_add(&s->replayed, &s->nrep, jl[i].name);
+			k++;
 		}
-		k++;
 	}
 	free(jl);
 	marks_link(s);
 	origs_rebase(s, wo, nwo);
-	return k > 0;
+	return k;
+}
+
+void store_pim_replay_early(struct store *s)
+{
+	pim_replay(s, true);
+}
+
+bool store_pim_replay(struct store *s)
+{
+	return pim_replay(s, false) > 0;
 }
 
 static bool pim_save(struct store *s)

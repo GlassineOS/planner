@@ -4,7 +4,8 @@
  * aside), byte for byte: folds, parameters, alarms, time zones, dates, unknown properties and
  * components. Hand-written objects. Also over a restart (the outbox, the journal), with the
  * object changed elsewhere meanwhile, after a refused If-Match, and moved to another calendar;
- * with nothing changed nothing is sent. Driven through the queue as test_pimq. */
+ * with nothing changed nothing is sent. And the cache: shown at the start, never a
+ * reason to send, none of it when it isn't whole or its account is gone. Driven through the queue as test_pimq. */
 #include "../src/pim.c"
 #include "t.h"
 
@@ -272,6 +273,204 @@ static void clear(const char *d, int deep)
 	if (g)
 		g_dir_close(g);
 	rmdir(d);
+}
+
+/* ---- the cache ---- */
+
+static const struct pl_cal ACC[2] = { { "/u/cal/", "Cal", "", CK_EVENT | CK_TODO | CK_JOURNAL, false, false, false, "a1" },
+				      { "/u/two/", "Two", "", CK_EVENT, false, false, false, "a2" } };
+
+/* a start: the calendars there are, and what the cache has of them */
+static int start(struct pim *p, const struct pl_cal *c, int n)
+{
+	struct msg *cm = g_new0(struct msg, 1);
+	cm->kind = M_CALS, cm->ncal = n;
+	cm->cals = g_new(struct pl_cal, n);
+	memcpy(cm->cals, c, n * sizeof *c);
+	struct msg *l = cache_load(p, cm);
+	post(p, cm);
+	if (l)
+		post(p, l);
+	pim_dispatch(p);
+	return p->s->n;
+}
+
+static struct pim *again(struct store *s, const char *d, bool load)
+{
+	store_init(s, d);
+	struct pim *p = mk(s, d);
+	store_cal_clear(s);
+	p->ready = false;
+	snprintf(p->cache, sizeof p->cache, "%s/pim.cache", d);
+	if (load)
+		store_load(s);
+	return p;
+}
+
+static bool sends(struct pim *p)
+{
+	for (int i = 0; i < p->nb; i++)
+		if (p->b[i].pending)
+			return true;
+	GDir *d = g_dir_open(p->outbox, 0, NULL);
+	bool any = d && g_dir_read_name(d);
+	if (d)
+		g_dir_close(d);
+	return any;
+}
+
+static void cache_tests(const char *M, const char *theirs)
+{
+	struct store s;
+	fresh(&s);
+	char d[600], f[700];
+	memcpy(d, dir, sizeof d);
+	store_free(&s);
+	/* written once the store has been read, private */
+	struct pim *p = again(&s, d, true);
+	CHECK_INT(start(p, ACC, 2), 0); /* none yet: a full load */
+	answer(p, M_ITEM, HREF, 1, "one", M);
+	answer(p, M_ITEM, "/u/two/x.ics", 1, "x one", C[2].text);
+	pim_dispatch(p);
+	snprintf(f, sizeof f, "%s/pim.cache", d);
+	CHECK(access(f, F_OK) != 0);
+	answer(p, M_READY, "", 0, "", NULL);
+	pim_dispatch(p);
+	for (int i = 0; i < 20; i++)
+		g_main_context_iteration(p->ctx, FALSE);
+	struct stat st;
+	CHECK(stat(f, &st) == 0 && (st.st_mode & 0777) == 0600);
+	char *whole = NULL;
+	gsize wn = 0;
+	CHECK(g_file_get_contents(f, &whole, &wn, NULL));
+	store_free(&s);
+
+	/* shown at the next start before the store was asked, and nothing is sent for it */
+	p = again(&s, d, true);
+	CHECK_INT(start(p, ACC, 2), 2);
+	CHECK(store_orig(&s, HREF) && !strcmp(store_orig(&s, HREF), M));
+	CHECK(known_find(p, HREF) && !strcmp(known_find(p, HREF), "\"one\""));
+	CHECK(base_find(p, "/u/two/x.ics") && !strcmp(base_find(p, "/u/two/x.ics")->etag, "\"x one\""));
+	CHECK(!store_save(&s) && !sends(p));
+	answer(p, M_READY, "", 0, "", NULL);
+	pim_dispatch(p);
+	CHECK(store_save(&s) && !sends(p) && !p->cdirty);
+	/* gone from the store: gone, and nothing is sent */
+	answer(p, M_GONE, HREF, 0, "", NULL);
+	pim_dispatch(p);
+	CHECK(store_save(&s) && s.n == 1 && !sends(p));
+	store_free(&s);
+
+	/* its account removed, or the calendar another account's now: not shown, and not kept */
+	struct pl_cal other[2] = { ACC[0], ACC[1] };
+	snprintf(other[0].account, sizeof other[0].account, "a9");
+	p = again(&s, d, true);
+	CHECK_INT(start(p, ACC + 1, 1), 1);
+	CHECK(store_orig(&s, HREF) == NULL && known_find(p, HREF) == NULL && p->cdirty);
+	store_free(&s);
+	p = again(&s, d, true);
+	CHECK_INT(start(p, other, 2), 1);
+	answer(p, M_READY, "", 0, "", NULL);
+	pim_dispatch(p);
+	CHECK(store_save(&s) && !sends(p));
+	for (int i = 0; i < 20; i++)
+		g_main_context_iteration(p->ctx, FALSE);
+	char *now = NULL;
+	CHECK(g_file_get_contents(f, &now, NULL, NULL) && !strstr(now, "Planung") && strstr(now, "Point"));
+	g_free(now);
+	store_free(&s);
+
+	/* cut off anywhere, changed anywhere, another version, empty: none of it */
+	for (int v = 0; v < 60; v++) {
+		char *t = g_memdup2(whole, wn);
+		gsize n = wn;
+		if (v < 25)
+			n = wn * v / 25;
+		else if (v < 58)
+			t[wn * (v - 25) / 33] ^= 1;
+		else if (v == 58)
+			t[strlen(CACHE_HEAD) - 2] = '0';
+		else
+			t[n - 2] = 0;
+		g_file_set_contents(f, t, (gssize)n, NULL);
+		p = again(&s, d, true);
+		CHECK_INT(start(p, ACC, 2), 0);
+		CHECK(!p->kn || !g_hash_table_size(p->kn));
+		store_free(&s);
+		g_free(t);
+	}
+
+	/* changed here before the store was read, the object changed elsewhere meanwhile (1) or
+	 * not (0), deleted elsewhere (2): the change goes into it */
+	for (int v = 0; v < 3; v++) {
+		fresh(&s);
+		memcpy(d, dir, sizeof d);
+		store_free(&s);
+		snprintf(f, sizeof f, "%s/pim.cache", d);
+		g_file_set_contents(f, whole, (gssize)wn, NULL);
+		p = again(&s, d, true);
+		CHECK_INT(start(p, ACC, 2), 2);
+		struct entry *e = first(&s, false);
+		for (int i = 0; i < s.n; i++)
+			if (!strcmp(s.e[i]->item, HREF))
+				e = s.e[i];
+		field_set_value(&e->f, "Mine", NULL, 0);
+		CHECK(store_note(&s, e->id));
+		CHECK(!store_save(&s));
+		if (v == 1)
+			answer(p, M_ITEM, HREF, 1, "two", theirs);
+		else if (v == 2)
+			answer(p, M_GONE, HREF, 1, "", NULL);
+		answer(p, M_READY, "", 0, "", NULL);
+		pim_dispatch(p);
+		CHECK(store_save(&s));
+		char *b = body(p, e->item); /* (a new object when it was deleted) */
+		same_but("changed before the store was read", v == 1 ? theirs : M, b, "|SUMMARY|");
+		CHECK(b && strstr(b, ":Mine\r\n"));
+		g_free(b);
+		store_free(&s);
+	}
+
+	/* a change an earlier run left in the journal (0) or the outbox (1) is shown with the
+	 * cache, one made since isn't lost to it */
+	for (int v = 0; v < 2; v++) {
+		fresh(&s);
+		memcpy(d, dir, sizeof d);
+		store_free(&s);
+		snprintf(f, sizeof f, "%s/pim.cache", d);
+		g_file_set_contents(f, whole, (gssize)wn, NULL);
+		p = again(&s, d, true);
+		start(p, ACC, 2);
+		p->ready = true;
+		struct entry *e = first(&s, false);
+		for (int i = 0; i < s.n; i++)
+			if (!strcmp(s.e[i]->item, HREF))
+				e = s.e[i];
+		field_set_value(&e->f, "Earlier", NULL, 0);
+		if (v)
+			CHECK(store_save(&s));
+		else
+			CHECK(store_note(&s, e->id));
+		store_free(&s);
+		p = again(&s, d, true);
+		CHECK_INT(start(p, ACC, 2), 2);
+		for (int i = 0; i < s.n; i++)
+			if (!strcmp(s.e[i]->item, HREF))
+				e = s.e[i];
+		CHECK_STR(e->f.value, "Earlier");
+		field_set_value(&e->xf[EF_WHERE - 1], "Since", NULL, 0);
+		CHECK(store_note(&s, e->id));
+		answer(p, M_ITEM, HREF, 1, "two", theirs);
+		answer(p, M_READY, "", 0, "", NULL);
+		pim_dispatch(p);
+		CHECK(store_save(&s));
+		char *b = body(p, HREF);
+		same_but("left and changed since", theirs, b, "|SUMMARY|LOCATION|");
+		CHECK(b && strstr(b, ":Earlier\r\n") && strstr(b, ":Since\r\n"));
+		g_free(b);
+		store_free(&s);
+	}
+	g_free(whole);
 }
 
 int main(void)
@@ -554,6 +753,8 @@ int main(void)
 		g_free(b);
 		store_free(&s);
 	}
+
+	cache_tests(M, theirs);
 
 	clear(root, 3);
 	g_free(theirs);

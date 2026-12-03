@@ -111,6 +111,10 @@ $(O)/test_pimq: test/test_pimq.c src/pim.c $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | 
 $(O)/test_keep: test/test_keep.c src/pim.c $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) -Wno-unused-function $(PIM_CFLAGS) -o $@ $< $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
 
+# what a start takes (test/pim-bench.sh; not part of check)
+$(O)/bench_pim: test/bench_pim.c $(O)/pim.o $(CORE_OBJ) | $(O)
+	$(CC) $(CFLAGS) $(PIM_CFLAGS) -o $@ $< $(O)/pim.o $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
+
 check-pim: $(O)/test_pim
 	./$(O)/test_pim
 
