@@ -4,6 +4,7 @@
  * eventfd wakes its poll); the planner's thread changes the entries, decides what to send and
  * keeps it in an outbox until the store took it. */
 #include "pim.h"
+#include "ics.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -37,6 +38,7 @@ enum { M_ITEM, M_GONE, M_CALS, M_DEFS, M_READY, M_SENT, M_REFUSED };
 struct msg {
 	int kind;
 	bool del, force;
+	bool merged; /* M_SENT: another app's changes are in what was sent */
 	char coll[PL_HREF], href[PL_HREF], etag[ETAG];
 	char *text;
 	unsigned long long hash;
@@ -60,6 +62,9 @@ struct base {
 	 * a newer one), and a newer one waiting for it (kept in the outbox meanwhile) */
 	int pending;
 	bool again;
+	/* another app changed it while a change made here wasn't sent: what the planner shows of it
+	 * is older than its text */
+	bool stale;
 };
 
 struct op {
@@ -67,6 +72,8 @@ struct op {
 	bool del;
 	char href[PL_HREF], etag[ETAG];
 	char *text;
+	char *base; /* what the store had when the change was made (NULL: a new object) */
+	char *body; /* text's change in what the store has now, after a conflict */
 	unsigned long long hash;
 	int tries;
 };
@@ -96,6 +103,8 @@ struct pim {
 	int nb;
 	bool ready;
 	uint32_t watch;             /* the entry whose page is open */
+	hrefs *replayed;            /* objects whose outbox change is an earlier run's, until a save */
+	int nreplayed;
 	hrefs *refused;             /* UIDs whose new object the store refused: kept in the journal */
 	int nrefused;
 	char gone[PL_HREF];         /* its object, deleted elsewhere while open: Keep it or Close */
@@ -685,7 +694,7 @@ static void op_later(struct op *o, int ms)
 static void op_done(struct op *o)
 {
 	g_atomic_int_add(&o->p->inflight, -1);
-	g_free(o->text);
+	g_free(o->text), g_free(o->base), g_free(o->body);
 	g_free(o);
 }
 
@@ -705,7 +714,7 @@ static gboolean w_op(gpointer d)
 		snprintf(h, sizeof h, "Content-Type: text/calendar; charset=utf-8\r\n%s%s\r\n", *o->etag ? "If-Match: " : "If-None-Match: *",
 			 o->etag);
 	struct resp r;
-	bool ok = http(p, o->del ? "DELETE" : "PUT", o->href, h, o->del ? NULL : o->text, &r);
+	bool ok = http(p, o->del ? "DELETE" : "PUT", o->href, h, o->del ? NULL : o->body ? o->body : o->text, &r);
 	if (!ok || r.status == 0 || r.status == 401 || r.status >= 500) {
 		resp_free(&r);
 		p->access = false; /* the store may have moved, its sign-in changed: asked again */
@@ -719,14 +728,48 @@ static gboolean w_op(gpointer d)
 		return G_SOURCE_REMOVE;
 	}
 	if (r.status == 412 && ++o->tries) {
-		/* changed meanwhile elsewhere: the planner's change is the later one, and wins as a
-		 * whole object (pim 001's rule for conflicts); against its etag now */
+		/* changed meanwhile elsewhere: the change made here goes into the object as it is
+		 * now (its properties alone), against its etag now */
 		struct resp g;
 		bool got = http(p, "GET", o->href, NULL, NULL, &g);
-		snprintf(o->etag, sizeof o->etag, "%s", got && g.status / 100 == 2 ? g.etag : "");
-		bool gone = got && g.status == 404;
+		bool gone = got && g.status == 404, have = got && g.status / 100 == 2;
+		bool fits = true;
+		if (have && !o->del) {
+			char at[24];
+			time_t now = time(NULL);
+			struct tm tm;
+			gmtime_r(&now, &tm);
+			strftime(at, sizeof at, "%Y%m%dT%H%M%SZ", &tm);
+			char *m = ics_patch(g.body, o->base, o->text, at);
+			fits = m != NULL;
+			g_free(o->body);
+			o->body = m ? g_strdup(m) : NULL;
+			free(m);
+		} else if (gone) /* deleted elsewhere: the edited one stays (pim 001 FR-044) */
+			g_clear_pointer(&o->body, g_free);
+		if (have || gone)
+			snprintf(o->etag, sizeof o->etag, "%s", have ? g.etag : "");
 		resp_free(&g);
 		resp_free(&r);
+		if (!fits) { /* not the same object any more: never written over */
+			fprintf(stderr, "glassine-planner: another object is at %s now\n", o->href);
+			struct msg *m = g_new0(struct msg, 1);
+			m->kind = M_REFUSED, m->hash = o->hash;
+			snprintf(m->href, sizeof m->href, "%s", o->href);
+			post(p, m);
+			m = g_new0(struct msg, 1);
+			m->kind = M_GONE;
+			snprintf(m->href, sizeof m->href, "%s", o->href);
+			known_drop(p, o->href);
+			post(p, m);
+			op_done(o);
+			return G_SOURCE_REMOVE;
+		}
+		if (!have && !gone) { /* no answer: asked again */
+			p->access = false;
+			op_later(o, 5000);
+			return G_SOURCE_REMOVE;
+		}
 		if (gone && o->del) {
 			known_drop(p, o->href);
 			struct msg *m = g_new0(struct msg, 1);
@@ -741,6 +784,7 @@ static gboolean w_op(gpointer d)
 	}
 	struct msg *m = g_new0(struct msg, 1);
 	snprintf(m->href, sizeof m->href, "%s", o->href);
+	coll_of(o->href, m->coll, sizeof m->coll);
 	m->del = o->del, m->hash = o->hash;
 	if (r.status / 100 == 2 || (o->del && r.status == 404)) {
 		m->kind = M_SENT;
@@ -757,6 +801,8 @@ static gboolean w_op(gpointer d)
 			}
 			known_set(p, o->href, et);
 			snprintf(m->etag, sizeof m->etag, "%s", et);
+			m->merged = o->body != NULL;
+			m->text = g_strdup(o->body ? o->body : o->text);
 		}
 		post(p, m);
 	} else {
@@ -829,7 +875,8 @@ static void box_name(const struct pim *p, const char *href, char *o, size_t n)
 	snprintf(o, n, "%s/%016llx.op", p->outbox, fnv(href));
 }
 
-/* the change kept until the store has it (FR-024: a crash or a store not answering loses
+/* the change kept until the store has it, with the text it was made to (the first bytes after
+ * the header, their count on its last line) (FR-024: a crash or a store not answering loses
  * nothing) */
 static bool box_write(struct pim *p, const struct op *o)
 {
@@ -840,9 +887,20 @@ static bool box_write(struct pim *p, const struct op *o)
 	int fd = open(t, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
 	if (fd < 0)
 		return false;
-	char *h = g_strdup_printf("%s\n%s\n%016llx\n", o->del ? "DELETE" : "PUT", o->href, o->hash);
-	bool ok = write(fd, h, strlen(h)) == (ssize_t)strlen(h) && (o->del || write(fd, o->text, strlen(o->text)) == (ssize_t)strlen(o->text));
-	g_free(h);
+	size_t nb = !o->del && o->base ? strlen(o->base) : 0;
+	GString *h = g_string_new(NULL);
+	g_string_append_printf(h, "%s\n%s\n%016llx %zu\n", o->del ? "DELETE" : "PUT", o->href, o->hash, nb);
+	if (!o->del)
+		g_string_append_printf(h, "%s%s", nb ? o->base : "", o->text);
+	bool ok = true;
+	for (size_t k = 0; ok && k < h->len;) {
+		ssize_t w = write(fd, h->str + k, h->len - k);
+		if (w < 0 && errno == EINTR)
+			continue;
+		ok = w > 0;
+		k += w > 0 ? (size_t)w : 0;
+	}
+	g_string_free(h, TRUE);
 	ok = fsync(fd) == 0 && ok;
 	close(fd);
 	return ok && rename(t, f) == 0;
@@ -862,10 +920,12 @@ static void box_done(struct pim *p, const char *href, bool del, unsigned long lo
 	g_free(t);
 }
 
-static void send_op(struct pim *p, bool del, const char *href, const char *etag, char *text, unsigned long long hash)
+static void send_op(struct pim *p, bool del, const char *href, const char *etag, char *text, const char *base,
+		    unsigned long long hash)
 {
 	struct op *o = g_new0(struct op, 1);
 	o->p = p, o->del = del, o->text = text, o->hash = hash;
+	o->base = base ? g_strdup(base) : NULL;
 	snprintf(o->href, sizeof o->href, "%s", href);
 	snprintf(o->etag, sizeof o->etag, "%s", etag ? etag : "");
 	/* (in the outbox already: push writes it first, and a failure there keeps the journal) */
@@ -930,9 +990,9 @@ void pim_set_default(struct pim *p, int kind, const char *href)
 }
 
 /* the change kept in the outbox only (one is on its way for the object): sent after it */
-static bool box_keep(struct pim *p, bool del, const char *href, const char *text, unsigned long long hash)
+static bool box_keep(struct pim *p, bool del, const char *href, const char *text, const char *base, unsigned long long hash)
 {
-	struct op o = { .p = p, .del = del, .hash = hash, .text = (char *)text };
+	struct op o = { .p = p, .del = del, .hash = hash, .text = (char *)text, .base = (char *)base };
 	snprintf(o.href, sizeof o.href, "%s", href);
 	return box_write(p, &o);
 }
@@ -952,6 +1012,7 @@ static void items_move(struct store *s, const char *uid, const char *from, const
 		struct entry *x = i < s->n ? s->e[i] : s->ph[i - s->n];
 		if (strcmp(x->item, from) || (uid && strcmp(x->uid, uid)))
 			continue;
+		store_orig_move(s, x->uid, from, to); /* its own text goes along */
 		snprintf(x->item, sizeof x->item, "%s", to);
 		if (cal)
 			snprintf(x->cal, sizeof x->cal, "%s", cal);
@@ -1027,37 +1088,42 @@ static bool push(struct store *s, void *ud)
 		const struct pl_cal *c = store_cal(s, coll);
 		if (!c || c->ro)
 			continue; /* a read-only calendar's (or one the store no longer lists): never written */
-		char *t = store_item_ics(s, x->uid, x->item);
-		if (!t)
-			continue;
-		unsigned long long h = fnv(t);
+		unsigned long long h = item_hash(s, x->uid, x->item);
 		struct base *b = base_find(p, x->item);
-		if (b && b->hash == h) {
+		if (!h || (b && b->hash == h))
+			continue;
+		bool later = b && b->pending; /* after the one on its way */
+		const char *was = b && *b->etag ? store_orig(s, x->item) : NULL;
+		/* the object's own text with the change in it (never the model's rendering of it) */
+		char *t = store_item_body(s, x->uid, x->item, !later);
+		if (!t) {
+			fprintf(stderr, "glassine-planner: a change doesn't fit %s\n", x->item);
+			ok = false;
+			continue;
+		}
+		if (was && !later && !strcmp(t, was)) { /* nothing the store doesn't have */
+			b->hash = h;
 			free(t);
 			continue;
 		}
-		if (b && b->pending) { /* after the one on its way */
-			bool kept = box_keep(p, false, x->item, t, h);
-			free(t);
-			b->again = true;
-			if (!kept)
-				ok = false;
-			continue;
-		}
-		char et[ETAG] = "";
-		if (b)
-			snprintf(et, sizeof et, "%s", b->etag);
-		if (!box_keep(p, false, x->item, t, h)) {
-			free(t);
+		char *base = was ? g_strdup(was) : NULL;
+		if (!box_keep(p, false, x->item, t, base, h)) {
 			ok = false; /* (a full disk): kept in the journal */
-			continue;
+			if (later)
+				b->again = true;
+		} else if (later)
+			b->again = true;
+		else {
+			char et[ETAG] = "";
+			if (b)
+				snprintf(et, sizeof et, "%s", b->etag);
+			b = base_put(p, x->item);
+			snprintf(b->uid, sizeof b->uid, "%s", x->uid);
+			b->hash = h, b->deleting = false, b->pending++;
+			send_op(p, false, x->item, et, g_strdup(t), base, h);
 		}
-		b = base_put(p, x->item);
-		snprintf(b->uid, sizeof b->uid, "%s", x->uid);
-		b->hash = h, b->deleting = false, b->pending++;
-		char *gt = g_strdup(t);
+		g_free(base);
 		free(t);
-		send_op(p, false, x->item, et, gt, h);
 	}
 	g_hash_table_destroy(done);
 	/* objects none of whose entries are here any more */
@@ -1070,7 +1136,7 @@ static bool push(struct store *s, void *ud)
 			kept = !strcmp(s->e[j]->item, b->href);
 		if (kept)
 			continue;
-		if (!box_keep(p, true, b->href, NULL, b->hash)) {
+		if (!box_keep(p, true, b->href, NULL, NULL, b->hash)) {
 			ok = false;
 			continue;
 		}
@@ -1079,13 +1145,24 @@ static bool push(struct store *s, void *ud)
 			continue;
 		}
 		b->deleting = true, b->pending++;
-		send_op(p, true, b->href, b->etag, NULL, b->hash);
+		send_op(p, true, b->href, b->etag, NULL, NULL, b->hash);
 	}
+	/* an earlier run's changes the store has by now */
+	for (int i = 0; ok && i < p->nreplayed; i++) {
+		struct base *b = base_find(p, p->replayed[i]);
+		if (b && (b->pending || b->deleting))
+			continue;
+		char f[PATH_MAX + 32];
+		box_name(p, p->replayed[i], f, sizeof f);
+		unlink(f);
+	}
+	if (ok)
+		p->nreplayed = 0;
 	return ok;
 }
 
 /* the outbox of an earlier run, over what the store has: its changes the planner's again,
- * sent with the next save */
+ * sent with the next save (which replaces them in the outbox) */
 static void box_replay(struct pim *p)
 {
 	GDir *d = g_dir_open(p->outbox, 0, NULL);
@@ -1104,12 +1181,22 @@ static void box_replay(struct pim *p)
 				if (!strncmp(t, "DELETE", 6))
 					store_drop_item(p->s, href);
 				else {
-					/* not the store's version: its etag stays the store's (a save sends it) */
-					store_take_item(p->s, coll, href, l3 + 1, NULL, 0);
+					/* not the store's version: its etag and text stay the store's (a save sends
+					 * the change into it) */
+					char *sp = strchr(l2 + 1, ' ');
+					size_t nb = sp && sp < l3 ? strtoul(sp + 1, NULL, 10) : 0, all = strlen(l3 + 1);
+					char *base = nb && nb <= all ? g_strndup(l3 + 1, nb) : NULL;
+					store_take_change(p->s, coll, href, base, l3 + 1 + (nb <= all ? nb : 0));
+					g_free(base);
 				}
+				char own[PATH_MAX + 32];
+				box_name(p, href, own, sizeof own);
+				if (strcmp(own, f))
+					rename(f, own); /* by its object, so the save replaces it */
+				p->replayed = g_renew(hrefs, p->replayed, p->nreplayed + 1);
+				snprintf(p->replayed[p->nreplayed++], PL_HREF, "%s", href);
 			}
 		}
-		unlink(f);
 		g_free(t);
 		g_free(f);
 	}
@@ -1150,6 +1237,8 @@ int pim_dispatch(struct pim *p)
 				/* changed here too, not yet sent: the change made here is the later one;
 				 * sent against the store's version now */
 				snprintf(b->etag, sizeof b->etag, "%s", m->etag);
+				store_orig_text(s, m->href, m->text);
+				b->stale = true;
 				ret |= PIM_SAVE;
 				break;
 			}
@@ -1159,7 +1248,7 @@ int pim_dispatch(struct pim *p)
 				snprintf(b->etag, sizeof b->etag, "%s", m->etag);
 				snprintf(b->uid, sizeof b->uid, "%s", uid);
 				b->hash = item_hash(s, uid, m->href);
-				b->deleting = false;
+				b->deleting = b->stale = false;
 			}
 			ret |= PIM_ENTRIES;
 			break;
@@ -1213,6 +1302,15 @@ int pim_dispatch(struct pim *p)
 				snprintf(b->etag, sizeof b->etag, "%s", m->etag);
 				if (b->hash != m->hash) /* (a hash of 0: refused meanwhile) */
 					b->hash = m->hash;
+				store_item_sent(s, m->href, m->text);
+				b->stale = b->stale || m->merged;
+				if (b->stale && m->text && item_hash(s, b->uid, m->href) == b->hash) {
+					/* another app's changes with it: shown now */
+					char uid[PL_UID];
+					if (store_take_item(s, m->coll, m->href, m->text, uid, sizeof uid))
+						b->hash = item_hash(s, uid, m->href), b->again = b->stale = false;
+					ret |= PIM_ENTRIES;
+				}
 				if (b->again)
 					b->again = false, ret |= PIM_SAVE;
 			}
@@ -1359,6 +1457,7 @@ void pim_close(struct pim *p)
 	g_free(p->kn);
 	g_free(p->colls);
 	g_free(p->b);
+	g_free(p->replayed);
 	if (p->s->push_ud == p)
 		p->s->push = NULL, p->s->push_ud = NULL;
 	g_free(p);

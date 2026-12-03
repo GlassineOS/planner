@@ -227,6 +227,16 @@ struct pl_del {
 	long long rid;
 };
 
+/* a calendar object as the store has it (its own text), and the planner's rendering of what
+ * it read from it: a change is put into the text (ics.h), never written from the model */
+struct pl_orig {
+	char item[PL_HREF]; /* "": not in the store now (moved, deleted elsewhere): by its uid */
+	char uid[PL_UID];
+	char *text, *base;
+	char *next; /* the rendering being sent */
+	bool kept;  /* in pim.orig.<jid>, beside the journal */
+};
+
 struct store {
 	struct entry **e;
 	int n, cap;
@@ -279,6 +289,9 @@ struct store {
 	/* pim: the object deleted elsewhere while its page is open (FR-015): its entries are kept
 	 * in the journal until the person answers */
 	char hold[PL_HREF];
+	struct pl_orig *orig;
+	int norig;
+	bool origkept; /* some of its pim.orig files may be there */
 	char (*hide)[PL_HREF];
 	int nhide;
 };
@@ -294,6 +307,21 @@ char *store_item_ics(struct store *s, const char *uid, const char *item);
  * planner had of it (by UID and RECURRENCE-ID, so open pages and regions keep them); its uid
  * into uid. false: nothing in it */
 bool store_take_item(struct store *s, const char *coll, const char *href, const char *text, char *uid, size_t n);
+/* the object to send for item: its own text with what changed here put into it, or a new one.
+ * sending: this rendering is what store_item_sent is told of. NULL: no entry is in it, or the
+ * change doesn't fit the text (never rewritten for that) */
+char *store_item_body(struct store *s, const char *uid, const char *item, bool sending);
+/* the store has text for item now, as store_item_body rendered it last (sending) */
+void store_item_sent(struct store *s, const char *item, const char *text);
+/* item's text as the store has it; NULL none */
+const char *store_orig(const struct store *s, const char *item);
+/* another app changed item meanwhile: what is changed here goes into text now */
+void store_orig_text(struct store *s, const char *item, const char *text);
+/* entries' object item ("": uid's) is another one now */
+void store_orig_move(struct store *s, const char *uid, const char *from, const char *to);
+/* a change made in an earlier run over base (the text it was made to; NULL unknown), as body:
+ * item's entries with it, to be sent into the text the store has now */
+void store_take_change(struct store *s, const char *coll, const char *href, const char *base, const char *body);
 /* calendar object href gone from the store: its entries go */
 void store_drop_item(struct store *s, const char *href);
 /* the journals of instances that ended before saving, over what the store holds now (after
