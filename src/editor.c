@@ -18,7 +18,7 @@ static void reset(struct editor *e)
 	memset(e, 0, sizeof *e);
 	e->data = data;
 	e->uses = -1;
-	e->drop_side = -1;
+	ui_flex_arrange_init(&e->a, &tmpl_flex_ops, NULL);
 }
 
 void editor_close(struct editor *e)
@@ -31,6 +31,7 @@ void editor_open_edit(struct editor *e, const struct tmpl *t)
 {
 	reset(e);
 	e->t = tmpl_clone(t);
+	e->a.tree = e->t;
 	/* FR-032: an edit applies wherever the template is used; ask first (board templates.used) */
 	e->ov = EO_USED;
 }
@@ -53,6 +54,7 @@ void editor_open_copy(struct editor *e, const struct tmpl *t)
 {
 	reset(e);
 	e->t = tmpl_clone(t);
+	e->a.tree = e->t;
 	make_copy(e);
 }
 
@@ -61,6 +63,7 @@ void editor_open_new(struct editor *e, enum pkind k)
 	reset(e);
 	struct tmpl blank = { NULL, k, NULL, NULL, NULL };
 	e->t = tmpl_clone(&blank);
+	e->a.tree = e->t;
 	char id[TMPL_ID], name[64];
 	tmpl_new_id(id, sizeof id);
 	snprintf(name, sizeof name, "New %s template", pkind_name(k));
@@ -69,118 +72,17 @@ void editor_open_new(struct editor *e, enum pkind k)
 	e->fresh = true;
 }
 
-/* ---- the tree ---- */
+/* ---- the tree (the library's: glassine-ui-flex.h) ---- */
 
 struct tnode *editor_parent(struct tnode *root, const struct tnode *n, int *idx)
 {
-	if (!root || root == n)
-		return NULL;
-	for (int i = 0; i < root->nc; i++) {
-		if (root->c[i] == n) {
-			if (idx)
-				*idx = i;
-			return root;
-		}
-		struct tnode *p = editor_parent(root->c[i], n, idx);
-		if (p)
-			return p;
-	}
-	return NULL;
+	struct tmpl sub = { .root = root };
+	return ui_flex_parent(&tmpl_flex_ops, &sub, n, idx);
 }
 
 int editor_widgets(const struct tnode *n)
 {
-	if (!n)
-		return 0;
-	if (n->k == N_WIDGET)
-		return 1;
-	int k = 0;
-	for (int i = 0; i < n->nc; i++)
-		k += editor_widgets(n->c[i]);
-	return k;
-}
-
-static void take_out(struct tnode *p, int i)
-{
-	memmove(&p->c[i], &p->c[i + 1], (p->nc - i - 1) * sizeof *p->c);
-	p->nc--;
-}
-
-static void put_in(struct tnode *p, int i, struct tnode *n)
-{
-	memmove(&p->c[i + 1], &p->c[i], (p->nc - i) * sizeof *p->c);
-	p->c[i] = n;
-	p->nc++;
-}
-
-/* n leaves the tree; a row or column left with one child gives way to it, an empty one goes */
-static void detach(struct tmpl *t, struct tnode *n)
-{
-	int i;
-	struct tnode *p = editor_parent(t->root, n, &i);
-	if (!p)
-		return;
-	take_out(p, i);
-	while (p != t->root && p->nc <= 1) {
-		int j;
-		struct tnode *g = editor_parent(t->root, p, &j);
-		if (!g)
-			break;
-		if (p->nc == 1) {
-			struct tnode *only = p->c[0];
-			if (!(only->w > 0))
-				only->w = p->w;
-			only->grow |= p->grow;
-			g->c[j] = only;
-			p->nc = 0;
-			tnode_free(p);
-			break;
-		}
-		take_out(g, j);
-		tnode_free(p);
-		p = g;
-	}
-	/* a root with one row or column under it takes its place */
-	if (t->root->nc == 1 && t->root->c[0]->k != N_WIDGET) {
-		struct tnode *only = t->root->c[0];
-		t->root->nc = 0;
-		tnode_free(t->root);
-		only->w = 0;
-		t->root = only;
-	}
-}
-
-static enum nkind kind_now(const struct editor *e, const struct tnode *n, bool land)
-{
-	return land && n->land != N_WIDGET ? n->land : n->k;
-}
-
-/* put n beside target: along target's parent when that runs the way asked, else in a new row
- * or column in target's place */
-static bool insert_by(struct editor *e, struct tnode *n, struct tnode *target, int side, bool land)
-{
-	enum nkind axis = side < 2 ? N_ROW : N_COL;
-	bool after = side == 1 || side == 3;
-	int i;
-	struct tnode *p = editor_parent(e->t->root, target, &i);
-	if (!p)
-		return false;
-	if (kind_now(e, p, land) == axis && p->nc < TN_KIDS) {
-		put_in(p, after ? i + 1 : i, n);
-		return true;
-	}
-	struct tnode *w = tnode_new(axis);
-	if (!w)
-		return false;
-	w->land = axis; /* stays the same kind when turned */
-	w->w = target->w;
-	w->grow = target->grow;
-	target->w = 0;
-	w->c[0] = after ? target : n;
-	w->c[1] = after ? n : target;
-	w->nc = 2;
-	p->c[i] = w;
-	return true;
+	return ui_flex_items(&tmpl_flex_ops, n);
 }
 
 static const char *default_title(enum wkind k, int period)
@@ -219,24 +121,10 @@ static bool add_widget(struct editor *e, enum wkind k)
 	struct tnode *n = new_widget(e, k);
 	if (!n)
 		return false;
-	bool ok = false;
-	if (e->sel && editor_parent(e->t->root, e->sel, NULL)) {
-		int i;
-		struct tnode *p = editor_parent(e->t->root, e->sel, &i);
-		if (p->nc < TN_KIDS) {
-			put_in(p, i + 1, n);
-			ok = true;
-		} else
-			ok = insert_by(e, n, e->sel, kind_now(e, p, e->turned) == N_ROW ? 3 : 1, e->turned);
-	} else if (e->t->root->nc < TN_KIDS) {
-		e->t->root->c[e->t->root->nc++] = n;
-		ok = true;
-	}
-	if (!ok) {
+	if (!ui_flex_add(&e->a, n)) {
 		tnode_free(n);
 		return false;
 	}
-	e->sel = n;
 	return true;
 }
 
@@ -294,7 +182,7 @@ void editor_name_value(struct editor *e, const char *text)
 		n[l - 1] = 0;
 	if (!e->t->name || strcmp(e->t->name, n)) {
 		tmpl_set_str(&e->t->name, n);
-		e->dirty = true;
+		e->a.dirty = true;
 	}
 }
 
@@ -312,7 +200,7 @@ static void set_slot(struct editor *e, struct tnode *s, const char *name)
 		t[0] = (char)toupper((unsigned char)t[0]);
 		tmpl_set_str(&s->title, t);
 	}
-	e->dirty = true;
+	e->a.dirty = true;
 }
 
 /* FR-027 and the edge case "a template edit removes the only widget showing a slot that has
@@ -345,8 +233,7 @@ static void removal_notice(struct editor *e, const struct tnode *s)
 
 void editor_turned_size(double W, double H, double *tw, double *th)
 {
-	*tw = H + SYS_BAR;
-	*th = W - SYS_BAR;
+	ui_flex_turned_size(W, H, SYS_BAR, tw, th);
 }
 
 bool editor_edited_shipped(const struct editor *e)
@@ -423,29 +310,56 @@ int editor_uses(const struct store *s, const struct tmpl *t, bool *def)
 	return n;
 }
 
-int editor_drop_at(const struct grid *g, const struct tnode *sel, double x, double y, const struct tnode **target)
+void editor_flex_grid(const struct grid *g, UiFlexGrid *out)
 {
-	for (int i = 0; i < g->n; i++) {
-		const struct placed *p = &g->p[i];
-		if (p->n == sel || x < p->x || x >= p->x + p->w || y < p->y || y >= p->y + p->h)
-			continue;
-		double d[4] = { x - p->x, p->x + p->w - x, y - p->y, p->y + p->h - y };
-		int side = 0;
-		for (int k = 1; k < 4; k++)
-			if (d[k] < d[side])
-				side = k;
-		if (target)
-			*target = p->n;
-		return side;
-	}
-	if (target)
-		*target = NULL;
-	return -1;
+	out->n = g->n;
+	out->short_ = g->short_;
+	out->deficit = g->deficit;
+	for (int i = 0; i < g->n; i++)
+		out->p[i] = (UiFlexPlaced){ g->p[i].n, g->p[i].x, g->p[i].y, g->p[i].w, g->p[i].h };
 }
 
-int editor_edge_steps(double dx, double dy)
+int editor_drop_at(const struct grid *g, const struct tnode *sel, double x, double y, const struct tnode **target)
 {
-	return (int)lround((fabs(dx) > fabs(dy) ? dx : dy) / 60);
+	UiFlexGrid f;
+	const void *t = NULL;
+	editor_flex_grid(g, &f);
+	int side = ui_flex_drop_at(&f, sel, x, y, &t);
+	if (target)
+		*target = t;
+	return side;
+}
+
+int editor_press(struct editor *e, const struct grid *g, double x, double y, double ox, double oy)
+{
+	UiFlexGrid f;
+	editor_flex_grid(g, &f);
+	return ui_flex_press(&e->a, &f, x, y, ox, oy);
+}
+
+int editor_motion(struct editor *e, const struct grid *g, double x, double y, double ox, double oy)
+{
+	UiFlexGrid f;
+	editor_flex_grid(g, &f);
+	return ui_flex_motion(&e->a, &f, x, y, ox, oy);
+}
+
+int editor_release(struct editor *e, const struct grid *g, double x, double y, double ox, double oy)
+{
+	UiFlexGrid f;
+	editor_flex_grid(g, &f);
+	int r = ui_flex_release(&e->a, &f, x, y, ox, oy);
+	if (r & UI_FLEX_R_ACTED) { /* an action done by hand: as any other, it ends naming and the last notice */
+		e->naming = false;
+		e->notice[0] = 0;
+	}
+	return r;
+}
+
+void editor_fit(struct editor *e, need_fn need, void *ud, double w, double h, double tw, double th, int land)
+{
+	struct grid_ctx c = { need, ud };
+	ui_flex_fit(&e->a, &c, w, h, tw, th, land);
 }
 
 void editor_ink(struct editor *e, int which, uint32_t k, const struct pl_point *p, int n)
@@ -485,7 +399,7 @@ void editor_ink_value(struct editor *e, int which, const char *text, const uint3
 		editor_name_value(e, text);
 		return;
 	}
-	struct tnode *s = is_widget(e, e->sel) ? e->sel : NULL;
+	struct tnode *s = is_widget(e, ED_SEL(e)) ? ED_SEL(e) : NULL;
 	char name[32];
 	slot_clean(name, sizeof name, text ? text : "");
 	if (s && s->wg == W_NOTES && *name && strcmp(s->slot ? s->slot : "notes", name))
@@ -501,39 +415,23 @@ enum ed_result editor_act(struct editor *e, enum ed_op op, int arg, const char *
 {
 	if (!e->t)
 		return ER_NONE;
-	struct tnode *s = is_widget(e, e->sel) ? e->sel : NULL;
+	struct tnode *s = is_widget(e, ED_SEL(e)) ? ED_SEL(e) : NULL;
 	if (op != ED_NAME)
 		e->naming = false;
 	e->notice[0] = 0;
 	switch (op) {
 	case ED_SELECT:
-		e->sel = is_widget(e, e->target) ? e->target : NULL;
+		ui_flex_act(&e->a, UI_FLEX_SELECT, 0);
 		e->ov = EO_NONE;
 		return ER_CHANGED;
 	case ED_BEFORE:
-	case ED_AFTER: {
-		int i;
-		struct tnode *p = s ? editor_parent(e->t->root, s, &i) : NULL;
-		int j = op == ED_BEFORE ? i - 1 : i + 1;
-		if (!p || j < 0 || j >= p->nc)
-			return ER_NONE;
-		p->c[i] = p->c[j];
-		p->c[j] = s;
-		e->dirty = true;
-		return ER_CHANGED;
-	}
+	case ED_AFTER:
 	case ED_LESS:
-	case ED_MORE: {
-		if (!s)
-			return ER_NONE;
-		double w = s->w > 0 ? s->w : 1;
-		w += op == ED_MORE ? 1 : -1;
-		if (w < 1 || w > 9)
-			return ER_NONE;
-		s->w = w;
-		e->dirty = true;
-		return ER_CHANGED;
-	}
+	case ED_MORE:
+	case ED_GROW:
+	case ED_LAND:
+	case ED_DROP:
+		return ui_flex_act(&e->a, op, arg) ? ER_CHANGED : ER_NONE;
 	case ED_SETTINGS:
 		if (!s)
 			return ER_NONE;
@@ -543,10 +441,7 @@ enum ed_result editor_act(struct editor *e, enum ed_op op, int arg, const char *
 		if (!s)
 			return ER_NONE;
 		removal_notice(e, s);
-		detach(e->t, s);
-		tnode_free(s);
-		e->sel = NULL;
-		e->dirty = true;
+		ui_flex_act(&e->a, UI_FLEX_REMOVE, 0);
 		return ER_CHANGED;
 	case ED_ADD:
 		e->ov = EO_ADD;
@@ -555,17 +450,17 @@ enum ed_result editor_act(struct editor *e, enum ed_op op, int arg, const char *
 		if (arg < 0 || arg >= W_NWIDGETS || !add_widget(e, arg))
 			return ER_NONE;
 		e->ov = EO_NONE;
-		e->dirty = true;
+		e->a.dirty = true;
 		return ER_CHANGED;
 	case ED_TURN:
-		e->turned = !e->turned;
+		ui_flex_act(&e->a, UI_FLEX_TURN, 0);
 		return ER_CHANGED;
 	case ED_NAME:
 		e->naming = true;
 		e->ov = EO_NONE;
 		return ER_CHANGED;
 	case ED_SAVE: {
-		if (e->short_)
+		if (!ui_flex_done(&e->a))
 			return ER_NONE; /* FR-044: not until it fits */
 		if (e->name.value && *e->name.value)
 			editor_name_value(e, e->name.value);
@@ -576,7 +471,7 @@ enum ed_result editor_act(struct editor *e, enum ed_op op, int arg, const char *
 		return ER_SAVED;
 	}
 	case ED_CANCEL:
-		if (e->dirty && e->ov != EO_DISCARD) {
+		if (ui_flex_cancel(&e->a, e->ov == EO_DISCARD)) {
 			e->ov = EO_DISCARD;
 			return ER_CHANGED;
 		}
@@ -613,7 +508,7 @@ enum ed_result editor_act(struct editor *e, enum ed_op op, int arg, const char *
 		if (f < 0 || t > 24 || t - f < 2)
 			return ER_NONE;
 		s->from = f, s->to = t;
-		e->dirty = true;
+		e->a.dirty = true;
 		return ER_CHANGED;
 	}
 	case ED_PERIOD: {
@@ -624,7 +519,7 @@ enum ed_result editor_act(struct editor *e, enum ed_op op, int arg, const char *
 		s->period = (cur + 1) % 3;
 		if (s->wg == W_TODO && (!s->title || (old && !strcmp(s->title, old))))
 			tmpl_set_str(&s->title, default_title(s->wg, s->period));
-		e->dirty = true;
+		e->a.dirty = true;
 		return ER_CHANGED;
 	}
 	case ED_SLOTS:
@@ -642,37 +537,6 @@ enum ed_result editor_act(struct editor *e, enum ed_op op, int arg, const char *
 		snprintf(name, sizeof name, "%s", sl[arg]);
 		set_slot(e, s, name);
 		e->ov = EO_WSET;
-		return ER_CHANGED;
-	}
-	case ED_GROW:
-		if (!s)
-			return ER_NONE;
-		s->grow = !s->grow;
-		e->dirty = true;
-		return ER_CHANGED;
-	case ED_LAND: {
-		struct tnode *p = s ? editor_parent(e->t->root, s, NULL) : NULL;
-		if (!p)
-			return ER_NONE;
-		p->land = (p->land == N_WIDGET ? p->k : p->land) == N_ROW ? N_COL : N_ROW;
-		e->dirty = true;
-		return ER_CHANGED;
-	}
-	case ED_DROP: {
-		if (!s || !is_widget(e, e->target) || e->target == s || arg < 0 || arg > 3)
-			return ER_NONE;
-		struct tnode *t = e->target;
-		detach(e->t, s);
-		if (!insert_by(e, s, t, arg, e->turned)) {
-			/* nowhere to put it: back at the end of the root */
-			if (e->t->root->nc < TN_KIDS)
-				e->t->root->c[e->t->root->nc++] = s;
-			else {
-				tnode_free(s);
-				e->sel = NULL;
-			}
-		}
-		e->dirty = true;
 		return ER_CHANGED;
 	}
 	}

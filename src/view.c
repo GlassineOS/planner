@@ -18,7 +18,7 @@ int pl_trace;
 double pl_tr_text_ms, pl_tr_ink_ms, pl_tr_paint_ms, pl_tr_diff_ms;
 int pl_tr_text_n, pl_tr_ink_n;
 
-#define PAD 12          /* the page's inset */
+#define PAD V_PAD       /* the page's inset */
 #define BAR V_BAR       /* the header bar */
 #define GUTTER 40       /* the agenda's hour gutter */
 #define INK_SIZE 19.0   /* the size ink is written at in a field; smaller places scale it */
@@ -4448,10 +4448,9 @@ void view_paint_refused(const struct look *L, cairo_t *cr, double W, double H, s
  * the page reaches the editor's screen: its taps select widgets, and no entry can be written,
  * ticked or moved here (FR-045). */
 
-#define ED_BAR 57 /* the editor's bar at the foot */
+#define ED_BAR UI_FLEX_BAR /* the editor's bar at the foot */
 
 static const char *const IC_TRASH = "M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13";
-static const char *const IC_ROTATE = "M4 9h11v11H4z M14 3a7 7 0 0 1 6 6 M20 5v4h-4";
 static const char *const IC_UNDO = "M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3";
 static const char *const IC_W[W_NWIDGETS] = {
 	"M4 5h16v15H4z M8 3v4 M16 3v4 M8 11h5 M8 15h8", "M4 5h16v15H4z M8 3v4 M16 3v4 M8 11h5 M8 15h8",
@@ -5246,46 +5245,21 @@ static void ed_hit(struct ctx *c, double x, double y, double w, double h, enum e
 
 static UiFont btn_font(const struct look *L)
 {
-	UiFont bf = L->voice == V_WHITE ? fam(L->mono, 600, 0, 11.5f) : L->label;
-	if (L->voice == V_WHITE)
-		bf.tcase = UI_CASE_UPPER, bf.ls = 0.08f;
-	return bf;
+	return L->fx.btn;
 }
 
-/* a button (planner.css .pl-btn): 0 plain, 1 primary, 2 off, 3 quiet; its width */
+/* the library's controls give their targets here (ed_hit) */
+static void ed_sink(void *ud, double x, double y, double w, double h, int op, int arg)
+{
+	ed_hit(ud, x, y, w, h, (enum ed_op)op, arg);
+}
+
+/* a button (planner.css .pl-btn): 0 plain, 1 primary, 2 off, 3 quiet; its width. GlassineOS/ui's. */
 static double ed_btn(struct ctx *c, double x, double y, const char *label, const char *ic, int style, ui_col fg, ui_col bg,
 		     enum ed_op op, int arg, int align)
 {
-	const struct look *L = c->L;
-	UiFont bf = btn_font(L);
-	double w = tw(c, &bf, label) + (ic ? 50 : 28);
-	if (align == 2)
-		x -= w;
-	if (style == 1)
-		box(c, x, y, w, 40, L->ui_r, 0, 0, fg);
-	else if (style == 2) {
-		if (c->paint) {
-			lk_rect(c->cr, x + 0.75, y + 0.75, w - 1.5, 38.5, L->ui_r);
-			cairo_set_dash(c->cr, (double[]){ 4, 3 }, 2, 0);
-			cairo_set_line_width(c->cr, 1.5);
-			col(c->cr, L->soft);
-			cairo_stroke(c->cr);
-			cairo_set_dash(c->cr, NULL, 0, 0);
-		}
-	} else if (style == 0)
-		box(c, x, y, w, 40, L->ui_r, L->edge, fg, bg);
-	ui_col tc_ = style == 1 ? bg : style == 2 ? L->soft : fg;
-	double tx = x + w / 2;
-	if (ic) {
-		icon(c, ic, x + 14 + 9, y + 20, 18, tc_);
-		tx += 11;
-	}
-	tc(c, &bf, label, tx, y + 20, 1, 0, tc_);
-	if (style == 3 && c->paint)
-		lk_rule(c->cr, x + 14, y + 28, w - 28, 1, tc_, 0);
-	if (style != 2)
-		ed_hit(c, x, y, w, 40, op, arg);
-	return w;
+	UiFlexSink s = { ed_sink, c };
+	return ui_flex_btn(&c->g, &c->L->fx, x, y, label, ic, style, fg, bg, op, arg, align, &s);
 }
 
 static const char *w_title(const struct tnode *n)
@@ -5327,7 +5301,7 @@ static void ed_head(struct ctx *c)
 			lk_rule(c->cr, 0, BAR - 1.5, W, 1.5, L->gilt, 0);
 	}
 	double x = W - 12;
-	x -= ed_btn(c, x, cy - 20, "Save", NULL, e->short_ ? 2 : 1, fg, bg, ED_SAVE, 0, 2) + 8;
+	x -= ed_btn(c, x, cy - 20, "Save", NULL, e->a.short_ ? 2 : 1, fg, bg, ED_SAVE, 0, 2) + 8;
 	x -= ed_btn(c, x, cy - 20, "Cancel", NULL, 3, fg, bg, ED_CANCEL, 0, 2) + 12;
 	char sub[200], used[80];
 	const char *k = pkind_name(v->per.kind);
@@ -5367,156 +5341,35 @@ static void ed_head(struct ctx *c)
 
 static void ed_footbar(struct ctx *c)
 {
-	const struct look *L = c->L;
 	struct view *v = c->v;
 	struct editor *e = v->ed;
-	double y = v->H - ED_BAR;
-	if (c->paint) {
-		cairo_rectangle(c->cr, 0, y, v->W, ED_BAR);
-		lk_fill(c->cr, L->paper);
-		lk_rule(c->cr, 0, y, v->W, 1.5, L->ink, 0);
-	}
-	double x = 12;
-	x += ed_btn(c, x, y + 8.5, "Add widget", IC_PLUS, 0, L->ink, L->paper, ED_ADD, 0, 0) + 8;
-	x += ed_btn(c, x, y + 8.5, "Remove", IC_TRASH, e->sel ? 0 : 2, L->ink, L->paper, ED_REMOVE, 0, 0) + 8;
-	x += ed_btn(c, x, y + 8.5, e->turned ? "Upright" : "Turned", IC_ROTATE, 0, L->ink, L->paper, ED_TURN, 0, 0) + 8;
-	if (editor_edited_shipped(e))
-		x += ed_btn(c, x, y + 8.5, "Shipped", IC_UNDO, 0, L->ink, L->paper, ED_RESTORE, 0, 0) + 8;
-	x += 4;
-	UiFont nf = fam(L->mono, 400, 0, 12);
-	const char *note = e->notice[0] ? e->notice : e->drop_target ? "release over a widget’s edge to put it there" : e->turned ? "previewing turned"
-			   : !editor_widgets(e->t->root) ? "empty: Add widget puts the first one in"
-							  : "tap a widget to select it · drag it, or its edge";
-	if (e->notice[0])
-		nf = fam(L->mono, 600, 0, 12);
-	if (c->paint)
-		ui_text_wrap(&c->g, &nf, note, x, y + 14, v->W - x - 12, 2, 1.3, L->soft);
+	UiFlexSink s = { ed_sink, c };
+	UiFlexExtra shipped = { "Shipped", IC_UNDO, ED_RESTORE, 0 };
+	bool sh = editor_edited_shipped(e);
+	ui_flex_footbar(&c->g, &c->L->fx, &ui_flex_words_default, &e->a, v->W, v->H - ED_BAR, e->notice, sh ? &shipped : NULL, sh, &s);
 }
 
-/* the selected widget's tag (planner.css .pl-ed-tag) */
-static void ed_tag(struct ctx *c, const struct placed *p, double ox, double oy)
+static const char *ed_title(const void *n, void *ud)
 {
-	const struct look *L = c->L;
-	const struct tnode *n = p->n;
-	char t[96];
-	snprintf(t, sizeof t, "%s · weight %g", w_title(n), n->w > 0 ? n->w : 1);
-	UiFont tf = fam(L->mono, 500, 0, 12);
-	static const char *lb[] = { "‹", "›", "−", "+", "⋯" };
-	static const enum ed_op op[] = { ED_BEFORE, ED_AFTER, ED_LESS, ED_MORE, ED_SETTINGS };
-	double x = ox + p->x + 10, y = oy + p->y + 42, tww = tw(c, &tf, t), w = 10 + tww + 6 + 5 * 36 + 2;
-	if (x + w > c->v->W - 4)
-		x = c->v->W - 4 - w;
-	box(c, x, y, w, 38, 19, 0, 0, L->ink);
-	tc(c, &tf, t, x + 10, y + 19, 0, 0, L->paper);
-	double bx = x + 10 + tww + 6;
-	UiFont bf = fam(L->text, 500, 0, 16);
-	for (int i = 0; i < 5; i++) {
-		if (c->paint)
-			lk_stroke_box(c->cr, bx, y + 4, 30, 30, 15, 1.5, L->paper);
-		tc(c, &bf, lb[i], bx + 15, y + 19, 1, 0, L->paper);
-		ed_hit(c, bx - 3, y, 36, 38, op[i], 0);
-		bx += 36;
-	}
+	return w_title(n);
 }
 
+/* the selected widget's edge, handles and tag, the marker of a drop, the empty page and the
+ * message that it doesn't fit (planner.css .pl-ed-*): GlassineOS/ui's */
 static void ed_marks(struct ctx *c)
 {
-	const struct look *L = c->L;
 	struct view *v = c->v;
-	struct editor *e = v->ed;
-	double ox = PAD, oy = BAR + PAD;
-	const struct placed *sel = NULL;
-	for (int i = 0; i < v->g.n; i++) {
-		const struct placed *p = &v->g.p[i];
-		if (p->n == e->sel) {
-			sel = p;
-			continue;
-		}
-		if (c->paint) {
-			lk_rect(c->cr, ox + p->x + 1, oy + p->y + 1, p->w - 2, p->h - 2, L->wg_r);
-			cairo_set_dash(c->cr, (double[]){ 4, 3 }, 2, 0);
-			cairo_set_line_width(c->cr, 1.5);
-			col(c->cr, L->soft);
-			cairo_stroke(c->cr);
-			cairo_set_dash(c->cr, NULL, 0, 0);
-		}
-	}
-	if (sel && c->paint) {
-		double x = ox + sel->x, y = oy + sel->y;
-		lk_stroke_box(c->cr, x + 1.75, y + 1.75, sel->w - 3.5, sel->h - 3.5, L->wg_r, 3.5, L->ink);
-		lk_rect(c->cr, x + sel->w / 2 - 22, y + sel->h - 6, 44, 12, 6);
-		lk_fill(c->cr, L->ink);
-		lk_rect(c->cr, x - 6, y + sel->h / 2 - 22, 12, 44, 6);
-		lk_fill(c->cr, L->ink);
-		lk_rect(c->cr, x + sel->w - 6, y + sel->h / 2 - 22, 12, 44, 6);
-		lk_fill(c->cr, L->ink);
-	}
-	if (sel && !e->drop_target)
-		ed_tag(c, sel, ox, oy);
-	for (int i = 0; e->drop_target && i < v->g.n; i++) { /* board event.drag move: where it lands */
-		const struct placed *p = &v->g.p[i];
-		if (p->n != e->drop_target)
-			continue;
-		double x = ox + p->x, y = oy + p->y, mw = 8;
-		double r[4][4] = { { x - mw / 2 - 2, y, mw, p->h }, { x + p->w - mw / 2 + 2, y, mw, p->h },
-				   { x, y - mw / 2 - 2, p->w, mw }, { x, y + p->h - mw / 2 + 2, p->w, mw } };
-		double *q = r[e->drop_side & 3];
-		if (c->paint) {
-			lk_stroke_box(c->cr, x + 1.75, y + 1.75, p->w - 3.5, p->h - 3.5, L->wg_r, 2, L->ink);
-			cairo_rectangle(c->cr, q[0], q[1], q[2], q[3]);
-			lk_fill(c->cr, L->ink);
-		}
-	}
-	if (!v->g.n) {
-		double w = v->W - 2 * PAD;
-		if (c->paint) {
-			lk_rect(c->cr, ox, oy, w, 220, 0);
-			cairo_set_dash(c->cr, (double[]){ 6, 4 }, 2, 0);
-			cairo_set_line_width(c->cr, 2);
-			col(c->cr, L->ink);
-			cairo_stroke(c->cr);
-			cairo_set_dash(c->cr, NULL, 0, 0);
-		}
-		UiFont nf = fam(L->text, 400, 0, 15);
-		tc(c, &nf, "A new template starts empty: Add widget puts the first one here.", ox + w / 2, oy + 110, 1, w - 40, L->soft);
-		ed_hit(c, ox, oy, w, 220, ED_ADD, 0);
-	}
-	if (e->short_) {
-		char t[160], sub[200];
-		snprintf(t, sizeof t, "These widgets need %.0f px more than the page has%s.", e->deficit,
-			 e->short_turned ? " when the screen is turned" : "");
-		snprintf(sub, sizeof sub, "Every widget keeps its minimum, so the template can’t be saved like this: remove a widget or put two side by side.");
-		double x = PAD, y = BAR + PAD, w = v->W - 2 * PAD;
-		UiFont bf = fam(L->text, 600, 0, 14), sf = fam(L->text, 400, 0, 14);
-		UiGc mg = c->g;
-		mg.paint = 0;
-		double h = 10 + ui_text_wrap(&mg, &bf, t, 0, 0, w - 54, 2, 1.35, L->ink) + ui_text_wrap(&mg, &sf, sub, 0, 0, w - 54, 3, 1.35, L->ink) + 10;
-		box(c, x, y, w, h, L->ui_r, 2.5, L->ink, L->paper);
-		icon(c, IC_INFO, x + 22, y + 20, 20, L->ink);
-		if (c->paint) {
-			double hh = ui_text_wrap(&c->g, &bf, t, x + 42, y + 10, w - 54, 2, 1.35, L->ink);
-			ui_text_wrap(&c->g, &sf, sub, x + 42, y + 10 + hh, w - 54, 3, 1.35, L->ink);
-		}
-	}
+	UiFlexSink s = { ed_sink, c };
+	UiFlexGrid g;
+	editor_flex_grid(&v->g, &g);
+	ui_flex_marks(&c->g, &c->L->fx, &ui_flex_words_default, &v->ed->a, &g, PAD, BAR + PAD, v->W, ed_title, NULL, &s);
 }
 
 /* a bottom sheet's frame and head (planner.css .pl-sheet); its top */
 static double ed_sheet(struct ctx *c, double sh, const char *title, const char *lead)
 {
-	const struct look *L = c->L;
-	struct view *v = c->v;
-	double y = v->H - ED_BAR - sh, W = v->W;
-	if (c->paint) {
-		cairo_rectangle(c->cr, 0, y, W, sh);
-		lk_fill(c->cr, L->paper);
-		lk_rule(c->cr, 0, y, W, 1.5, L->ink, 0);
-	}
-	UiFont h2 = fpx(L->h1, 21);
-	tc(c, &h2, title, 16, y + 14 + 20, 0, W - 140, L->ink);
-	ed_btn(c, W - 16, y + 14, "Close", NULL, 0, L->ink, L->paper, ED_KEEP, 0, 2);
-	UiFont lf = fam(L->text, 400, 0, 14);
-	double lh = ui_text_wrap(&c->g, &lf, lead, 16, y + 66, W - 32, 3, 1.4, L->soft);
-	return y + 66 + lh + 12;
+	UiFlexSink s = { ed_sink, c };
+	return ui_flex_sheet(&c->g, &c->L->fx, &ui_flex_words_default, c->v->W, c->v->H, sh, title, lead, &s);
 }
 
 static void ed_add_sheet(struct ctx *c)
@@ -5579,7 +5432,7 @@ static void ed_wset_sheet(struct ctx *c)
 	const struct look *L = c->L;
 	struct view *v = c->v;
 	struct editor *e = v->ed;
-	struct tnode *n = e->sel;
+	struct tnode *n = ED_SEL(e);
 	if (!n)
 		return;
 	double sh = round((v->H - BAR - ED_BAR) * 0.8);
@@ -5635,7 +5488,7 @@ static void ed_slot_sheet(struct ctx *c)
 	const struct look *L = c->L;
 	struct view *v = c->v;
 	struct editor *e = v->ed;
-	struct tnode *n = e->sel;
+	struct tnode *n = ED_SEL(e);
 	if (!n)
 		return;
 	double sh = round((v->H - BAR - ED_BAR) * 0.7), bottom = v->H - ED_BAR;
@@ -5736,21 +5589,10 @@ static void ed_dialog(struct ctx *c)
 static void ed_fit(struct ctx *c)
 {
 	struct view *v = c->v;
-	struct editor *e = v->ed;
 	bool land = v->W > v->H;
-	struct grid g;
-	grid_solve(e->t, v->W - 2 * PAD, v->H - BAR - 2 * PAD, land, need_of, c, &g);
-	e->short_ = g.short_;
-	e->deficit = g.deficit;
-	e->short_turned = false;
 	double tw, th;
 	editor_turned_size(v->W, v->H, &tw, &th);
-	grid_solve(e->t, tw - 2 * PAD, th - BAR - 2 * PAD, !land, need_of, c, &g);
-	if (g.short_ && !e->short_) {
-		e->short_ = true;
-		e->deficit = g.deficit;
-		e->short_turned = true;
-	}
+	editor_fit(v->ed, need_of, c, v->W - 2 * PAD, v->H - BAR - 2 * PAD, tw - 2 * PAD, th - BAR - 2 * PAD, land);
 }
 
 static void ed_run(struct ctx *c)
@@ -5758,7 +5600,7 @@ static void ed_run(struct ctx *c)
 	struct view *v = c->v;
 	struct editor *e = v->ed;
 	v->t = e->t;
-	bool land = (v->W > v->H) ^ e->turned;
+	bool land = (v->W > v->H) ^ e->a.turned;
 	double H = v->H;
 	if (!c->paint) {
 		v->land = land;

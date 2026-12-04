@@ -6,12 +6,14 @@
 #define PL_LOOK_H
 #include <cairo.h>
 #include <glassine-ui.h>
+#include <glassine-ui-flex.h>
 
 enum { V_WHITE, V_EDITORIAL, V_STATIONERY };
 
 struct look {
 	int voice;
 	const UiVoice *uv;
+	UiFlexLook fx;     /* the arranging chrome's look: GlassineOS/ui's, the same as Home's */
 	ui_col paper, ink, soft, rule, shade, highlight, pen, gilt;
 	ui_col bar_bg, bar_fg;
 	const char *text, *head, *mono;

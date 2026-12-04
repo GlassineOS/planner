@@ -456,6 +456,10 @@ it says that it needs the handwriting service and why, and doesn't start.
   widgets that take leftover space. An empty to-do list stays near its minimum, a full
   agenda grows towards its preferred size. A part of a template may be a row in one
   orientation and a column in the other; the view follows the orientation of the screen.
+  The sharing of space and the arranging of FR-045 (selection, tag, drop, edge drag, the fit
+  check, Done and Cancel) are the organization's one fluid layout and arranging (GlassineOS/ui
+  spec 004), which Home arranges with too; the planner supplies its widgets' sizes and drawing,
+  its tree and its template files.
 - **FR-044**: Every widget gets at least its minimum size. When the view can't give every
   widget its minimum, in either orientation, the template editor says so and by how much,
   and doesn't save the template until it fits.
