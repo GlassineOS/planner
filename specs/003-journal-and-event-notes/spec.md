@@ -43,8 +43,9 @@ Terms used below:
 - **Controls**: the journal view's navigation and settings, hidden while the person writes
   (FR-003).
 - **Reply layer**: the transient layer on which the paper answers (FR-040).
-- **Journal calendar**: the calendar of the person's store that holds journal entries and
-  event notes (FR-021).
+- **Journal calendar**: the calendar that holds journal entries and event notes; its place
+  is a setting, on this device or in one of the person's accounts (FR-024).
+- **Slot note**: a note of the planner's own, written in a named slot of a day (001 FR-022).
 
 ## User scenarios
 
@@ -111,14 +112,16 @@ on its page, an event on its card, a to-do in its view). **When** the person wri
 turns the page or dismisses it, **Then** the reply is gone and nothing of it remains on
 the page, in the entry or in the store.
 
-### Scenario 8 – Journals in the calendar account, by choice (Priority: P2)
+### Scenario 8 – Where the journal lives, by choice (Priority: P2)
 
-**Given** a person who hasn't turned anything on, **When** they write journal entries,
-**Then** the entries live only on the device. **When** the person turns on "Sync journal
-entries" for one calendar and picks it as the journal calendar, **Then** the entries sync
-with that calendar's account on its schedule, as often as the sync interval says, which
-may be once a day; writing never waits for it. **When** the person turns it off again,
-**Then** the entries stay on the device and nothing more is sent.
+**Given** a person who hasn't changed anything, **When** they write journal entries,
+**Then** the entries live only on the device ("On this device"). **When** the person picks
+one of their accounts as the journal's place, **Then** the planner first checks that the
+account's calendar server accepts journal entries, and only an account that does is offered
+(where the server doesn't say, the planner tries once and, if it is refused, says why in
+plain words); the entries then sync with that account as often as the sync interval says,
+which may be once a day; writing never waits for it. **When** the person picks "On this
+device" again, **Then** the entries stay on the device and nothing more is sent.
 
 ### Scenario 9 – Search without the service (Priority: P3)
 
@@ -132,6 +135,14 @@ a keyword search over the same entries.
 shown in the new orientation by the rules of 001 (ink rewrapped by its words into the new
 width, each word's ink as written), once, after the pause.
 
+### Scenario 11 – The day's slot notes on its page (Priority: P3)
+
+**Given** a day with a note in the planner's slot "morning notes" and one journal entry,
+**When** the person opens that day's journal page, **Then** the slot note shows above the
+entry in a frame with the slot's name, in a lighter shade, plainly apart from the person's
+entries; **When** the person writes on it with the pen or strikes it through, **Then**
+nothing is kept; it is changed only in the day view.
+
 ## Requirements
 
 ### The view
@@ -139,8 +150,8 @@ width, each word's ink as written), once, after the pause.
 - **FR-001**: The planner has a journal view beside day, week and month. The header bar's
   navigation (001 FR-003) names it alongside the others; from any period the person can open
   the journal page of a date it contains or lies in.
-- **FR-002**: A journal page shows one date. Its content is paper and the entries of that
-  date: nothing else. The person's template choices (001 FR-030) don't apply to it: there are
+- **FR-002**: A journal page shows one date. Its content is paper, the entries of that
+  date and the day's slot notes set apart (FR-025a): nothing else. The person's template choices (001 FR-030) don't apply to it: there are
   no widgets and no templates for the journal.
 - **FR-003**: **Controls.** The journal view's controls are hidden while the page is shown
   and while the person writes. A tap with a finger on the area reserved for it shows
@@ -228,7 +239,8 @@ width, each word's ink as written), once, after the pause.
 - **FR-020**: **Repeating events.** A note written on one occurrence of a repeating event
   (002 FR-030) belongs to that occurrence: it is shown in the journal of that occurrence's
   date and on that occurrence's card, and not on the series' other occurrences. Changing the
-  series (002 FR-032) doesn't move or remove its occurrences' notes.
+  series (002 FR-032) doesn't move or remove its occurrences' notes. A note for every
+  occurrence of a series may come later.
 
 ### Stored as calendar objects
 
@@ -243,51 +255,66 @@ width, each word's ink as written), once, after the pause.
   note and the event as related objects. The link is the only thing that says a note belongs
   to an event; it follows the event when the event is moved (FR-019).
 - **FR-023**: **Ink beside the entry.** The ink of an entry, its reading and the person's
-  text-mode edits are kept with it in the planner's store, as the ink of an event is (001
-  FR-021), and moves with it. The ink of drawings (FR-015) is kept there too. An app that
-  doesn't know the ink shows the entry's text.
-- **FR-024**: **The journal calendar.** Journal entries and event notes are kept in the
-  journal calendar: by default the store's default collection for journal entries
-  (002 FR-002); the person can pick another calendar of the store that holds journal
-  objects in the planner's settings. Changing it moves the existing entries and notes to
-  the new one, with their ink, after the person has confirmed on a card that says how many.
-  An event note stays in the journal calendar even when its event is in another.
-  Calendars that can't hold journal objects aren't offered.
+  text-mode edits are kept with it, as the ink of an event is (001 FR-021, FR-025a), and
+  move with it. The ink of drawings (FR-015) is kept there too. An app that doesn't know the
+  ink shows the entry's text. In the store and on sync, the ink of a journal entry and of an
+  event note behaves exactly as the ink of an event does (FR-028).
+- **FR-024**: **The journal calendar and its place.** Journal entries and event notes are
+  kept in the journal calendar, whose place is a setting in the planner's settings: "On this
+  device" (the default; a calendar that is never synced) or one of the person's accounts.
+  A remote place is offered only for an account whose calendar server accepts journal
+  entries. The planner finds this out with a cheap check of what the server says it supports
+  (for a calendar, the component types it holds) and, where the server says nothing, by
+  trying once with an entry and reporting a clear reason if the server refuses it; an account
+  that refuses isn't offered and says why. Changing the place moves the existing entries and
+  notes to the new one, with their ink, after the person has confirmed on a card that says
+  how many. An event note lives in the journal calendar, linked to its event (FR-022), not in
+  the event's calendar, even when the event is in another.
 - **FR-025**: **Outside journal entries.** A journal entry made by another app or arrived
   by sync (without the planner's ink) is shown in the journal page of its date in the
   order of its creation time, typed in the voice and in the font or other hand the person
   chose for outside entries (002 FR-016); when its calendar is read-only the person can write
   below it in a new entry but not into it (002 FR-020). An outside journal entry without a
-  slot (002 FR-013's "Notes") is a journal entry here; whether slot notes show in the journal
-  is an open question.
+  slot (002 FR-013's "Notes") is a journal entry here.
+- **FR-025a**: **The day's slot notes.** The journal page of a date also shows the planner's
+  slot notes (001 FR-022) of that date, above the entries, each in a frame under its slot's
+  name, in the lighter shade of what is not being written (001 FR-060), plainly set apart
+  from the journal's entries. They are read-only there: a pen stroke, a strike-through and a
+  tap change nothing; they are changed in the day view. They are not journal entries: the
+  date's list (FR-009) and the marks (FR-013) don't count them. A way to hide them may come
+  later as an option.
 
 ### Sync
 
-- **FR-026**: **Journal sync is an option, off by default.** Whether journal entries and
-  event notes leave the device is decided per calendar: in the planner's settings, each
-  calendar that can hold journal objects has a "Sync journal entries" switch, off unless the
-  person turns it on. With it off, journal objects of that calendar stay on the device
-  (the calendar's events and to-dos sync as the person's account says, 002); with it on
-  they sync with the account on the account's schedule.
-- **FR-027**: **Interval.** The planner has a setting for how often journal entries sync:
-  daily, hourly or only when the person asks. Sync may be very asynchronous:
-  the planner never waits for it, a person never sees a delay in writing, and an entry
-  written just now reaches the account at the next sync. The default is once a day.
-- **FR-028**: **What syncs.** An entry that syncs carries its reading as its text and its
-  ink beside it exactly as 001 FR-025a says for every entry. The person may set "text only"
-  in settings: the ink then stays on the device, the entry shows there as ink, and the account
-  holds only its text. Turning the switch off sends nothing more and
-  doesn't delete anything from the account unless the person asks on a card.
+- **FR-026**: **Place decides what leaves the device.** With the journal calendar "On this
+  device", journal entries and event notes never leave it (the calendar's events and to-dos
+  sync as the person's account says, 002). With an account as its place, they sync with that
+  account on the account's schedule, as the interval of FR-027 says.
+- **FR-027**: **Interval.** The planner has a setting for how often the journal syncs: hourly,
+  daily, or only when the person asks. Sync may be very asynchronous: the planner never
+  waits for it, a person never sees a delay in writing, and an entry written just now reaches
+  the account at the next sync. The default is once a day.
+- **FR-028**: **What syncs: ink as for events.** An entry that syncs carries its reading as
+  its text and its ink, its text-mode edits and its slot or template data beside it,
+  exactly as 001 FR-025a says for every entry, and the ink of a journal entry or an event
+  note travels, is kept by other apps and is shown after another app's change by that same
+  rule: an app that doesn't know the ink keeps it; where another app has changed the text of a
+  handwritten field, the field shows that text typed and its earlier ink no longer shows.
+  The journal adds no ink rule of its own. Changing the place back to "On this device"
+  sends nothing more and doesn't delete anything from the account unless the person asks on
+  a card.
 - **FR-029**: **Privacy.** The person's journal never leaves the device except by the sync of
   FR-026–FR-028. In particular it isn't part of any handwriting sample donation or export
   of handwriting samples unless the person chooses it, entry by entry or as an explicit
-  "Include my journal" choice there; it is never preselected. Search (FR-040–FR-046) leaves nothing: it works with the system's
+  "Include my journal" choice there; it is never preselected. Search (FR-040–FR-048) leaves nothing: it works with the system's
   on-device service (search 001) only.
 
 ### The paper replies
 
 - **FR-040**: **Ask.** The controls have "Ask". It is the one deliberate way to make the
-  paper answer; nothing the person writes starts it, however it reads. When the person
+  paper answer; nothing the person writes starts it, however it reads: a written question
+  mark doesn't, because ordinary question marks would set it off, and a finger tap opens
+  text mode (001 FR-012). A side button of the pen may start it too later. When the person
   taps it, the planner takes as the question the text (reading) of what the person last
   wrote in the page's current entry, up to its last paragraph break or 300 characters
   (a trailing question mark is not part of it), and asks the search service
@@ -327,7 +354,8 @@ width, each word's ink as written), once, after the pause.
   never while the person writes (the pen down or paused, 001 FR-046) and never for a
   single stroke. How often is a setting: daily by default, on idle or charging, hourly or
   only when the person asks; there is no deadline, and an entry written today may be
-  found tomorrow. "Ask" says when the index was last brought up to date, in the reply
+  found tomorrow. When the service asks for a resubmission (search 001 FR-022), the planner
+  hands over its documents when the device is idle or charging. "Ask" says when the index was last brought up to date, in the reply
   layer's foot, as the date of the newest entry it knows.
 - **FR-048**: **Keyword fallback.** The same "Ask" without the service, with an empty index
   or with the service answering nothing offers search of 001 FR-050 over the same text.
@@ -335,23 +363,22 @@ width, each word's ink as written), once, after the pause.
 ### Settings
 
 - **FR-050**: The planner's settings (001 FR-053) hold a "Journal" section: paper (FR-004),
-  the journal calendar (FR-024), "Sync journal entries" per calendar (FR-026), the sync
-  interval (FR-027), ink with synced entries (FR-028), the index interval (FR-047), the
-  reply layer's timeout (FR-043e).
+  the journal calendar's place (FR-024: "On this device" or an account), the sync interval
+  (FR-027), the index interval (FR-047), the reply layer's timeout (FR-043e).
 
 ## Contracts
 
 | Contract | Owned / consumed | Version | Spec location |
 |---|---|---|---|
 | Writing regions (journal fields; regions with reading off for drawings later) | consumed | 1, draft | `GlassineOS/handwriting` spec 005 |
-| The planner's entries as standard calendar objects; journal entries and event notes (a journal object per entry, the link to its event, the ink beside it) | owned | 1, draft | this spec (FR-021–FR-025); the exact properties in the README |
+| The planner's entries as standard calendar objects; journal entries and event notes (a journal object per entry, the link to its event, the ink beside it) | owned | 1, draft | this spec (FR-021–FR-025a); the exact properties in the README |
 | The system semantic search service: a collection, documents, queries | consumed | 1, draft | `GlassineOS/search` spec 001 |
 | The system's calendar and contacts store, its sync | consumed | — | `GlassineOS/docs` decision 0017; `GlassineOS/pim` spec 001 |
 
 ## Device scope and risk
 
 Device-neutral. No device risk. User data: the person's journal is the most personal data
-the planner holds; FR-010 keeps it as soon as it is written, FR-026 and FR-029 keep it on
+the planner holds; FR-010 keeps it as soon as it is written, FR-024, FR-026 and FR-029 keep it on
 the device unless the person decides otherwise, and a journal entry is never part of a
 sample donation by default.
 
@@ -376,9 +403,19 @@ Host level:
   redraw only the area they cover; ink coordinates before and after are identical;
 - a layout change requested while a stroke is in progress is held until the pause; a width
   change rewraps by words, each word's ink unchanged;
-- with the sync switch off for the journal calendar, a fake account receives no journal
-  objects after any number of sync passes; with it on, objects arrive at the interval and
-  none are sent between; "text only" sends no ink;
+- with the journal calendar "On this device", a fake account receives no journal objects
+  after any number of sync passes; with an account as its place, objects arrive at the
+  interval and none are sent between;
+- a fake server that lists journal entries among a calendar's supported components gets
+  offered; one that lists only events and to-dos isn't; one that says nothing is tried once
+  and, when it refuses, isn't offered and the reason is shown;
+- the ink of a journal entry and of an event note passes sync, another app's text change and
+  its absence of ink knowledge exactly as the ink of an event does (001 FR-025a), in the same
+  recorded cases;
+- an event note of an event in calendar A, with the journal calendar B, is stored in B,
+  linked to its event, and not in A;
+- slot notes show on their date's journal page, set apart; no stroke, strike-through or tap
+  on them changes them; the date's list and marks don't count them;
 - the sample donation and export flows never contain journal objects unless chosen;
 - "Ask" with a stand-in service: the question is the last paragraph's reading minus a
   trailing question mark; the layer shows at most 8 results, none of them the entry being
@@ -408,7 +445,7 @@ landscape, and the pause before the controls hide; they're judged on a device by
 - **Event note**: a journal entry that belongs to one event, linked to it by a standard
   related-to link; shown from the event and in the date's journal.
 - **Journal page**: the view of one date; its entries in order begun, paper, hidden controls.
-- **Journal calendar**: the calendar of the store that holds journal objects.
+- **Journal calendar**: the calendar that holds journal objects; its place is on the device or in an account.
 - **Reply layer**: a transient, non-ink, non-stored overlay of results.
 - **Planner collection**: the planner's documents in the search service (FR-044).
 
@@ -431,44 +468,27 @@ landscape, and the pause before the controls hide; they're judged on a device by
   the search service deals with it (search 001).
 - **A large journal** (years of daily entries): a page of a date loads only that date's
   entries; marks (FR-013) and lists are computed from the store without reading the ink.
+- **An account whose server stops accepting journal entries after the place was chosen**:
+  the entries stay on the device with a plain reason, nothing is lost, and the next sync
+  tries again.
 - **A write while a sync pass runs**: writing is never blocked; the entry goes in the next
   pass.
 
 ## Assumptions
 
 - The system's store keeps journal objects, their links (related-to) and every standard and
-  `X-` property (pim 001 FR-005), and offers a default collection for journal entries
-  (002 FR-002).
+  `X-` property (pim 001 FR-005), and can hold a calendar that is never synced.
+- The search service's model is multilingual, English and German at least, chosen by measured
+  retrieval quality (search 001 FR-020).
 - The search service (search 001) is available on the images that have the planner but the
   planner works without it (FR-048).
 - Writing regions let a stored region be handed back with its strokes and its value
   (handwriting 005, as in 001's assumptions).
 - One person, one planner: the journal is the person's, in the person's own session.
-- Users who want the journal on several devices turn on sync for the journal calendar.
+- Users who want the journal on several devices pick an account as the journal calendar's place.
 
 ## Open questions
 
-- **Trigger.** This spec chooses the Ask control in the controls (FR-040) as a deliberate,
-  accident-proof trigger. The alternative: the person writes a question and then a gesture
-  (a written question mark followed by a tap of the pen on it, or the pen's side button);
-  it is more diary-like but needs a gesture that can't be written by accident and can't be
-  confused with ink the person wants (and the finger tap opens text mode, 001 FR-012).
-- **Which text asks.** The last paragraph's reading, or what the person has marked, or the
-  whole entry? The spec says the last paragraph (FR-040); marking needs a selection the
-  planner doesn't have yet.
-- **German and English search quality.** Whether the system's model finds German
-  entries by German and English questions well enough (search 001's open question about
-  the model); the spec's acceptance uses a stand-in. The planner's FR-048 keeps working.
-- **Which calendars hold journals.** Default collection for journal entries (FR-024) or one
-  the planner makes, "Journal"; whether the person with a single synced calendar gets a
-  local-only collection by default so that the sync switch (FR-026) starts off by
-  construction.
-- **Slot notes in the journal.** Whether the planner's slot notes (001 FR-022) show in the
-  journal page; this spec keeps them in their widgets only.
-- **Does ink sync?** Whether a synced entry carries its ink (FR-028 default) or only text
-  by default; ink size and other apps' handling of it.
-- **Repeating events' notes.** Whether a note can belong to a whole series (FR-020 says an
-  occurrence).
 - **Reply layer position and amount** (FR-041): at most 8 results, below the entry.
 
 ## Success criteria
@@ -479,8 +499,8 @@ landscape, and the pause before the controls hide; they're judged on a device by
   day view (host test of the same recorded input through both).
 - **SC-003**: A day with any number of entries and event notes opens its journal page in
   one refresh and shows them in order of beginning.
-- **SC-004**: With sync off, no journal object ever reaches a calendar account (host test over
-  every sync pass of a fake account).
+- **SC-004**: With the journal calendar on the device, no journal object ever reaches a calendar
+  account (host test over every sync pass of a fake account).
 - **SC-005**: The reply layer appears within 3 seconds of Ask on the slowest supported
   device with an up-to-date index, and leaves the stored page unchanged after every way
   of ending it (host test).
@@ -496,4 +516,5 @@ without controls, in portrait and landscape; a date with three entries and an ev
 with its heading; the day's events in the margin; the event card with its notes and "Add
 note"; the delete card with the notes choice; the week and month marks; the reply layer
 with results, with one result, empty and with the service missing; the "Journal" section of
-the planner's settings with the per-calendar sync switch and its interval sheet.
+the planner's settings with the place choice (on this device, accounts offered or refused
+with the reason) and its interval sheet; the journal page with a slot note above the entries.
