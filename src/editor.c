@@ -349,7 +349,7 @@ int editor_release(struct editor *e, const struct grid *g, double x, double y, d
 	UiFlexGrid f;
 	editor_flex_grid(g, &f);
 	int r = ui_flex_release(&e->a, &f, x, y, ox, oy);
-	if (r == UI_FLEX_R_APPLIED) { /* an action done by hand: as any other, it ends naming and the last notice */
+	if (r & UI_FLEX_R_ACTED) { /* an action done by hand: as any other, it ends naming and the last notice */
 		e->naming = false;
 		e->notice[0] = 0;
 	}

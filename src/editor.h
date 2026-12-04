@@ -4,7 +4,7 @@
  * only arranges: nothing here takes a store to write, so no editor action can create, change
  * or delete an entry (FR-026). Save hands the copy to the person's templates (tfile.h); Cancel
  * drops it. Every action is a plain function of the editor's state, so the tests drive it
- * without a screen. No cairo, no Wayland.
+ * without a screen. Nothing here draws or talks to Wayland.
  *
  * The arranging itself (selection, moving, weights, drops, the drag by hand, the fit check, the
  * transaction) is GlassineOS/ui's (glassine-ui-flex.h, spec 004), the same code Home uses: the

@@ -124,7 +124,7 @@ static void by_hand(struct store *s)
 	CHECK(editor_motion(&e, &v.g, mx, my, ox, oy));
 	CHECK(e.a.drop_target == ag->n && e.a.drop_side == 3);
 	strcpy(e.notice, "stale");
-	CHECK_INT(editor_release(&e, &v.g, mx, my, ox, oy), UI_FLEX_R_APPLIED);
+	CHECK_INT(editor_release(&e, &v.g, mx, my, ox, oy), UI_FLEX_R_APPLIED | UI_FLEX_R_ACTED);
 	CHECK(!e.a.drop_target && e.a.dirty && !e.notice[0]);
 	struct tnode *p = editor_parent(e.t->root, notes, NULL), *pa = editor_parent(e.t->root, (struct tnode *)ag->n, NULL);
 	CHECK(p && p == pa); /* beside the agenda in one column, below it */
@@ -135,8 +135,13 @@ static void by_hand(struct store *s)
 			no = &v.g.p[i];
 	double w0 = notes->w > 0 ? notes->w : 1;
 	CHECK_INT(editor_press(&e, &v.g, ox + no->x + no->w - 4, oy + no->y + 20, ox, oy), 2);
-	CHECK_INT(editor_release(&e, &v.g, ox + no->x + no->w - 4 + 130, oy + no->y + 20, ox, oy), UI_FLEX_R_APPLIED);
+	CHECK_INT(editor_release(&e, &v.g, ox + no->x + no->w - 4 + 130, oy + no->y + 20, ox, oy), UI_FLEX_R_APPLIED | UI_FLEX_R_ACTED);
 	CHECK(notes->w == w0 + 2);
+	/* a drag that runs no action (an edge under a step) leaves the notice of the last one */
+	strcpy(e.notice, "kept");
+	editor_press(&e, &v.g, ox + no->x + no->w - 4, oy + no->y + 20, ox, oy);
+	CHECK_INT(editor_release(&e, &v.g, ox + no->x + no->w - 4 + 25, oy + no->y + 20, ox, oy), UI_FLEX_R_APPLIED);
+	CHECK_STR(e.notice, "kept");
 	/* outside the selection nothing is dragged */
 	CHECK_INT(editor_press(&e, &v.g, 2, 2, ox, oy), 0);
 	CHECK_INT(editor_release(&e, &v.g, 2, 2, ox, oy), UI_FLEX_R_NONE);

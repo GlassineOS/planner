@@ -1906,7 +1906,7 @@ static void finger_up(double x, double y)
 	int dragged = editor_release(&P.ed, &P.v.g, x, y, V_PAD, V_BAR + V_PAD);
 	if (dragged) /* a drag applied, or a short one whose marker went: laid out again */
 		editor_relayout();
-	if (dragged == UI_FLEX_R_APPLIED)
+	if (dragged & UI_FLEX_R_APPLIED)
 		return;
 	bool fired = P.hold.fired;
 	hold_end(&P.hold);

@@ -23,6 +23,10 @@ DESTDIR ?=
 O := out
 CORE := store ics tz rrule grid tfile editor settle content lanes hold rewrap
 CORE_OBJ := $(CORE:%=$(O)/%.o)
+# the part of the core that doesn't use GlassineOS/ui (test_pim in a container without it)
+BASE := store ics tz rrule settle content lanes hold rewrap
+BASE_OBJ := $(BASE:%=$(O)/%.o)
+FLEX_OBJ := $(O)/grid.o $(O)/tfile.o $(O)/editor.o
 SCREEN := look view frame regions
 SCREEN_OBJ := $(SCREEN:%=$(O)/%.o)
 
@@ -41,7 +45,7 @@ SCREEN_PKGS := glassine-ui pangocairo
 SCREEN_CFLAGS = $(shell $(UI_ENV) $(PKG_CONFIG) --cflags $(SCREEN_PKGS))
 SCREEN_LIBS = $(shell $(UI_ENV) $(PKG_CONFIG) --libs $(SCREEN_PKGS))
 
-LDLIBS += $(SCREEN_LIBS) $(UI_RPATH)
+CORE_LIBS = $(SCREEN_LIBS) $(UI_RPATH)
 
 ifneq ($(HW_DIR),)
 HW_CFLAGS := -I$(HW_DIR)/client
@@ -71,9 +75,12 @@ all: $(O)/glassine-planner
 $(O):
 	mkdir -p $@
 
-# grid and editor use GlassineOS/ui's layout and arranging (glassine-ui-flex.h): every object
-# that links the core links glassine-ui (LDLIBS)
-$(CORE_OBJ): $(O)/%.o: src/%.c src/*.h $(UI_DEP) | $(O)
+$(BASE_OBJ): $(O)/%.o: src/%.c src/*.h | $(O)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+# grid and editor use GlassineOS/ui's layout and arranging (glassine-ui-flex.h): what links
+# the whole core links glassine-ui (CORE_LIBS)
+$(FLEX_OBJ): $(O)/%.o: src/%.c src/*.h $(UI_DEP) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -c -o $@ $<
 
 $(SCREEN_OBJ): $(O)/%.o: src/%.c src/*.h $(UI_DEP) | $(O)
@@ -104,8 +111,8 @@ $(O)/glassine-planner: $(O)/wl.o $(O)/pim.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ)
 	    $(SCREEN_LIBS) $(HW_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(PIM_LIBS) $(LDLIBS) $(UI_RPATH)
 
 # the planner as a client of the person's store: needs glassine-pim on the session bus
-$(O)/test_pim: test/test_pim.c $(O)/pim.o $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) $(PIM_CFLAGS) -o $@ $< $(O)/pim.o $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
+$(O)/test_pim: test/test_pim.c $(O)/pim.o $(BASE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) $(PIM_CFLAGS) -o $@ $< $(O)/pim.o $(BASE_OBJ) $(PIM_LIBS) $(LDLIBS)
 
 # its queue without a store (part of check)
 $(O)/test_pimq: test/test_pimq.c src/pim.c $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
@@ -113,11 +120,11 @@ $(O)/test_pimq: test/test_pimq.c src/pim.c $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | 
 
 # an object made elsewhere, changed here, differs in the change alone (part of check)
 $(O)/test_keep: test/test_keep.c src/pim.c $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) -Wno-unused-function $(PIM_CFLAGS) -o $@ $< $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
+	$(CC) $(CFLAGS) -Wno-unused-function $(PIM_CFLAGS) -o $@ $< $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS) $(CORE_LIBS)
 
 # what a start takes (test/pim-bench.sh; not part of check)
 $(O)/bench_pim: test/bench_pim.c $(O)/pim.o $(CORE_OBJ) | $(O)
-	$(CC) $(CFLAGS) $(PIM_CFLAGS) -o $@ $< $(O)/pim.o $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS)
+	$(CC) $(CFLAGS) $(PIM_CFLAGS) -o $@ $< $(O)/pim.o $(CORE_OBJ) $(PIM_LIBS) $(LDLIBS) $(CORE_LIBS)
 
 check-pim: $(O)/test_pim
 	./$(O)/test_pim
@@ -126,28 +133,28 @@ $(O)/sample.o: test/sample.c test/sample.h src/store.h | $(O)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(O)/test_tz: test/test_tz.c $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
 $(O)/test_rrule: test/test_rrule.c $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
 $(O)/test_repeat: test/test_repeat.c $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
 $(O)/test_calendars: test/test_calendars.c $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
 $(O)/test_settle: test/test_settle.c $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
 $(O)/test_lanes: test/test_lanes.c $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
 $(O)/test_content: test/test_content.c $(CORE_OBJ) $(PROTO_H) test/t.h | $(O)
-	$(CC) $(CFLAGS) -I$(O)/proto -o $@ $< $(CORE_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) -I$(O)/proto -o $@ $< $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
 $(O)/test_store: test/test_store.c $(O)/sample.o $(CORE_OBJ) test/t.h | $(O)
-	$(CC) $(CFLAGS) -o $@ $< $(O)/sample.o $(CORE_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $< $(O)/sample.o $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
 $(O)/test_frame: test/test_frame.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)

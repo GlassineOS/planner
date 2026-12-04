@@ -4,7 +4,7 @@
  * declare their width (minimum, preferred) and their height (minimum, and what their content
  * needs). The layout itself, the sharing of space along each axis in three steps, is
  * GlassineOS/ui's (glassine-ui-flex.h, the same as Home's); this file gives it the planner's
- * tree and the widgets' sizes. No cairo, no Wayland. */
+ * tree and the widgets' sizes. Nothing here draws or talks to Wayland. */
 #ifndef PL_GRID_H
 #define PL_GRID_H
 #include <stdbool.h>
