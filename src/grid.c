@@ -199,8 +199,10 @@ void grid_solve(const struct tmpl *t, double w, double h, bool land, need_fn nee
 	ui_flex_solve(&tmpl_flex_ops, t, w, h, land, &c, &g);
 	memset(out, 0, sizeof *out);
 	for (int i = 0; i < g.n; i++)
-		out->p[i] = (struct placed){ g.p[i].n, g.p[i].x, g.p[i].y, g.p[i].w, g.p[i].h };
+		out->p[i] = (struct placed){ g.p[i].n, g.p[i].x, g.p[i].y, g.p[i].w, g.p[i].h,
+					     g.p[i].min_w, g.p[i].need_w, g.p[i].min_h, g.p[i].need_h };
 	out->n = g.n;
+	out->w = g.w, out->h = g.h, out->land = g.land;
 	out->short_ = g.short_;
 	out->deficit = g.deficit;
 }

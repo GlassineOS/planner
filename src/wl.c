@@ -1814,10 +1814,11 @@ static void finger_down(double x, double y)
 	P.tx = x, P.ty = y;
 	P.drag = 0;
 	P.ed.a.drag = 0;
-	if (P.v.ed && P.ed.a.sel && P.ed.ov == EO_NONE) {
-		/* the selected widget, or its right or lower edge: a drag moves or resizes it */
-		editor_press(&P.ed, &P.v.g, x, y, V_PAD, V_BAR + V_PAD);
-		return;
+	if (P.v.ed && P.ed.ov == EO_NONE) {
+		/* the gap between two widgets resizes them (selected or not), the selected widget moves */
+		int d = editor_press(&P.ed, &P.v.g, x, y, V_PAD, V_BAR + V_PAD);
+		if (d || P.ed.a.sel)
+			return;
 	}
 	hold_end(&P.hold);
 	const struct vhit *h = P.refused || P.v.tm ? NULL : view_hit(&P.v, x, y);
