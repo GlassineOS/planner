@@ -5,8 +5,6 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    env:
-      GLASSINE_UI_REF: fluid-layout
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -14,11 +12,9 @@ jobs:
       # interface's client library) are cloned at main by test/ui.sh and test/hw.sh.
       # make check: the store and view tests and the offscreen renders (out/renders),
       # kept as an artifact, never committed.
-      # GlassineOS/ui at the branch of its fluid-layout pull request (the layout and the arranging
-      # the planner uses); back to main (delete GLASSINE_UI_REF) once that is merged
       - name: make check on Alpine
         run: |
-          docker run --rm -e GLASSINE_UI_REF -v "$PWD":/src -w /src alpine:3.24 sh -euc '
+          docker run --rm -v "$PWD":/src -w /src alpine:3.24 sh -euc '
             apk add -q build-base pkgconf linux-headers git curl cairo-dev pango-dev librsvg-dev glib-dev \
               font-dejavu font-eb-garamond wayland-dev wayland-protocols libxkbcommon-dev fontconfig python3 tzdata
             make check HW_DIR=$(sh test/hw.sh)'
