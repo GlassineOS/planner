@@ -131,6 +131,7 @@ struct pl_hand {
  * subtitle grow with the text size (GlassineOS/shell spec 012), as the last layout found */
 double view_bar_h(void);
 #define V_BAR view_bar_h()
+#define V_PAD 12 /* the page's inset */
 #define V_HITS 600 /* the days of a year: a target per day */
 struct view {
 	/* what is shown */

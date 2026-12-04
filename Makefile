@@ -41,6 +41,8 @@ SCREEN_PKGS := glassine-ui pangocairo
 SCREEN_CFLAGS = $(shell $(UI_ENV) $(PKG_CONFIG) --cflags $(SCREEN_PKGS))
 SCREEN_LIBS = $(shell $(UI_ENV) $(PKG_CONFIG) --libs $(SCREEN_PKGS))
 
+LDLIBS += $(SCREEN_LIBS) $(UI_RPATH)
+
 ifneq ($(HW_DIR),)
 HW_CFLAGS := -I$(HW_DIR)/client
 HW_LIBS := -L$(CURDIR)/$(O)/hw -lglassine-handwriting -Wl,-rpath,$(CURDIR)/$(O)/hw
@@ -69,8 +71,10 @@ all: $(O)/glassine-planner
 $(O):
 	mkdir -p $@
 
-$(CORE_OBJ): $(O)/%.o: src/%.c src/*.h | $(O)
-	$(CC) $(CFLAGS) -c -o $@ $<
+# grid and editor use GlassineOS/ui's layout and arranging (glassine-ui-flex.h): every object
+# that links the core links glassine-ui (LDLIBS)
+$(CORE_OBJ): $(O)/%.o: src/%.c src/*.h $(UI_DEP) | $(O)
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -c -o $@ $<
 
 $(SCREEN_OBJ): $(O)/%.o: src/%.c src/*.h $(UI_DEP) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -c -o $@ $<

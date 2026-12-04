@@ -134,10 +134,8 @@ static struct {
 	 * pen lifts or leaves; hover: the pen reports where it is before it touches */
 	long long quiet_ms;
 	bool hover;
-	/* the template editor, and a widget or its edge dragged in it (1 the widget, 2 its edge) */
+	/* the template editor (its drag by hand, a widget or its edge, is in ed.a) */
 	struct editor ed;
-	int ed_drag;
-	double ed_x0, ed_y0;
 	int ino, inowd;
 	int lay_h;         /* the height the page is laid out for; the keyboard covers, never relays */
 	/* text mode (FR-012, FR-013): the text being edited, its caret; edits of the whole view's
@@ -558,10 +556,10 @@ static void on_value(void *d, struct ghw_region *r, uint32_t serial, const char 
 	struct region *rg = region_of(r);
 	if (rg && (rg->f.k == F_NAME || rg->f.k == F_SLOT)) {
 		char was[32];
-		snprintf(was, sizeof was, "%s", P.ed.sel && P.ed.sel->slot ? P.ed.sel->slot : "");
+		snprintf(was, sizeof was, "%s", ED_SEL(&P.ed) && ED_SEL(&P.ed)->slot ? ED_SEL(&P.ed)->slot : "");
 		editor_ink_value(&P.ed, rg->f.k == F_SLOT, text, gone, (int)ngone, state, len);
 		/* a new slot's name read: the page behind shows it (the field keeps its place) */
-		if (rg->f.k == F_SLOT && P.ed.sel && strcmp(P.ed.sel->slot ? P.ed.sel->slot : "", was))
+		if (rg->f.k == F_SLOT && ED_SEL(&P.ed) && strcmp(ED_SEL(&P.ed)->slot ? ED_SEL(&P.ed)->slot : "", was))
 			relayout_later();
 		P.dirty = true;
 		return;
@@ -1174,7 +1172,7 @@ static void editor_tap(int op, int arg)
 {
 	struct view *v = &P.v;
 	if (op == ED_SELECT)
-		P.ed.target = arg >= 0 && arg < v->g.n ? (struct tnode *)v->g.p[arg].n : NULL;
+		P.ed.a.target = arg >= 0 && arg < v->g.n ? (struct tnode *)v->g.p[arg].n : NULL;
 	char id[TMPL_ID];
 	snprintf(id, sizeof id, "%s", P.ed.t && P.ed.t->id ? P.ed.t->id : "");
 	switch (editor_act(&P.ed, op, arg, P.s.dir)) {
@@ -1815,18 +1813,10 @@ static void finger_down(double x, double y)
 {
 	P.tx = x, P.ty = y;
 	P.drag = 0;
-	P.ed_drag = 0;
-	if (P.v.ed && P.ed.sel && P.ed.ov == EO_NONE) {
+	P.ed.a.drag = 0;
+	if (P.v.ed && P.ed.a.sel && P.ed.ov == EO_NONE) {
 		/* the selected widget, or its right or lower edge: a drag moves or resizes it */
-		for (int i = 0; i < P.v.g.n; i++) {
-			const struct placed *p = &P.v.g.p[i];
-			if (p->n != P.ed.sel)
-				continue;
-			double px = 12 + p->x, py = 60 + 12 + p->y;
-			if (x >= px && x < px + p->w + 12 && y >= py && y < py + p->h + 12)
-				P.ed_drag = x > px + p->w - 14 || y > py + p->h - 14 ? 2 : 1;
-		}
-		P.ed_x0 = x, P.ed_y0 = y;
+		editor_press(&P.ed, &P.v.g, x, y, V_PAD, V_BAR + V_PAD);
 		return;
 	}
 	hold_end(&P.hold);
@@ -1867,16 +1857,10 @@ static void hold_due(void)
 
 static void finger_motion(double x, double y)
 {
-	if (P.ed_drag == 1 && (fabs(x - P.tx) >= 24 || fabs(y - P.ty) >= 24)) {
+	if (editor_motion(&P.ed, &P.v.g, x, y, V_PAD, V_BAR + V_PAD)) {
 		/* the widget dragged: a marker where it would land (board event.drag move) */
-		const struct tnode *t = NULL;
-		int side = editor_drop_at(&P.v.g, P.ed.sel, x - 12, y - 60 - 12, &t);
-		if (t != P.ed.drop_target || side != P.ed.drop_side) {
-			P.ed.drop_target = t;
-			P.ed.drop_side = side;
-			editor_relayout();
-			content_step(&P.said);
-		}
+		editor_relayout();
+		content_step(&P.said);
 		return;
 	}
 	if (P.hold.fired || !P.drag)
@@ -1916,41 +1900,14 @@ static void finger_motion(double x, double y)
 	}
 }
 
-static void editor_drag_end(double x, double y)
-{
-	struct view *v = &P.v;
-	double dx = x - P.ed_x0, dy = y - P.ed_y0;
-	P.ed.drop_target = NULL;
-	P.ed.drop_side = -1;
-	if (P.ed_drag == 2) { /* the edge: a weight step per 60 px along the drag */
-		int steps = editor_edge_steps(dx, dy);
-		for (int i = 0; i < abs(steps); i++)
-			editor_act(&P.ed, steps > 0 ? ED_MORE : ED_LESS, 0, NULL);
-		editor_relayout();
-		return;
-	}
-	const struct tnode *t = NULL; /* the widget: onto the nearest edge of the one under the finger */
-	int side = editor_drop_at(&v->g, P.ed.sel, x - 12, y - 60 - 12, &t);
-	if (side >= 0) {
-		P.ed.target = (struct tnode *)t;
-		editor_act(&P.ed, ED_DROP, side, NULL);
-	}
-	editor_relayout();
-}
-
 static void finger_up(double x, double y)
 {
 	content_end(&P.said); /* what is drawn now is a drag's result, no step */
-	if (P.ed_drag && (fabs(x - P.tx) >= 24 || fabs(y - P.ty) >= 24)) {
-		editor_drag_end(x, y);
-		P.ed_drag = 0;
-		return;
-	}
-	P.ed_drag = 0;
-	if (P.ed.drop_target) { /* a short drag: no drop, the marker goes */
-		P.ed.drop_target = NULL;
+	int dragged = editor_release(&P.ed, &P.v.g, x, y, V_PAD, V_BAR + V_PAD);
+	if (dragged) /* a drag applied, or a short one whose marker went: laid out again */
 		editor_relayout();
-	}
+	if (dragged == UI_FLEX_R_APPLIED)
+		return;
 	bool fired = P.hold.fired;
 	hold_end(&P.hold);
 	if (fired)

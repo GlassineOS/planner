@@ -2,14 +2,16 @@
  * Templates and the fluid grid (spec 001 FR-030 to FR-048). A template is a tree of rows and
  * columns whose leaves are widgets; a node may change kind with the orientation. Widgets
  * declare their width (minimum, preferred) and their height (minimum, and what their content
- * needs). Space along each axis is shared in three steps: every child its minimum, then
- * towards its need by weight, then the rest to the children that grow. No cairo, no Wayland. */
+ * needs). The layout itself, the sharing of space along each axis in three steps, is
+ * GlassineOS/ui's (glassine-ui-flex.h, the same as Home's); this file gives it the planner's
+ * tree and the widgets' sizes. No cairo, no Wayland. */
 #ifndef PL_GRID_H
 #define PL_GRID_H
 #include <stdbool.h>
 #include "store.h"
 
 enum wkind { W_AGENDA, W_CAGENDA, W_TODO, W_NOTES, W_HABITS, W_MINIMONTH, W_WEEKOV, W_PRIO, W_NWIDGETS };
+/* the values of glassine-ui-flex.h UI_FLEX_ROW, _COL, _ITEM (grid.c checks) */
 enum nkind { N_ROW, N_COL, N_WIDGET };
 
 #define TN_KIDS 8
@@ -48,6 +50,12 @@ struct need {
 };
 typedef struct need (*need_fn)(const struct tnode *n, void *ud);
 
+/* the sizes' context for the library's layout */
+struct grid_ctx {
+	need_fn fn;
+	void *ud;
+};
+
 struct placed {
 	const struct tnode *n;
 	double x, y, w, h;
@@ -62,6 +70,11 @@ struct grid {
 };
 
 void grid_solve(const struct tmpl *t, double w, double h, bool land, need_fn need, void *ud, struct grid *out);
+
+/* the planner's tree for the layout and the arranging of glassine-ui-flex.h: the tree object is
+ * a struct tmpl, a node a struct tnode */
+struct UiFlexOps;
+extern const struct UiFlexOps tmpl_flex_ops;
 
 /* widget metrics shared with the drawing */
 #define PL_ROW 34

@@ -52,10 +52,10 @@ static const struct vhit *find(const struct view *v, enum act a, int arg)
 /* the editor's select action on the widget of kind k */
 static void select_kind(struct editor *e, struct view *v, enum wkind k, int nth)
 {
-	e->target = NULL;
+	e->a.target = NULL;
 	for (int i = 0; i < v->g.n; i++)
 		if (v->g.p[i].n->wg == k && nth-- == 0) {
-			e->target = (struct tnode *)v->g.p[i].n;
+			e->a.target = (struct tnode *)v->g.p[i].n;
 			break;
 		}
 	editor_act(e, ED_SELECT, 0, NULL);
@@ -72,6 +72,77 @@ static bool dark_at(cairo_surface_t *sf, double x, double y)
 	const uint32_t px = *(const uint32_t *)(cairo_image_surface_get_data(sf) + (size_t)iy * cairo_image_surface_get_stride(sf) + ix * 4);
 	int r = px >> 16 & 255, g = px >> 8 & 255, b = px & 255;
 	return r * 3 + g * 6 + b < 128 * 10;
+}
+
+/* The drag by hand through the editor (GlassineOS/ui's ui_flex_press, _motion, _release): a widget
+ * dropped onto another's edge, a widget's edge dragged for weight, a short drag only a tap; and
+ * the library's look is the planner's own in each voice. */
+static void by_hand(struct store *s)
+{
+	static const char *const voices[] = { "white", "editorial", "stationery" };
+	for (int vi = 0; vi < 3; vi++) {
+		struct look L;
+		look_init(&L, voices[vi]);
+		CHECK(L.fx.ink == L.ink && L.fx.paper == L.paper && L.fx.soft == L.soft);
+		CHECK(!strcmp(L.fx.text, L.text) && !strcmp(L.fx.mono, L.mono));
+		CHECK(L.fx.ui_r == L.ui_r && L.fx.wg_r == L.wg_r && L.fx.edge == L.edge);
+		/* a button's label: White's mono at 600, else the voice's label */
+		UiFont bf = L.voice == V_WHITE ? (UiFont){ L.mono, 600, 0, 11.5f, 0, 0.08f, UI_CASE_UPPER } : L.label;
+		CHECK(!strcmp(L.fx.btn.family, bf.family) && L.fx.btn.weight == bf.weight && L.fx.btn.px == bf.px &&
+		      L.fx.btn.ls == bf.ls && L.fx.btn.smallcaps == bf.smallcaps && L.fx.btn.tcase == bf.tcase);
+	}
+	struct look L;
+	look_init(&L, "white");
+	cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 702, 896);
+	cairo_t *cr = cairo_create(sf);
+	int today = day_today();
+	struct view v = { .per = period_of(P_DAY, today), .today = today, .W = 702, .H = 896, .hidden_kind = -1 };
+	view_layout(&v, s, &L, cr);
+	struct editor e = { 0 };
+	editor_open_edit(&e, v.t);
+	e.data = s;
+	editor_act(&e, ED_EDIT_ALL, 0, NULL);
+	v.ed = &e;
+	view_layout(&v, s, &L, cr);
+	select_kind(&e, &v, W_NOTES, 0);
+	view_layout(&v, s, &L, cr);
+	struct tnode *notes = ED_SEL(&e);
+	const double ox = V_PAD, oy = V_BAR + V_PAD;
+	const struct placed *ag = NULL, *no = NULL;
+	for (int i = 0; i < v.g.n; i++) {
+		if (v.g.p[i].n->wg == W_AGENDA)
+			ag = &v.g.p[i];
+		if (v.g.p[i].n == notes)
+			no = &v.g.p[i];
+	}
+	CHECK(ag && no);
+	/* press at the notes' middle: the widget; the drag has not moved: no marker, and a release is no drag */
+	CHECK_INT(editor_press(&e, &v.g, ox + no->x + no->w / 2, oy + no->y + no->h / 2, ox, oy), 1);
+	CHECK(!editor_motion(&e, &v.g, ox + no->x + no->w / 2 + 5, oy + no->y + no->h / 2, ox, oy));
+	/* over the agenda's lower edge: the marker says below it; letting go drops it there */
+	double mx = ox + ag->x + ag->w / 2, my = oy + ag->y + ag->h - 5;
+	CHECK(editor_motion(&e, &v.g, mx, my, ox, oy));
+	CHECK(e.a.drop_target == ag->n && e.a.drop_side == 3);
+	strcpy(e.notice, "stale");
+	CHECK_INT(editor_release(&e, &v.g, mx, my, ox, oy), UI_FLEX_R_APPLIED);
+	CHECK(!e.a.drop_target && e.a.dirty && !e.notice[0]);
+	struct tnode *p = editor_parent(e.t->root, notes, NULL), *pa = editor_parent(e.t->root, (struct tnode *)ag->n, NULL);
+	CHECK(p && p == pa); /* beside the agenda in one column, below it */
+	view_layout(&v, s, &L, cr);
+	/* its lower right corner dragged right by 130: two weight steps */
+	for (int i = 0; i < v.g.n; i++)
+		if (v.g.p[i].n == notes)
+			no = &v.g.p[i];
+	double w0 = notes->w > 0 ? notes->w : 1;
+	CHECK_INT(editor_press(&e, &v.g, ox + no->x + no->w - 4, oy + no->y + 20, ox, oy), 2);
+	CHECK_INT(editor_release(&e, &v.g, ox + no->x + no->w - 4 + 130, oy + no->y + 20, ox, oy), UI_FLEX_R_APPLIED);
+	CHECK(notes->w == w0 + 2);
+	/* outside the selection nothing is dragged */
+	CHECK_INT(editor_press(&e, &v.g, 2, 2, ox, oy), 0);
+	CHECK_INT(editor_release(&e, &v.g, 2, 2, ox, oy), UI_FLEX_R_NONE);
+	editor_close(&e);
+	cairo_destroy(cr);
+	cairo_surface_destroy(sf);
 }
 
 /* The editor's dialogs on a scaled output (the device's is 2): laid out with view_layout_at
@@ -213,7 +284,7 @@ int main(void)
 	for (int i = 0; i < v.nh; i++)
 		CHECK(v.hit[i].a == A_ED || v.hit[i].a == A_NONE);
 	CHECK(find(&v, A_ED, ED_SAVE) && find(&v, A_ED, ED_CANCEL) && find(&v, A_ED, ED_ADD));
-	CHECK(v.g.n == 5 && !e.short_);
+	CHECK(v.g.n == 5 && !e.a.short_);
 	/* the head counts the periods using it: the default, so every day with entries */
 	{
 		bool def = false;
@@ -224,16 +295,16 @@ int main(void)
 	/* select the agenda: its tag has a target for every action */
 	select_kind(&e, &v, W_AGENDA, 0);
 	view_layout(&v, &s, &L, cr);
-	CHECK(e.sel && e.sel->wg == W_AGENDA);
+	CHECK(e.a.sel && ED_SEL(&e)->wg == W_AGENDA);
 	CHECK(find(&v, A_ED, ED_BEFORE) && find(&v, A_ED, ED_AFTER) && find(&v, A_ED, ED_LESS) && find(&v, A_ED, ED_MORE) &&
 	      find(&v, A_ED, ED_SETTINGS));
 	const struct vhit *h = find(&v, A_ED, ED_MORE);
 	CHECK(view_hit(&v, h->x + h->w / 2, h->y + h->h / 2) == h); /* the tag lies over the widget's own target */
 	/* weight, hours, settings sheet */
 	CHECK_INT(editor_act(&e, ED_MORE, 0, NULL), ER_CHANGED);
-	CHECK(e.sel->w == 4 && e.dirty);
+	CHECK(ED_SEL(&e)->w == 4 && e.a.dirty);
 	CHECK_INT(editor_act(&e, ED_FROM, -1, NULL), ER_CHANGED);
-	CHECK_INT(e.sel->from, 6);
+	CHECK_INT(ED_SEL(&e)->from, 6);
 	CHECK_INT(editor_act(&e, ED_TO, -20, NULL), ER_NONE); /* at least two hours */
 	editor_act(&e, ED_SETTINGS, 0, NULL);
 	view_layout(&v, &s, &L, cr);
@@ -242,11 +313,11 @@ int main(void)
 	/* move the notes below the agenda by a drop (Scenario 8), and the to-do of the week before its neighbour */
 	view_layout(&v, &s, &L, cr);
 	select_kind(&e, &v, W_NOTES, 0);
-	struct tnode *notes = e.sel;
+	struct tnode *notes = e.a.sel;
 	view_layout(&v, &s, &L, cr);
 	for (int i = 0; i < v.g.n; i++)
 		if (v.g.p[i].n->wg == W_AGENDA)
-			e.target = (struct tnode *)v.g.p[i].n;
+			e.a.target = (struct tnode *)v.g.p[i].n;
 	/* a finger dragging the notes: over the agenda's lower part, the marker says below it */
 	{
 		const struct placed *ag = NULL, *no = NULL;
@@ -265,13 +336,13 @@ int main(void)
 		CHECK_INT(editor_drop_at(&v.g, notes, no->x + no->w / 2, no->y + no->h / 2, &t), -1); /* over itself: nowhere */
 		CHECK(t == NULL);
 		CHECK_INT(editor_drop_at(&v.g, notes, -50, -50, &t), -1);
-		e.drop_target = ag->n;
-		e.drop_side = 3;
+		e.a.drop_target = ag->n;
+		e.a.drop_side = 3;
 		view_layout(&v, &s, &L, cr);
 		CHECK(!find(&v, A_ED, ED_MORE)); /* the tag gives way to the marker */
 		view_paint(&v, &s, &L, cr);
-		e.drop_target = NULL;
-		e.drop_side = -1;
+		e.a.drop_target = NULL;
+		e.a.drop_side = -1;
 		view_layout(&v, &s, &L, cr);
 		/* an edge dragged: a weight step per 60 px, along the longer axis */
 		CHECK_INT(editor_edge_steps(130, 10), 2);
@@ -294,11 +365,11 @@ int main(void)
 	view_layout(&v, &s, &L, cr);
 	CHECK(find(&v, A_ED, ED_ADD_W) != NULL);
 	CHECK_INT(editor_act(&e, ED_ADD_W, W_HABITS, NULL), ER_CHANGED);
-	CHECK(e.sel && e.sel->wg == W_HABITS && e.ov == EO_NONE);
+	CHECK(e.a.sel && ED_SEL(&e)->wg == W_HABITS && e.ov == EO_NONE);
 	CHECK_INT(editor_widgets(e.t->root), 6);
 	CHECK_INT(editor_act(&e, ED_REMOVE, 0, NULL), ER_CHANGED);
 	CHECK_INT(editor_widgets(e.t->root), 5);
-	CHECK(e.sel == NULL);
+	CHECK(e.a.sel == NULL);
 	/* the template in use is not touched before Save */
 	CHECK(tmpl_find("day-lists") == orig);
 	/* Cancel after a change asks; Keep editing stays */
@@ -311,10 +382,10 @@ int main(void)
 		view_layout(&v, &s, &L, cr);
 		select_kind(&e, &v, W_AGENDA, 0);
 		editor_act(&e, ED_ADD_W, W_WEEKOV, NULL);
-		keep_sel = e.sel;
+		keep_sel = e.a.sel;
 	}
 	view_layout(&v, &s, &L, cr);
-	CHECK(e.short_ && e.deficit > 0);
+	CHECK(e.a.short_ && e.a.deficit > 0);
 	CHECK_INT(editor_act(&e, ED_SAVE, 0, dir), ER_NONE);
 	h = find(&v, A_ED, ED_SAVE);
 	CHECK(h == NULL); /* Save is off */
@@ -338,11 +409,11 @@ int main(void)
 		w.t->root->k = N_ROW;
 		w.t->root->land = N_COL;
 		view_layout(&vw, &s, &L, cr);
-		CHECK(!w.short_); /* 3 x 200 across 678 upright */
+		CHECK(!w.a.short_); /* 3 x 200 across 678 upright */
 		for (int i = 0; i < 2; i++)
 			editor_act(&w, ED_ADD_W, W_AGENDA, NULL);
 		view_layout(&vw, &s, &L, cr);
-		CHECK(w.short_);
+		CHECK(w.a.short_);
 		editor_close(&w);
 	}
 	/* Discard: nothing saved, nothing changed */
@@ -467,13 +538,13 @@ int main(void)
 	v.ed = &e;
 	view_layout(&v, &s, &L, cr);
 	CHECK_INT(v.g.n, 0);
-	CHECK(!e.short_);
+	CHECK(!e.a.short_);
 	CHECK_INT(editor_act(&e, ED_CANCEL, 0, NULL), ER_CLOSED); /* nothing changed: no question */
 	editor_open_new(&e, P_DAY);
 	editor_act(&e, ED_ADD_W, W_NOTES, NULL);
-	CHECK(e.sel && e.sel->slot && !strcmp(e.sel->slot, "notes") && e.sel->period == P_DAY);
+	CHECK(e.a.sel && ED_SEL(&e)->slot && !strcmp(ED_SEL(&e)->slot, "notes") && ED_SEL(&e)->period == P_DAY);
 	e.data = &s;
-	struct tnode *nw = e.sel;
+	struct tnode *nw = e.a.sel;
 	CHECK_INT(editor_act(&e, ED_SETTINGS, 0, NULL), ER_CHANGED);
 	view_layout(&v, &s, &L, cr);
 	CHECK(find(&v, A_ED, ED_SLOTS) != NULL);
@@ -506,7 +577,7 @@ int main(void)
 	CHECK_INT(e.slot.ns, 1);
 	CHECK_STR(nw->slot, "gratitude");
 	CHECK_STR(nw->title, "Gratitude");
-	CHECK(e.dirty);
+	CHECK(e.a.dirty);
 	view_layout(&v, &s, &L, cr);
 	CHECK_INT(editor_act(&e, ED_KEEP, 0, NULL), ER_CHANGED); /* back to the widget's settings */
 	CHECK_INT(e.ov, EO_WSET);
@@ -537,7 +608,7 @@ int main(void)
 	editor_act(&e, ED_REMOVE, 0, NULL);
 	CHECK(!e.notice[0]); /* a to-do list's entries never needed it */
 	/* the only notes widget for a slot with entries: removed, and it says the notes stay */
-	e.sel = nw;
+	e.a.sel = nw;
 	CHECK_INT(editor_act(&e, ED_REMOVE, 0, NULL), ER_CHANGED);
 	CHECK_STR(e.notice, "Notes on 1 day stay stored, unchanged.");
 	view_layout(&v, &s, &L, cr);
@@ -547,15 +618,15 @@ int main(void)
 	editor_act(&e, ED_ADD_W, W_NOTES, NULL);
 	/* a second widget for the slot: removing one says nothing, also when one names the
 	 * template's own period and the other leaves it to the template */
-	struct tnode *n1 = e.sel;
+	struct tnode *n1 = e.a.sel;
 	editor_act(&e, ED_ADD_W, W_NOTES, NULL);
 	n1->period = -1;
-	e.sel->period = P_DAY;
+	ED_SEL(&e)->period = P_DAY;
 	editor_act(&e, ED_REMOVE, 0, NULL);
 	CHECK(!e.notice[0]);
 	/* a slot of several words, with an umlaut: read, saved in the template file, read back */
 	editor_act(&e, ED_SELECT, 0, NULL);
-	e.sel = n1;
+	e.a.sel = n1;
 	editor_act(&e, ED_SLOTS, 0, NULL);
 	editor_ink(&e, 1, 11, pts, 3);
 	editor_ink_value(&e, 1, "Für später, ok", NULL, 0, NULL, 0);
@@ -617,6 +688,7 @@ int main(void)
 	free(ics0), free(ics1), free(disk0), free(disk1), free(conf0), free(conf1);
 
 	dialogs_scaled(&s, &v);
+	by_hand(&s);
 
 	cairo_destroy(cr);
 	cairo_surface_destroy(sf);

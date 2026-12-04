@@ -137,7 +137,7 @@ int main(int argc, char **argv)
 				const struct tnode *ag = NULL;
 				for (int i = 0; i < v.g.n; i++) {
 					if (v.g.p[i].n->wg == want)
-						e.target = (struct tnode *)v.g.p[i].n;
+						e.a.target = (struct tnode *)v.g.p[i].n;
 					if (v.g.p[i].n->wg == W_AGENDA)
 						ag = v.g.p[i].n;
 				}
@@ -149,7 +149,7 @@ int main(int argc, char **argv)
 					editor_act(&e, ED_SLOTS, 0, NULL);
 				}
 				if (k == 5)
-					e.drop_target = ag, e.drop_side = 3;
+					e.a.drop_target = ag, e.a.drop_side = 3;
 				if (k == 6)
 					editor_act(&e, ED_REMOVE, 0, NULL);
 				if (k == 7) {

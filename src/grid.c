@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* Templates and the fluid grid (grid.h). The shipped templates are the design's
  * (GlassineOS/ui designs/planner). */
-#include <math.h>
 #include <string.h>
+
+#include <glassine-ui-flex.h>
 
 #include "grid.h"
 #include "tfile.h"
+
+_Static_assert((int)N_ROW == UI_FLEX_ROW && (int)N_COL == UI_FLEX_COL && (int)N_WIDGET == UI_FLEX_ITEM, "the kinds are the library's");
 
 #define W(...) &(struct tnode){ .k = N_WIDGET, .land = N_WIDGET, .period = -1, __VA_ARGS__ }
 #define ROW(LAND, ...) .k = N_ROW, .land = LAND, .c = { __VA_ARGS__ }, .nc = sizeof((struct tnode *[]){ __VA_ARGS__ }) / sizeof(struct tnode *)
@@ -129,136 +132,75 @@ static double need_h(enum wkind k, struct need c, int hours)
 	}
 }
 
-/* ---- the solver ---- */
+/* ---- the tree for the library (glassine-ui-flex.h) ---- */
 
-struct mm {
-	double min, need;
-};
+static void *f_root(const void *t) { return ((const struct tmpl *)t)->root; }
+static void f_set_root(void *t, void *n) { ((struct tmpl *)t)->root = n; }
+static int f_kind(const void *n) { return ((const struct tnode *)n)->k; }
+static int f_land(const void *n) { return ((const struct tnode *)n)->land; }
+static double f_weight(const void *n) { return ((const struct tnode *)n)->w; }
+static int f_grow(const void *n) { return ((const struct tnode *)n)->grow; }
+static int f_nkids(const void *n) { return ((const struct tnode *)n)->nc; }
+static void *f_kid(const void *n, int i) { return ((const struct tnode *)n)->c[i]; }
+static void f_set_weight(void *n, double w) { ((struct tnode *)n)->w = w; }
+static void f_set_grow(void *n, int g) { ((struct tnode *)n)->grow = g; }
+static void f_set_land(void *n, int k) { ((struct tnode *)n)->land = k; }
+static void f_set_kid(void *n, int i, void *k) { ((struct tnode *)n)->c[i] = k; }
 
-static enum nkind kind_of(const struct tnode *n, bool land)
+static void f_insert(void *n, int i, void *k)
 {
-	return land && n->land != N_WIDGET ? n->land : n->k;
+	struct tnode *p = n;
+	memmove(&p->c[i + 1], &p->c[i], (p->nc - i) * sizeof *p->c);
+	p->c[i] = k;
+	p->nc++;
 }
 
-static struct mm measure(const struct tnode *n, bool axis_w, bool land, need_fn fn, void *ud)
+static void f_remove(void *n, int i)
 {
-	if (n->k == N_WIDGET) {
-		if (axis_w)
-			return (struct mm){ min_w(n->wg), n->large ? pref_w(n->wg) + 400 : pref_w(n->wg) };
-		struct need c = fn ? fn(n, ud) : (struct need){ 0 };
-		double mi = min_h(n->wg, c, n->to - n->from), ne = need_h(n->wg, c, n->to - n->from);
-		if (ne < mi)
-			ne = mi;
-		return (struct mm){ mi, n->large ? ne + 300 : ne };
-	}
-	bool along = (kind_of(n, land) == N_ROW) == axis_w;
-	struct mm r = { 0, 0 };
-	for (int i = 0; i < n->nc; i++) {
-		struct mm k = measure(n->c[i], axis_w, land, fn, ud);
-		if (along) {
-			r.min += k.min;
-			r.need += k.need;
-		} else {
-			if (k.min > r.min)
-				r.min = k.min;
-			if (k.need > r.need)
-				r.need = k.need;
-		}
-	}
-	if (along && n->nc > 1) {
-		r.min += PL_GAP * (n->nc - 1);
-		r.need += PL_GAP * (n->nc - 1);
-	}
-	return r;
+	struct tnode *p = n;
+	memmove(&p->c[i], &p->c[i + 1], (p->nc - i - 1) * sizeof *p->c);
+	p->nc--;
 }
 
-static bool has_grow(const struct tnode *n)
-{
-	if (n->grow)
-		return true;
-	for (int i = 0; i < n->nc; i++)
-		if (has_grow(n->c[i]))
-			return true;
-	return false;
-}
+static void *f_make(void *t, int kind) { return tnode_new(kind); }
+static void f_drop(void *n) { tnode_free(n); }
 
-static void place(const struct tnode *n, double x, double y, double w, double h, bool land, need_fn fn, void *ud,
-		  struct grid *out)
+/* a widget's declaration (FR-041): its width, and its height as the content needs it */
+static void f_size(void *ctx, const void *item, int width, double *min, double *need)
 {
-	if (n->k == N_WIDGET) {
-		if (out->n < GRID_MAX)
-			out->p[out->n++] = (struct placed){ n, x, y, w, h };
+	const struct tnode *n = item;
+	const struct grid_ctx *c = ctx;
+	if (width) {
+		*min = min_w(n->wg);
+		*need = n->large ? pref_w(n->wg) + 400 : pref_w(n->wg);
 		return;
 	}
-	bool axis_w = kind_of(n, land) == N_ROW;
-	double total = (axis_w ? w : h) - PL_GAP * (n->nc - 1);
-	struct mm it[TN_KIDS];
-	double wt[TN_KIDS], s[TN_KIDS];
-	bool gr[TN_KIDS];
-	double R = total;
-	for (int i = 0; i < n->nc; i++) {
-		it[i] = measure(n->c[i], axis_w, land, fn, ud);
-		wt[i] = n->c[i]->w > 0 ? n->c[i]->w : 1;
-		gr[i] = axis_w ? true : has_grow(n->c[i]);
-		s[i] = it[i].min;
-		R -= s[i];
-	}
-	if (R < 0) {
-		out->short_ = true;
-		if (-R > out->deficit)
-			out->deficit = round(-R);
-	}
-	for (int pass = 0; pass < 8 && R > 0.5; pass++) {
-		double W = 0, used = 0;
-		for (int i = 0; i < n->nc; i++)
-			if (s[i] < it[i].need)
-				W += wt[i];
-		if (W <= 0)
-			break;
-		for (int i = 0; i < n->nc; i++)
-			if (s[i] < it[i].need) {
-				double add = R * wt[i] / W;
-				if (add > it[i].need - s[i])
-					add = it[i].need - s[i];
-				s[i] += add;
-				used += add;
-			}
-		R -= used;
-	}
-	if (R > 0.5) {
-		double W = 0;
-		for (int i = 0; i < n->nc; i++)
-			if (gr[i])
-				W += wt[i];
-		for (int i = 0; i < n->nc && W > 0; i++)
-			if (gr[i])
-				s[i] += R * wt[i] / W;
-	}
-	double p = axis_w ? x : y;
-	for (int i = 0; i < n->nc; i++) {
-		double sz = s[i] > it[i].min ? s[i] : it[i].min;
-		if (axis_w)
-			place(n->c[i], round(p), y, round(sz), h, land, fn, ud, out);
-		else
-			place(n->c[i], x, round(p), w, round(sz), land, fn, ud, out);
-		p += sz + PL_GAP;
-	}
+	struct need k = c && c->fn ? c->fn(n, c->ud) : (struct need){ 0 };
+	double mi = min_h(n->wg, k, n->to - n->from), ne = need_h(n->wg, k, n->to - n->from);
+	if (ne < mi)
+		ne = mi;
+	*min = mi;
+	*need = n->large ? ne + 300 : ne;
 }
+
+const UiFlexOps tmpl_flex_ops = {
+	.max_kids = TN_KIDS, .gap = PL_GAP,
+	.root = f_root, .set_root = f_set_root, .kind = f_kind, .land = f_land, .weight = f_weight, .grow = f_grow,
+	.nkids = f_nkids, .kid = f_kid, .set_weight = f_set_weight, .set_grow = f_set_grow, .set_land = f_set_land,
+	.set_kid = f_set_kid, .insert = f_insert, .remove = f_remove, .make = f_make, .drop = f_drop, .size = f_size,
+};
+
+_Static_assert(GRID_MAX == UI_FLEX_MAX, "the layout's item count is the library's");
 
 void grid_solve(const struct tmpl *t, double w, double h, bool land, need_fn need, void *ud, struct grid *out)
 {
+	UiFlexGrid g;
+	struct grid_ctx c = { need, ud };
+	ui_flex_solve(&tmpl_flex_ops, t, w, h, land, &c, &g);
 	memset(out, 0, sizeof *out);
-	if (!t->root)
-		return;
-	place(t->root, 0, 0, w, h, land, need, ud, out);
-	/* FR-044 across both axes: a column narrower than its widest child's minimum, or a row
-	 * lower than its highest child's, shows at the root */
-	struct mm a = measure(t->root, true, land, need, ud), b = measure(t->root, false, land, need, ud);
-	double dw = a.min - w, dh = b.min - h;
-	if (dw > 0.5 || dh > 0.5) {
-		out->short_ = true;
-		double d = round(dw > dh ? dw : dh);
-		if (d > out->deficit)
-			out->deficit = d;
-	}
+	for (int i = 0; i < g.n; i++)
+		out->p[i] = (struct placed){ g.p[i].n, g.p[i].x, g.p[i].y, g.p[i].w, g.p[i].h };
+	out->n = g.n;
+	out->short_ = g.short_;
+	out->deficit = g.deficit;
 }
