@@ -49,15 +49,6 @@ static void hits_front(struct view *v, int from)
 	free(tmp);
 }
 
-/* the clock time a journal entry was begun, "20:10" */
-static void jr_time(const struct entry *e, char *o, size_t n)
-{
-	time_t at = (time_t)e->age;
-	struct tm tm;
-	localtime_r(&at, &tm);
-	snprintf(o, n, "%02d:%02d", tm.tm_hour, tm.tm_min);
-}
-
 /* "Thu 11 Mar" */
 static void jr_date(const struct entry *e, char *o, size_t n)
 {
@@ -105,6 +96,50 @@ static int jr_lines(struct ctx *c, struct entry *e, double w, struct rw_place *p
 	return n < 1 ? 1 : n;
 }
 
+/* the small heading over a note: "Note on" and the event's title (its ink as written, else the last
+ * known title), its time, a tap opens the event's card (FR-017, FR-018). ev NULL: a plain heading */
+static double jr_head(struct ctx *c, const struct jgeom *g, struct entry *ev, const char *hd, double y)
+{
+	const struct look *L = c->L;
+	UiFont lf = L->tag;
+	double hx = g->tx - 4, lx = hx + 2 + 18 + 10;
+	if (ev)
+		icon(c, JIC_LINK, hx + 2 + 9, y + 24, 18, L->soft);
+	double w1 = tw(c, &lf, "Note on");
+	tc(c, &lf, "Note on", ev ? lx : hx + 2, y + 24, 0, 0, L->soft);
+	double tx0 = (ev ? lx : hx + 2) + w1 + 10, endx = g->tx + g->tw - 4;
+	UiFont mf = fam(L->mono, 400, 0, 11.5f);
+	char when[40] = "";
+	if (ev && !ev->allday)
+		snprintf(when, sizeof when, "%02d:%02d–%02d:%02d", (ev->start / 60) % 24, ev->start % 60, (ev->end / 60) % 24, ev->end % 60);
+	else if (ev)
+		snprintf(when, sizeof when, "all day");
+	double ww = ev ? tw(c, &mf, when) : 0, ew = ev ? 14 : 0, room = endx - ew - ww - 10 - tx0;
+	if (ev && ev->f.ns) { /* the event's title as the person wrote it, in the line */
+		double r, b, top = ink_top(&ev->f), k = 0.8;
+		field_extent(&ev->f, &r, &b);
+		double iw = fmin(fmax((r) * k, 40), fmax(40, room));
+		if (c->paint) {
+			cairo_save(c->cr);
+			cairo_rectangle(c->cr, tx0, y + 6, iw, 36);
+			cairo_clip(c->cr);
+			ink(c, &ev->f, tx0, y + 12 - top * k, k);
+			cairo_restore(c->cr);
+		}
+		tx0 += iw + 10;
+	} else if (hd && hd[0]) { /* the last known title, plain */
+		UiFont pf = outside_font(c, 15);
+		tc(c, &pf, hd, tx0, y + 24, 0, fmax(0, room), L->soft);
+		tx0 += fmin(tw(c, &pf, hd), fmax(0, room)) + 10;
+	}
+	if (ev) {
+		tc(c, &mf, when, tx0, y + 24, 0, 0, L->soft);
+		tc(c, &mf, "›", endx - 4, y + 24, 2, 0, L->soft);
+		hit(c, hx, y, g->tw + 4, 48, A_JR_HEAD, 0, ev->id);
+	}
+	return y + 48;
+}
+
 /* one entry: its time, an optional heading (an event note), its rows ruled, its ink */
 static double jr_entry(struct ctx *c, const struct jgeom *g, struct entry *e, double y, bool sep, int index)
 {
@@ -118,48 +153,9 @@ static double jr_entry(struct ctx *c, const struct jgeom *g, struct entry *e, do
 	}
 	/* an event note: a small heading with the event's title, one tap from the event's card (FR-017, FR-018) */
 	if (e->kind == E_JOURNAL && (e->ev[0] || e->head[0])) {
-		struct entry *ev = jr_note_event(s, e);
-		UiFont lf = L->tag;
-		double hx = g->tx - 4, lx = hx + 2 + 18 + 10;
-		char hd[200];
+		char hd[160];
 		jr_heading(s, e, hd, sizeof hd);
-		if (ev)
-			icon(c, JIC_LINK, hx + 2 + 9, y + 24, 18, L->soft);
-		double w1 = tw(c, &lf, "Note on");
-		tc(c, &lf, "Note on", ev ? lx : hx + 2, y + 24, 0, 0, L->soft);
-		double tx0 = (ev ? lx : hx + 2) + w1 + 10, endx = g->tx + g->tw - 4;
-		UiFont mf = fam(L->mono, 400, 0, 11.5f);
-		char when[40] = "";
-		if (ev && !ev->allday)
-			snprintf(when, sizeof when, "%02d:%02d–%02d:%02d", (ev->start / 60) % 24, ev->start % 60, (ev->end / 60) % 24, ev->end % 60);
-		else if (ev)
-			snprintf(when, sizeof when, "all day");
-		double ww = ev ? tw(c, &mf, when) : 0, ew = ev ? 14 : 0, room = endx - ew - ww - 10 - tx0;
-		if (ev && ev->f.ns) { /* the event's title as the person wrote it, in the line */
-			double r, b;
-			field_extent(&ev->f, &r, &b);
-			double iw = fmin(fmax(r * 0.95, 40), fmax(40, room));
-			if (c->paint) {
-				cairo_save(c->cr);
-				cairo_rectangle(c->cr, tx0, y + 4, iw, 40);
-				cairo_clip(c->cr);
-				double k = 0.95, top = ink_top(&ev->f);
-				ink(c, &ev->f, tx0, y + 38 - (b > top ? b : 19) * k + (b - top > 0 ? 0 : 0) , k);
-				(void)top;
-				cairo_restore(c->cr);
-			}
-			tx0 += iw + 10;
-		} else if (hd[0]) { /* the last known title, plain */
-			UiFont pf = outside_font(c, 15);
-			tc(c, &pf, hd, tx0, y + 24, 0, fmax(0, room), L->soft);
-			tx0 += fmin(tw(c, &pf, hd), fmax(0, room)) + 10;
-		}
-		if (ev) {
-			tc(c, &mf, when, tx0, y + 24, 0, 0, L->soft);
-			tc(c, &mf, "›", endx - 4, y + 24, 2, 0, L->soft);
-			hit(c, hx, y, g->tw + 4, 48, A_JR_HEAD, 0, e->id);
-		}
-		y += 48;
+		y = jr_head(c, g, jr_note_event(s, e), hd, y);
 	}
 	struct rw_place pl;
 	bool typed;
@@ -334,15 +330,28 @@ static void journal_page(struct ctx *c)
 	if (n > 0 && c->paint)
 		lk_rule(c->cr, 14, y + 8, g.tx + g.tw - 14, 1, L->soft, 0);
 	double ny = n > 0 ? y + 22 : y;
+	struct entry *fev = v->jr_for ? store_get(s, v->jr_for) : NULL;
+	if (fev && fev->per.start == day) { /* the next entry written is a note of this event (FR-014) */
+		char hd[160];
+		snprintf(hd, sizeof hd, "%s", fev->f.value ? fev->f.value : "");
+		ny = jr_head(c, &g, fev, hd, ny);
+	}
 	v->jr_new_y = ny;
 	double nh = fmax(JR_PITCH * 3, v->H - ny);
 	for (double yy = ny; yy < ny + nh && yy < v->H + v->scroll + JR_PITCH; yy += JR_PITCH)
 		jr_rule(c, JR_TX, yy, g.tw);
 	char where[32];
 	snprintf(where, sizeof where, "journal%d", n);
-	new_field(c, E_JOURNAL, v->per, NULL, 0, where, g.tx, ny, g.tw, nh, JR_PITCH, JR_PITCH - 6);
-	if (!c->paint)
+	new_field(c, E_JOURNAL, v->per, NULL, fev && fev->per.start == day ? (int)fev->id : 0, where, g.tx, ny, g.tw, nh, JR_PITCH, JR_PITCH - 6);
+	if (!c->paint) {
 		v->jr_h = fmax(v->H, ny + nh);
+		if (v->jr_to_new) /* "Add note": the open row to the top */
+			view_jr_scroll(v, ny - 120), v->jr_to_new = false;
+		else if (v->jr_to) { /* a note named in an event's card: its rows */
+			view_jr_scroll(v, view_jr_scroll_to(v, v->jr_to));
+			v->jr_to = 0;
+		}
+	}
 	if (v->jr_events)
 		jr_margin(c, &g);
 }
@@ -541,10 +550,20 @@ static void journal_run(struct ctx *c)
 	cairo_t *cr = c->cr;
 	if (!c->paint) {
 		int mark = 0;
+		v->nev = 0; /* no agenda: a card's event is not on this page */
 		journal_page(c);
 		mark = v->nh;
 		if (v->ov == OV_ENTRY) {
 			jr_card(c);
+			hits_front(v, mark);
+		}
+		if (v->ov == OV_CARD || v->ov == OV_DELETE || v->ov == OV_SCOPE) { /* an event's card, from a heading or the margin */
+			c->fixed = true;
+			if (v->ov == OV_SCOPE)
+				scope_card(c);
+			else
+				event_card(c);
+			c->fixed = false;
 			hits_front(v, mark);
 		}
 		if (v->ov == OV_MOVE) {
@@ -574,6 +593,10 @@ static void journal_run(struct ctx *c)
 	if (v->ov == OV_ENTRY)
 		jr_card(c);
 	cairo_restore(cr);
+	if (v->ov == OV_CARD || v->ov == OV_DELETE)
+		event_card(c);
+	if (v->ov == OV_SCOPE)
+		scope_card(c);
 	if (v->ov == OV_MOVE)
 		sheet_move(c);
 	if (v->jr_ctl) {

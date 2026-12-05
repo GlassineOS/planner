@@ -173,5 +173,72 @@ int main(void)
 	struct field none;
 	memset(&none, 0, sizeof none);
 	CHECK(!rw_wrap(&none, 100, 40, &pl));
+
+	/* ---- event notes (FR-013 to FR-019) ---- */
+	struct store s2;
+	store_init(&s2, NULL);
+	struct entry *evn = store_add(&s2, E_EVENT, (struct period){ P_DAY, day });
+	evn->start = 14 * 60, evn->end = 15 * 60;
+	field_set_value(&evn->f, "Review", NULL, 0);
+	/* the day's marks: none yet; the day view's bar has none */
+	struct view vd = { .per = period_of(P_DAY, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
+	view_layout(&vd, &s2, &L, cr);
+	CHECK(!find(&vd, A_JR_MARK, -1));
+	/* the event's card: Add note, and no notes listed yet */
+	vd.title = evn->id, vd.ov = OV_CARD;
+	view_layout(&vd, &s2, &L, cr);
+	CHECK(find(&vd, A_EV_NOTE, -1) && !find(&vd, A_JR_NOTE, -1));
+	CHECK_INT(find(&vd, A_EV_NOTE, -1)->id, evn->id);
+	vd.ov = OV_NONE;
+	/* Add note: the journal of that date, its open row heading a note of the event */
+	struct view vj = { .per = period_of(P_DAY, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
+	view_journal_open(&vj, day);
+	vj.jr_for = evn->id, vj.jr_to_new = true;
+	view_layout(&vj, &s2, &L, cr);
+	CHECK(!vj.jr_to_new && find(&vj, A_JR_HEAD, -1) && find(&vj, A_JR_HEAD, -1)->id == evn->id);
+	int rank = 0;
+	for (int i = 0; i < vj.nf; i++)
+		if (vj.f[i].k == F_NEW)
+			rank = vj.f[i].rank;
+	CHECK_INT(rank, evn->id); /* what is written there is a note of the event */
+	/* a note written there: listed on the card, headed on the page, the day marked */
+	{
+		struct fmake mk = { E_JOURNAL, { P_DAY, day }, "", (int)evn->id };
+		struct pl_point pt[2] = { { 4, 20, 0.5f, 0 }, { 50, 22, 0.5f, 8 } };
+		uint32_t id = 0;
+		struct entry *n1 = field_stroke(&s2, &id, 0, &mk, 1, pt, 2);
+		CHECK(n1 && !strcmp(n1->ev, evn->uid));
+	}
+	view_layout(&vd, &s2, &L, cr);
+	CHECK(find(&vd, A_JR_MARK, day)); /* the day's header bar */
+	vd.title = evn->id, vd.ov = OV_CARD;
+	view_layout(&vd, &s2, &L, cr);
+	CHECK(find(&vd, A_JR_NOTE, -1));
+	view_paint(&vd, &s2, &L, cr);
+	vd.ov = OV_NONE;
+	view_layout(&vj, &s2, &L, cr);
+	CHECK(find(&vj, A_JR_HEAD, -1));
+	vj.jr_for = 0;
+	view_layout(&vj, &s2, &L, cr);
+	CHECK(find(&vj, A_JR_HEAD, -1) && find(&vj, A_JR_HEAD, -1)->id == evn->id); /* the note's own heading */
+	/* the card from the journal page (a heading tap): the same card, over the page */
+	vj.title = evn->id, vj.ov = OV_CARD;
+	view_layout(&vj, &s2, &L, cr);
+	CHECK(find(&vj, A_EV_NOTE, -1) && find(&vj, A_JR_NOTE, -1) && find(&vj, A_EV_OPEN, -1));
+	view_paint(&vj, &s2, &L, cr);
+	vj.ov = OV_NONE;
+	/* the week overview and the month's days mark it too */
+	struct view vw = { .per = period_of(P_WEEK, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
+	view_layout(&vw, &s2, &L, cr);
+	CHECK(find(&vw, A_JR_MARK, day));
+	struct view vm = { .per = period_of(P_MONTH, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
+	view_layout(&vm, &s2, &L, cr);
+	CHECK(find(&vm, A_JR_MARK, day));
+	/* deleting the event asks about its notes: two choices (FR-019) */
+	vd.title = evn->id, vd.ov = OV_DELETE, vd.del_notes = 1, vd.del_sc = -1;
+	view_layout(&vd, &s2, &L, cr);
+	CHECK(find(&vd, A_DEL_NOTES, 1) && find(&vd, A_DEL_NOTES, 2) && find(&vd, A_DEL_KEEP, -1) && !find(&vd, A_DEL_YES, -1));
+	view_paint(&vd, &s2, &L, cr);
+	store_free(&s2);
 	return t_done("jview");
 }
