@@ -195,6 +195,40 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 			shot(s, voice, &v, nm), (*cnt)++;
 		}
 	}
+	/* an entry's time and date (spec 003 FR-039a; boards journal.ask card, card-note, time, date, moved, moved-day), portrait then
+	 * landscape: the card with its time and date as buttons, a note's card (its time only), the time picker at 11:30, the
+	 * month, the entry moved to 11:30 (its place by time) and moved to the next day (on that day) */
+	for (int land = 0; land < 2; land++) {
+		const char *sfx = land ? ".landscape" : "";
+		char nm[64];
+#define JL() do { v = (struct view){ .per = d, .today = today, .W = land ? 936 : 702, .H = land ? 662 : 896, .hidden_kind = -1, .land = land }; \
+	view_journal_open(&v, today); } while (0)
+		struct entry *lx = store_get(s, last);
+		JL();
+		v.jr_entry = last, v.jr_to = last, v.ov = OV_ENTRY;
+		snprintf(nm, sizeof nm, "journal.when.card%s", sfx);
+		shot(s, voice, &v, nm), (*cnt)++;
+		v.jr_entry = note1, v.jr_to = note1;
+		snprintf(nm, sizeof nm, "journal.when.card.note%s", sfx);
+		shot(s, voice, &v, nm), (*cnt)++;
+		v.jr_entry = last, v.jr_to = last, v.jr_pick = 1, v.jr_min = 11 * 60 + 30;
+		snprintf(nm, sizeof nm, "journal.when.time%s", sfx);
+		shot(s, voice, &v, nm), (*cnt)++;
+		v.jr_pick = 2, v.move_at = today;
+		snprintf(nm, sizeof nm, "journal.when.date%s", sfx);
+		shot(s, voice, &v, nm), (*cnt)++;
+		jr_move(s, lx, today, 11 * 60 + 30);
+		JL();
+		snprintf(nm, sizeof nm, "journal.when.moved%s", sfx);
+		shot(s, voice, &v, nm), (*cnt)++;
+		jr_move(s, lx, today + 1, 11 * 60 + 30);
+		JL();
+		v.per = period_of(P_DAY, today + 1);
+		view_journal_open(&v, today + 1);
+		snprintf(nm, sizeof nm, "journal.when.moved.day%s", sfx);
+		shot(s, voice, &v, nm), (*cnt)++;
+		jr_move(s, lx, today, 20 * 60 + 10);
+	}
 	JV();
 	v.jr_events = true;
 	shot(s, voice, &v, "journal.margin"), (*cnt)++;

@@ -7,8 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "../src/ask.h"
 #include "../src/journal.h"
 #include "sample.h"
 #include "t.h"
@@ -91,9 +93,30 @@ static const struct pl_cal DEV = { "/me/device/", "On this device", "on this dev
 	"DTSTART;TZID=Europe/Berlin:20270104T090000\r\nDTEND;TZID=Europe/Berlin:20270104T100000\r\n" \
 	"RRULE:FREQ=WEEKLY;BYDAY=MO\r\nSUMMARY:team meeting\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 
+/* the moment of minute m of the day d, local time (what the planner shows as when an entry was begun) */
+static long long at_(int d, int h, int m, int sec)
+{
+	int y, mo, dd;
+	day_to_ymd(d, &y, &mo, &dd);
+	struct tm tm = { .tm_year = y - 1900, .tm_mon = mo - 1, .tm_mday = dd, .tm_hour = h, .tm_min = m, .tm_sec = sec, .tm_isdst = -1 };
+	return (long long)mktime(&tm);
+}
+
+/* the ids of the day's entries, in the order shown */
+static int order(struct store *s, int day, uint32_t *ids, int max)
+{
+	struct entry *l[32];
+	int n = jr_day(s, day, l, 32 < max ? 32 : max);
+	for (int i = 0; i < n; i++)
+		ids[i] = l[i]->id;
+	return n;
+}
+
 int main(void)
 {
 	setenv("GLASSINE_PLANNER_TZ", BERLIN, 1);
+	setenv("TZ", BERLIN, 1);
+	tzset();
 	int d = day_from_ymd(2027, 3, 11);
 
 	{ /* a written entry: a journal object of its date, no slot, the reading as its text, the ink beside it */
@@ -490,6 +513,99 @@ int main(void)
 		CHECK(jr_place_pick(&s, "/me/quiet-ok/"));
 		jr_try_result(&s, false, NULL);
 		CHECK(strstr(store_cal(&s, "/me/quiet-ok/")->jr_why, "wouldn’t take a journal entry") != NULL);
+		store_free(&s);
+	}
+	{ /* changing when an entry was begun (spec 003 FR-039a): the time, the day, the order, a note's day, the ink untouched */
+		struct store s;
+		store_init(&s, NULL);
+		struct entry *a = write_entry(&s, d, "light on the kitchen wall", at_(d, 7, 48, 0), 0),
+			     *b = write_entry(&s, d, "a quick visit", at_(d, 14, 55, 0), 0),
+			     *c = write_entry(&s, d, "a long walk after dinner", at_(d, 20, 10, 12), 0);
+		CHECK(a && b && c);
+		uint32_t ids[8];
+		CHECK_INT(jr_minute(c), 20 * 60 + 10);
+		/* the time: 11:30, the entry takes its place among the day's by it, on the same day */
+		int ns = c->f.ns;
+		char *reading = strdup(c->f.value);
+		CHECK(jr_move(&s, c, d, 11 * 60 + 30));
+		CHECK_INT(jr_minute(c), 11 * 60 + 30);
+		CHECK_INT(c->per.start, d);
+		CHECK_INT(order(&s, d, ids, 8), 3);
+		CHECK(ids[0] == a->id && ids[1] == c->id && ids[2] == b->id);
+		CHECK(c->f.ns == ns && !strcmp(c->f.value, reading)); /* its ink and its reading are not touched */
+		free(reading);
+		/* a tap that changes nothing changes nothing, its seconds included */
+		long long age = c->age;
+		CHECK(!jr_move(&s, c, d, 11 * 60 + 30) && c->age == age);
+		/* the hour and the minute round the clock: 00:00 is the first of the day, 23:55 the last */
+		CHECK(jr_move(&s, b, d, 0) && jr_minute(b) == 0 && order(&s, d, ids, 8) == 3 && ids[0] == b->id);
+		CHECK(jr_move(&s, b, d, 23 * 60 + 55) && order(&s, d, ids, 8) == 3 && ids[2] == b->id);
+		CHECK(!jr_move(&s, b, d, 24 * 60) && !jr_move(&s, b, d, -1));
+		CHECK(jr_move(&s, b, d, 14 * 60 + 55));
+		/* two at the same minute keep the order they had, the moved one last */
+		struct entry *e = write_entry(&s, d, "second thoughts", at_(d, 11, 30, 40), 0);
+		CHECK(jr_move(&s, a, d, 11 * 60 + 30)); /* 07:48 -> 11:30: after c (11:30:12) and e (11:30:40) */
+		CHECK_INT(order(&s, d, ids, 8), 4);
+		CHECK(ids[0] == c->id && ids[1] == e->id && ids[2] == a->id && ids[3] == b->id);
+		CHECK(jr_move(&s, a, d, 7 * 60 + 48) && jr_move(&s, e, d, 21 * 60) && jr_move(&s, e, d, 11 * 60 + 30));
+		CHECK(order(&s, d, ids, 8) == 4 && ids[0] == a->id && ids[1] == c->id && ids[2] == e->id); /* e last in its minute */
+		/* another day: it shows there by its time, and no longer here; the page it was on stays */
+		struct entry *f1 = write_entry(&s, d + 1, "next day, morning", at_(d + 1, 9, 0, 0), 0),
+			     *f2 = write_entry(&s, d + 1, "next day, late", at_(d + 1, 21, 30, 0), 0);
+		CHECK(jr_move(&s, c, d + 1, jr_minute(c)));
+		CHECK_INT(c->per.start, d + 1);
+		CHECK_INT(jr_minute(c), 11 * 60 + 30);
+		CHECK_INT(order(&s, d, ids, 8), 3);
+		for (int i = 0; i < 3; i++)
+			CHECK(ids[i] != c->id);
+		CHECK_INT(order(&s, d + 1, ids, 8), 3);
+		CHECK(ids[0] == f1->id && ids[1] == c->id && ids[2] == f2->id);
+		bool mk[3];
+		CHECK_INT(jr_marks(&s, d, d + 2, mk), 2);
+		/* it is journalled and saved as its own data: CREATED and the day follow, and read back they order the same */
+		char *t = store_ics(&s), *u = unfold(t);
+		char want[64];
+		time_t ct = (time_t)c->age;
+		strftime(want, sizeof want, "CREATED:%Y%m%dT%H%M%SZ", gmtime(&ct));
+		CHECK(has_line(u, want));
+		struct store r;
+		store_init(&r, NULL);
+		CHECK(store_parse_ics(&r, t));
+		CHECK_INT(order(&r, d + 1, ids, 8), 3);
+		CHECK(r.n == s.n && jr_day(&r, d + 1, (struct entry *[32]){ 0 }, 32) == 3);
+		store_free(&r);
+		free(t), free(u);
+		/* only a journal entry moves */
+		struct entry *ev = event(&s, d, "dentist", 14 * 60, 15 * 60);
+		CHECK(!jr_move(&s, ev, d + 2, 9 * 60) && ev->per.start == d);
+		/* the search index follows with the day: what is handed over changes when the day does, not with the time */
+		struct ask_doc d0, d1, d2;
+		CHECK(ask_doc_of(&s, a, &d0));
+		CHECK(jr_move(&s, a, d, 9 * 60) && ask_doc_of(&s, a, &d1) && d1.hash == d0.hash);
+		CHECK(jr_move(&s, a, d + 5, 9 * 60) && ask_doc_of(&s, a, &d2) && d2.hash != d0.hash && d2.dayn == d + 5);
+		free((char *)d0.text), free((char *)d1.text), free((char *)d2.text);
+		store_free(&s);
+	}
+	{ /* a note: its date is its event's day and is changed only by moving the event; its time changes among its date's entries */
+		struct store s;
+		store_init(&s, NULL);
+		struct entry *ev = event(&s, d, "dentist", 14 * 60, 15 * 60);
+		struct entry *n = write_entry(&s, d, "a quick visit", at_(d, 14, 55, 0), ev->id),
+			     *p = write_entry(&s, d, "evening", at_(d, 18, 0, 0), 0);
+		CHECK(n && p && n->ev[0] && jr_day_fixed(n) && !jr_day_fixed(p));
+		uint32_t ids[8];
+		CHECK(jr_move(&s, n, d + 4, 19 * 60)); /* a day asked for: it keeps its event's */
+		CHECK_INT(n->per.start, d);
+		CHECK_INT(jr_minute(n), 19 * 60);
+		CHECK(order(&s, d, ids, 8) == 2 && ids[0] == p->id && ids[1] == n->id);
+		CHECK(jr_move(&s, n, d, 9 * 60) && order(&s, d, ids, 8) == 2 && ids[0] == n->id);
+		/* the event moves: its note follows with its time of day */
+		ev->per = (struct period){ P_DAY, d + 2 };
+		CHECK_INT(jr_follow(&s, ev, false), 1);
+		CHECK_INT(n->per.start, d + 2);
+		/* released from its event (kept as a plain entry), its date can be changed */
+		CHECK(jr_release(&s, ev, true, false) == 1 && !jr_day_fixed(n));
+		CHECK(jr_move(&s, n, d + 6, 9 * 60) && n->per.start == d + 6);
 		store_free(&s);
 	}
 	return t_done("journal");

@@ -92,6 +92,43 @@ int jr_day(struct store *s, int day, struct entry **out, int max)
 	return n;
 }
 
+int jr_minute(const struct entry *x)
+{
+	time_t at = (time_t)x->age;
+	struct tm tm;
+	localtime_r(&at, &tm);
+	return tm.tm_hour * 60 + tm.tm_min;
+}
+
+bool jr_day_fixed(const struct entry *x)
+{
+	return x->kind == E_JOURNAL && x->ev[0];
+}
+
+bool jr_move(struct store *s, struct entry *x, int day, int minute)
+{
+	if (!jr_is(x) || store_read_only(s, x) || minute < 0 || minute > 1439)
+		return false;
+	if (jr_day_fixed(x))
+		day = x->per.start;
+	int y, m, d;
+	day_to_ymd(day, &y, &m, &d);
+	struct tm tm = { .tm_year = y - 1900, .tm_mon = m - 1, .tm_mday = d, .tm_hour = minute / 60, .tm_min = minute % 60, .tm_isdst = -1 };
+	long long at = (long long)mktime(&tm), last = at - 1;
+	if (at / 60 == x->age / 60 && day == x->per.start)
+		return false; /* the same minute of the same day: its seconds stay, and its place */
+	for (int i = 0; i < s->n; i++) { /* others begun in that minute: the moved one comes after them */
+		const struct entry *o = s->e[i];
+		if (o != x && jr_is(o) && o->per.start == day && o->age >= at && o->age < at + 60 && o->age > last && store_shown(s, o))
+			last = o->age;
+	}
+	if (last >= at)
+		at = last + 1 > at + 59 ? at + 59 : last + 1;
+	x->age = at;
+	x->per = (struct period){ P_DAY, day };
+	return true;
+}
+
 int jr_marks(struct store *s, int from, int to, bool *marks)
 {
 	int n = 0;
