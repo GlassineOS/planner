@@ -202,8 +202,14 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 	v.title = ev->id, v.ov = OV_CARD;
 	shot(s, voice, &v, "journal.event.card"), (*cnt)++;
 	JV();
-	v.jr_for = ev->id, v.jr_to_new = true;
+	view_journal_add_note(&v, s, ev);
 	shot(s, voice, &v, "journal.addnote"), (*cnt)++;
+	/* the note written there: its own heading above it, and none for the open row under it (it was shown twice) */
+	x = jr_add(s, today, ev);
+	jr_write(x, "asked about the x-ray from May. they will post a copy, bring it to the next check.", base + 16 * 3600 + 10 * 60);
+	v.jr_to_new = true;
+	shot(s, voice, &v, "journal.addnote.written"), (*cnt)++;
+	store_delete(s, x->id);
 	/* the event's notes as the boards have them: this day's two (14:55 and 16:10), in the order begun; the
 	 * reply note's sample entry of another day isn't one of them */
 	for (int i = 0; i < s->n; i++)

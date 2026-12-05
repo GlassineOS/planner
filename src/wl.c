@@ -1511,8 +1511,7 @@ static void tap_(double x, double y, bool finger)
 		break;
 	case A_EV_NOTE: /* the card's Add note: the event's date, the open row heading a note of it (FR-014) */
 		if ((e = store_get(&P.s, h->id))) {
-			view_journal_open(v, e->per.start);
-			v->jr_for = e->id, v->jr_to_new = true;
+			view_journal_add_note(v, &P.s, e);
 		}
 		relayout_later();
 		break;

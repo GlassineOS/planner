@@ -20,6 +20,14 @@ static const struct vhit *find(const struct view *v, enum act a, int arg)
 	return NULL;
 }
 
+static int count(const struct view *v, enum act a)
+{
+	int n = 0;
+	for (int i = 0; i < v->nh; i++)
+		n += v->hit[i].a == a;
+	return n;
+}
+
 static struct entry *write_entry(struct store *s, int day, long long begun, int nstrokes)
 {
 	struct fmake mk = { E_JOURNAL, { P_DAY, day }, "", 0 };
@@ -349,6 +357,46 @@ int main(void)
 	CHECK(find(&vj, A_EV_NOTE, -1) && !find(&vj, A_JR_NOTE, -1) && find(&vj, A_EV_OPEN, -1));
 	view_paint(&vj, &s2, &L, cr);
 	vj.ov = OV_NONE;
+	/* Add note, then the note written: its heading stands once, above the note; the open row under it is a plain
+	 * entry again (it showed a second "Note on" heading, a copy of the event's row, until the app was restarted),
+	 * and the event is still one row in the day view */
+	{
+		struct store s4;
+		store_init(&s4, NULL);
+		struct entry *e4 = store_add(&s4, E_EVENT, (struct period){ P_DAY, day });
+		e4->start = 11 * 60, e4->end = 12 * 60;
+		field_set_value(&e4->f, "Dentist", NULL, 0);
+		struct view v4 = { .per = period_of(P_DAY, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
+		view_journal_add_note(&v4, &s4, e4);
+		view_layout(&v4, &s4, &L, cr);
+		CHECK_INT(count(&v4, A_JR_HEAD), 1); /* the open row's, a note of the event to come */
+		struct fmake mk = { E_JOURNAL, { P_DAY, day }, "", (int)e4->id };
+		struct pl_point pt[2] = { { 4, 20, 0.5f, 0 }, { 50, 22, 0.5f, 8 } };
+		uint32_t id = 0;
+		struct entry *n4 = field_stroke(&s4, &id, 0, &mk, 1, pt, 2);
+		CHECK(n4 && !strcmp(n4->ev, e4->uid));
+		view_layout(&v4, &s4, &L, cr);
+		CHECK_INT(count(&v4, A_JR_HEAD), 1); /* the note's own, not a second one under it */
+		int rank = -1, nheads_below = 0;
+		for (int i = 0; i < v4.nf; i++)
+			if (v4.f[i].k == F_NEW)
+				rank = v4.f[i].rank;
+		for (int i = 0; i < v4.nh; i++)
+			nheads_below += v4.hit[i].a == A_JR_HEAD && v4.hit[i].y > v4.jr[0].y1;
+		CHECK_INT(rank, 0);
+		CHECK_INT(nheads_below, 0);
+		view_paint(&v4, &s4, &L, cr);
+		/* a second Add note on the same event: the heading is there again for the next note */
+		view_journal_add_note(&v4, &s4, e4);
+		view_layout(&v4, &s4, &L, cr);
+		CHECK_INT(count(&v4, A_JR_HEAD), 2);
+		CHECK_INT(v4.f[v4.nf - 1].rank, (int)e4->id);
+		/* the day view: the event is one row, before and after */
+		struct view d4 = { .per = period_of(P_DAY, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
+		view_layout(&d4, &s4, &L, cr);
+		CHECK_INT(count(&d4, A_EVENT), 1);
+		store_free(&s4);
+	}
 	/* the week overview and the month's days mark it too */
 	struct view vw = { .per = period_of(P_WEEK, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
 	view_layout(&vw, &s2, &L, cr);

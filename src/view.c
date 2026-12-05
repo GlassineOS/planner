@@ -5899,8 +5899,16 @@ void view_journal_open(struct view *v, int day)
 	v->whole = false;
 	v->ov = OV_NONE;
 	v->jr_ctl = v->jr_list = v->jr_ask = false;
-	v->jr_for = v->jr_to = 0, v->jr_to_new = false;
+	v->jr_for = v->jr_to = 0, v->jr_for_n = 0, v->jr_to_new = false;
 	v->scroll = 0;
+}
+
+void view_journal_add_note(struct view *v, struct store *s, const struct entry *ev)
+{
+	struct entry *l[128];
+	view_journal_open(v, ev->per.start);
+	v->jr_for = ev->id, v->jr_to_new = true;
+	v->jr_for_n = jr_notes(s, ev, l, 128);
 }
 
 void view_journal_close(struct view *v)

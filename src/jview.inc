@@ -336,6 +336,11 @@ static void journal_page(struct ctx *c)
 		lk_rule(c->cr, 14, y + 8, g.tx + g.tw - 14, 1, L->soft, 0);
 	double ny = n > 0 ? y + 22 : y;
 	struct entry *fev = v->jr_for ? store_get(s, v->jr_for) : NULL;
+	if (fev) { /* the note asked for is made once the event has more notes than it had: its own heading stands above it */
+		struct entry *l[128];
+		if (jr_notes(s, fev, l, 128) > v->jr_for_n)
+			fev = NULL;
+	}
 	if (fev && fev->per.start == day) { /* the next entry written is a note of this event (FR-014) */
 		char hd[160];
 		snprintf(hd, sizeof hd, "%s", fev->f.value ? fev->f.value : "");
