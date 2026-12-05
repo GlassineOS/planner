@@ -80,12 +80,17 @@ static UiFont fam(const char *family, int w, int it, float px)
 #define TR_IN() double tr0_ = pl_trace ? pl_tr_now() : 0
 #define TR_OUT(ms, n) (pl_trace ? ((ms) += pl_tr_now() - tr0_, (n)++) : 0)
 
-/* the store's lists, timed for the trace (the layout asks them again and again) */
+static void outside_need(struct entry *e);
+static void outside_need_n(struct entry **e, int n);
+
+/* the store's lists, timed for the trace (the layout asks them again and again); what they hand over has its
+ * outside words measured while a layout runs (outside_need), after the timing so the two do not add */
 static int tr_store_events(struct store *s, int day, struct entry **out, int max)
 {
 	TR_IN();
 	int n = store_events(s, day, out, max);
 	TR_OUT(pl_tr_ev_ms, pl_tr_ev_n);
+	outside_need_n(out, n);
 	return n;
 }
 
@@ -94,11 +99,44 @@ static int tr_store_list(struct store *s, enum ekind k, struct period p, const c
 	TR_IN();
 	int n = store_list(s, k, p, slot, out, max);
 	TR_OUT(pl_tr_list_ms, pl_tr_list_n);
+	outside_need_n(out, n);
 	return n;
+}
+
+static int tr_store_search(struct store *s, const char *q, struct entry **out, int max)
+{
+	int n = store_search(s, q, out, max);
+	outside_need_n(out, n);
+	return n;
+}
+
+static int tr_store_search_any(struct store *s, const char *q, struct entry **out, int max)
+{
+	int n = store_search_any(s, q, out, max);
+	outside_need_n(out, n);
+	return n;
+}
+
+static struct entry *tr_store_get(struct store *s, uint32_t id)
+{
+	struct entry *e = store_get(s, id);
+	outside_need(e);
+	return e;
+}
+
+static struct entry *tr_store_series_of(struct store *s, const struct entry *e, bool *first)
+{
+	struct entry *m = store_series_of(s, e, first);
+	outside_need(m);
+	return m;
 }
 
 #define store_events tr_store_events
 #define store_list tr_store_list
+#define store_search tr_store_search
+#define store_search_any tr_store_search_any
+#define store_get tr_store_get
+#define store_series_of tr_store_series_of
 
 /* A text's measure, kept: the same words in the same face at the same scale are measured once, not at every
  * layout and again at every paint. The key is a hash of the text, the face (with the size the voice's minimums
@@ -584,48 +622,75 @@ static unsigned long long outside_sig(const struct field *f, const UiFont *tf, d
 	return h | 1;
 }
 
-static void outside_layout(struct ctx *c)
+/* The pass's outside-words context: while a layout pass runs, the entries a query hands to it (the day's
+ * events, a list, a search, an entry opened by id) have their outside words measured, those and no others:
+ * a store of thousands of entries has most of them far off the page. The surface's scale is the pass's, taken
+ * where it starts (a query is asked inside a translated or scaled part too). */
+static struct {
+	struct ctx *c;
+	cairo_matrix_t m;
+	UiFont tf;
+} oc;
+
+static void outside_field(struct field *f)
 {
-	struct store *s = c->s;
-	cairo_matrix_t cm;
-	cairo_get_matrix(c->cr, &cm);
-	/* in the typed face: the layout is kept with the entry, the same for every choice of how
-	 * outside words are shown (a handwriting font is set in these places, outside_words) */
-	UiFont tf = typed_font(c->L, TYPED_PX);
-	for (int i = 0; i < s->n + s->nph; i++) /* the entries and the occurrences shown */
-		for (int sub = 0; sub < EF_N; sub++) {
-			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
-			if (!f || !f->nout || !f->value || !outside_only(f))
-				continue;
-			unsigned long long sig = outside_sig(f, &tf, cm.xx);
-			if (!pl_caches_off && f->ol_sig == sig && f->ol_gen == f->gen) {
-				pl_tr_out_kept++;
-				continue; /* measured for this already, and nothing moved the words since */
-			}
-			pl_tr_out_n++;
-			struct pl_word w[MAXE];
-			int n = 0;
-			double x = 0, h = 0;
-			for (int j = 0; j < f->nout && n < MAXE; j++) {
-				char *t = strndup(f->value + f->out[j].start, f->out[j].len);
-				if (!t)
-					continue;
-				double ww = tmeas(c, &tf, t, &h);
-				free(t);
-				w[n++] = (struct pl_word){ .start = f->out[j].start, .len = f->out[j].len, .set = true,
-							   .box = { (float)x, (float)TYPED_TOP, (float)ww, (float)h } };
-				x += ww + TYPED_GAP;
-			}
-			bool same = n == f->nw;
-			for (int j = 0; same && j < n; j++) { /* (a face measured a little otherwise: kept) */
-				const struct pl_word *a = &f->w[j];
-				same = a->start == w[j].start && a->len == w[j].len && fabsf(a->box[1] - w[j].box[1]) < 1 &&
-				       fabsf(a->box[0] - w[j].box[0]) < 2 + 0.05f * w[j].box[0];
-			}
-			if (n && !same)
-				field_set_words(f, w, n);
-			f->ol_sig = sig, f->ol_gen = f->gen;
-		}
+	struct ctx *c = oc.c;
+	if (!f->nout || !f->value || !outside_only(f))
+		return;
+	const UiFont *tf = &oc.tf;
+	unsigned long long sig = outside_sig(f, tf, oc.m.xx);
+	if (!pl_caches_off && f->ol_sig == sig && f->ol_gen == f->gen) {
+		pl_tr_out_kept++;
+		return; /* measured for this already, and nothing moved the words since */
+	}
+	double tr_o = pl_trace ? pl_tr_now() : 0;
+	cairo_matrix_t now;
+	cairo_save(c->cr);
+	cairo_get_matrix(c->cr, &now);
+	cairo_set_matrix(c->cr, &oc.m);
+	pl_tr_out_n++;
+	struct pl_word w[MAXE];
+	int n = 0;
+	double x = 0, h = 0;
+	for (int j = 0; j < f->nout && n < MAXE; j++) {
+		char *t = strndup(f->value + f->out[j].start, f->out[j].len);
+		if (!t)
+			continue;
+		double ww = tmeas(c, tf, t, &h);
+		free(t);
+		w[n++] = (struct pl_word){ .start = f->out[j].start, .len = f->out[j].len, .set = true,
+					   .box = { (float)x, (float)TYPED_TOP, (float)ww, (float)h } };
+		x += ww + TYPED_GAP;
+	}
+	cairo_restore(c->cr);
+	bool same = n == f->nw;
+	for (int j = 0; same && j < n; j++) { /* (a face measured a little otherwise: kept) */
+		const struct pl_word *a = &f->w[j];
+		same = a->start == w[j].start && a->len == w[j].len && fabsf(a->box[1] - w[j].box[1]) < 1 &&
+		       fabsf(a->box[0] - w[j].box[0]) < 2 + 0.05f * w[j].box[0];
+	}
+	if (n && !same)
+		field_set_words(f, w, n);
+	f->ol_sig = sig, f->ol_gen = f->gen;
+	if (pl_trace)
+		pl_tr_out_ms += pl_tr_now() - tr_o;
+}
+
+static void outside_need(struct entry *e)
+{
+	if (!oc.c || !e)
+		return;
+	for (int sub = 0; sub < EF_N; sub++) {
+		struct field *f = entry_sub(e, sub);
+		if (f)
+			outside_field(f);
+	}
+}
+
+static void outside_need_n(struct entry **e, int n)
+{
+	for (int i = 0; oc.c && i < n && i < MAXE * 8; i++)
+		outside_need(e[i]);
 }
 
 static void ink_(struct ctx *c, const struct field *f, double ox, double oy, double k)
@@ -4265,7 +4330,13 @@ static void run(struct view *v, struct store *s, const struct look *L, cairo_t *
 	int nevb = 0;
 	bool out = false;
 	struct ctx c = { v, s, L, cr, { cr, paint, L->uv }, paint, evb, &nevb, &out };
+	if (!paint) { /* the outside words of what this pass asks for are measured as it asks (outside_need) */
+		oc.c = &c;
+		cairo_get_matrix(cr, &oc.m);
+		oc.tf = typed_font(L, TYPED_PX);
+	}
 	run_(&c);
+	oc.c = NULL;
 	if (!paint && out) {
 		memcpy(v->ev, evb, nevb * sizeof *evb);
 		v->nev = nevb;
@@ -4280,10 +4351,6 @@ static void run_(struct ctx *c_)
 	cairo_t *cr = c.cr;
 	int paint = c.paint;
 	if (!paint) {
-		double tr_o = pl_trace ? pl_tr_now() : 0;
-		outside_layout(&c);
-		if (pl_trace)
-			pl_tr_out_ms += pl_tr_now() - tr_o;
 		v->nf = 0;
 		v->nh = 0;
 		int how = 3;

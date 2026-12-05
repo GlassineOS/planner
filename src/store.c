@@ -5083,6 +5083,29 @@ static void orig_attach(struct store *s, const char *uid, const char *item, cons
 		free(base);
 }
 
+/* the view's outside-words layout of old still holds for nw, the same field as it comes back from the store:
+ * the same text and spans, no ink, and the words where they were (within what the file's 1/64 px keeps), or
+ * none given (another app's object does not carry them: the old ones go on to it) */
+static bool layout_holds(const struct field *old, const struct field *nw)
+{
+	if (!old->ol_sig || old->ol_gen != old->gen || !old->nout || old->ns || old->nneat || nw->ns || nw->nneat)
+		return false;
+	if (!old->value || !nw->value || strcmp(old->value, nw->value) || old->nout != nw->nout || (nw->nw && old->nw != nw->nw))
+		return false;
+	for (int i = 0; i < old->nout; i++)
+		if (old->out[i].start != nw->out[i].start || old->out[i].len != nw->out[i].len)
+			return false;
+	for (int i = 0; nw->nw && i < old->nw; i++) {
+		const struct pl_word *a = &old->w[i], *b = &nw->w[i];
+		if (a->start != b->start || a->len != b->len || a->set != b->set || a->nks || b->nks || a->npath || b->npath)
+			return false;
+		for (int j = 0; j < 4; j++)
+			if (fabsf(a->box[j] - b->box[j]) > 0.02f)
+				return false;
+	}
+	return true;
+}
+
 /* orig: text is the store's version */
 static bool take_item(struct store *s, const char *coll, const char *href, const char *text, char *uid, size_t n, bool orig)
 {
@@ -5120,8 +5143,26 @@ static bool take_item(struct store *s, const char *coll, const char *href, const
 			snprintf(uid, n, "%s", x->uid);
 		uint32_t id = y->id;
 		ph_drop(s, id, false); /* its occurrences as they are now (ones changed here stay) */
+		unsigned long long lsig[EF_N] = { 0 }; /* the view's layout of fields that came back the same stays */
+		struct pl_word *lw[EF_N] = { 0 };
+		int lnw[EF_N] = { 0 };
+		for (int sub = 0; sub < EF_N; sub++) {
+			struct field *of = entry_sub(y, sub), *nf = entry_sub(x, sub);
+			if (of && nf && layout_holds(of, nf)) {
+				lsig[sub] = of->ol_sig;
+				if (!nf->nw) /* its words go on to the new field */
+					lw[sub] = of->w, lnw[sub] = of->nw, of->w = NULL, of->nw = 0;
+			}
+		}
 		entry_fields_free(y);
 		*y = *x;
+		for (int sub = 0; sub < EF_N; sub++)
+			if (lsig[sub]) {
+				struct field *nf = entry_sub(y, sub);
+				if (lw[sub])
+					nf->w = lw[sub], nf->nw = lnw[sub];
+				nf->ol_sig = lsig[sub], nf->ol_gen = nf->gen;
+			}
 		y->id = id;
 		y->habit = 0;
 		snprintf(y->cal, sizeof y->cal, "%s", coll);

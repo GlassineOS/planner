@@ -88,6 +88,30 @@ static void test_outside_cache(void)
 	CHECK(pl_tr_out_n >= 1);
 	lay_at(&s, &v, &L, 2);
 	CHECK_INT(pl_tr_out_n, 0);
+
+	/* the same object taken in again (a sync that changed nothing here): its words stay, nothing measured */
+	x = by_text(&s, "team call");
+	CHECK(x && x->f.nw == 2);
+	float box1[2][4];
+	for (int i = 0; x && i < 2; i++)
+		memcpy(box1[i], x->f.w[i].box, sizeof box1[i]);
+	CHECK(store_take_item(&s, "", "/x/1.ics", OUTSIDE_DAY11, uid, sizeof uid));
+	x = by_text(&s, "team call");
+	CHECK(x && x->f.nw == 2 && x->f.w[1].box[0] == box1[1][0] && x->f.w[0].box[2] == box1[0][2]);
+	lay_at(&s, &v, &L, 2);
+	CHECK_INT(pl_tr_out_n, 0);
+	/* only the entry another app changed is measured; the other of the object keeps its layout */
+	char *chg = strdup(OUTSIDE_DAY11);
+	char *at = chg ? strstr(chg, "SUMMARY:team call") : NULL;
+	CHECK(at != NULL);
+	if (at)
+		memcpy(at + 8, "team lunch", 10);
+	CHECK(store_take_item(&s, "", "/x/1.ics", chg, uid, sizeof uid));
+	free(chg);
+	lay_at(&s, &v, &L, 2);
+	CHECK_INT(pl_tr_out_n, 1);
+	lay_at(&s, &v, &L, 2);
+	CHECK_INT(pl_tr_out_n, 0);
 	store_free(&s);
 }
 
@@ -320,7 +344,7 @@ static void test_same_picture(void)
  * The bounds are generous (a slow CI machine, a different libc): a layout takes about a tenth of them, and took
  * more than twice the warm bound when every outside field was measured again on every layout */
 #define WARM_MS 100.0
-#define COLD_MS 3000.0
+#define COLD_MS 500.0
 
 static double cpu_ms(void)
 {
@@ -343,7 +367,8 @@ static void test_perf(void)
 	double t0 = cpu_ms();
 	lay_at(&s, &v, &L, 2);
 	double cold = cpu_ms() - t0;
-	CHECK(pl_tr_out_n > 1000); /* (a store of other apps' entries: the first layout measures them) */
+	/* (a store of other apps' entries: the first layout measures the ones the page shows, not the thousands) */
+	CHECK(pl_tr_out_n > 0 && pl_tr_out_n < 600);
 	fprintf(stderr, "  cold layout: %.1f ms of CPU (bound %.0f)\n", cold, COLD_MS);
 	CHECK(cold < COLD_MS);
 
@@ -363,8 +388,10 @@ static void test_perf(void)
 			fprintf(stderr, "  too slow: %s layout %.1f ms\n", VIEW[i].name, best);
 		CHECK(best < WARM_MS);
 	}
-	/* the day moves on (a tap on next): the same store, no more measuring */
+	/* the day moves on (a tap on next): the entries it brings are measured, no more */
 	v.per = period_step(period_of(P_DAY, today), 1);
+	lay_at(&s, &v, &L, 2);
+	CHECK(pl_tr_out_n < 100);
 	lay_at(&s, &v, &L, 2);
 	CHECK_INT(pl_tr_out_n, 0);
 	store_free(&s);
