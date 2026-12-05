@@ -68,6 +68,23 @@ standard text (`SUMMARY`, `DESCRIPTION`, `LOCATION`); its ink, neatened ink, wor
 display state are `X-GLASSINE-<field>INK`, `…NEAT`, `…WORDS`, `…SHOW` and `…STATE`.
 Participants as written are `X-GLASSINE-WITH`, Repeat is `RRULE` and Remind a `VALARM`.
 
+The journal (spec 003) is data first: a journal entry and an event note are each one `VJOURNAL`
+(`X-GLASSINE-KIND:journal`, no `X-GLASSINE-SLOT`, which is what tells them from the slot notes of
+spec 001) in the journal calendar. `DTSTART;VALUE=DATE` is the date of the page it was written on,
+`CREATED` the moment it was begun (its time of day, and the order of the date's entries), and the
+text is `DESCRIPTION` with the ink beside it in the usual `X-GLASSINE-INK`, `…NEAT`, `…WORDS`,
+`…SHOW` and `…STATE`. An event note names its event with `RELATED-TO;RELTYPE=PARENT:<event uid>`
+(the only thing that says it belongs to one); for a note of one occurrence of a repeating event
+`X-GLASSINE-OCC:<the occurrence's key>` (its `RECURRENCE-ID` as the planner counts it) says which
+occurrence, so the series' other occurrences don't show it, and a change to the series leaves it
+where it is. `X-GLASSINE-HEADING` (TEXT) is the event's last known title: shown as a plain "Note on
+<title>" when the note belongs to no event any more (the event was deleted with "keep notes", or
+elsewhere). A journal entry made elsewhere without a slot (no `X-GLASSINE-KIND`) is shown on its
+date's journal page too, typed, in the order of its `CREATED`; the Notes widget of the day view
+keeps showing it (spec 002 FR-013). The journal calendar is `journal <href>` in `settings.conf`
+(none: the store's local calendar that takes journal entries, "On this device"); it is never the
+store's journal default, which the person may have pointed at an account.
+
 The words of entries made elsewhere are shown typed, or, as the person picks in the settings,
 in one of the handwriting fonts the planner ships (Patrick Hand, Itim; SIL OFL 1.1, installed
 into `share/fonts/glassine-planner/`, see `data/fonts/NOTICE.md`).

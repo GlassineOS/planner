@@ -111,7 +111,8 @@ bool field_outside(const struct field *f, uint32_t start, uint32_t len);
 void field_extent(const struct field *f, double *right, double *bottom);
 
 /* ---- entries ---- */
-enum ekind { E_EVENT, E_TODO, E_NOTE, E_PRIO, E_HABIT, E_MARK, E_NKINDS };
+/* E_JOURNAL: a journal entry or an event note (spec 003): a VJOURNAL of a date with no slot */
+enum ekind { E_EVENT, E_TODO, E_NOTE, E_PRIO, E_HABIT, E_MARK, E_JOURNAL, E_NKINDS };
 
 /* an entry's uid as the file has it: other calendar apps write long ones */
 #define PL_UID 256
@@ -174,6 +175,14 @@ struct entry {
 	int lday, lstart, lend;
 	bool lset;
 	bool outside; /* it came from elsewhere (X-GLASSINE-ORIGIN): it keeps its zone */
+	/* an event note (spec 003 FR-016, FR-020, FR-022): its event's uid (RELATED-TO;RELTYPE=PARENT),
+	 * for a note of one occurrence of a repeating event that occurrence's key (X-GLASSINE-OCC),
+	 * and the event's last known title (X-GLASSINE-HEADING, TEXT), shown as a plain "Note on
+	 * <title>" when the event is no longer there or the note no longer belongs to it */
+	char ev[PL_UID];
+	bool ev_occ;
+	long long ev_key;
+	char head[160];
 	bool sumtext; /* a journal entry with a SUMMARY and no DESCRIPTION: its text is its SUMMARY */
 	/* an outside to-do's DTSTART (0) and DUE (1) as they came: their kind (tz_parse_value's,
 	 * -1 none), wall time and TZID, so a move to another day keeps both, shifted */
@@ -301,6 +310,9 @@ struct store {
 	bool origkept; /* some of its pim.orig files may be there */
 	char (*hide)[PL_HREF];
 	int nhide;
+	/* the journal calendar (spec 003 FR-024): the href the person chose ("": on this device, the
+	 * store's local calendar that takes journal entries, else the planner's own file) */
+	char jcal[PL_HREF];
 };
 
 void store_init(struct store *s, const char *dir);
