@@ -22,6 +22,9 @@ jobs:
       # main, cloned by test/pim.sh) on a private session bus, in alpine:3.24
       - name: make check-pim on Alpine
         run: sh test/pim.sh
+      # Ask and the index: the search client against a stand-in service on a private bus
+      - name: make check-search on Alpine
+        run: sh test/search.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

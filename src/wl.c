@@ -38,6 +38,7 @@
 #include "view.h"
 #include "journal.h"
 #include "pim.h"
+#include "ask.h"
 #include "xdg-shell-client-protocol.h"
 
 #define PAUSE_MS 1200 /* the pause after the pen lifts before the page settles (FR-046) */
@@ -135,6 +136,10 @@ static struct {
 	 * pen lifts or leaves; hover: the pen reports where it is before it touches */
 	long long quiet_ms;
 	long long jr_hide_ms; /* the journal's controls go at this time (spec 003 FR-003) */
+	/* the reply note (spec 003 FR-041 to FR-043): the search service's client, the time the note goes at (its
+	 * setting), the clocks that show the system slept, the last touch (the index is brought up to date idle) */
+	struct ask *ask;
+	long long ask_end_ms, last_in_ms, mono0, boot0;
 	bool hover;
 	/* the template editor (its drag by hand, a widget or its edge, is in ed.a) */
 	struct editor ed;
@@ -446,8 +451,11 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 	if (!rg || !n)
 		return;
 	P.pen_up_ms = now_ms();
-	if (P.v.journal && view_journal_pen(&P.v)) /* writing: the controls and the card go (FR-003, FR-039) */
+	P.last_in_ms = P.pen_up_ms;
+	if (P.v.journal && view_journal_pen(&P.v)) { /* writing: the controls, the card and the reply note go (FR-003, FR-039, FR-043a) */
+		P.ask_end_ms = 0;
 		relayout_later();
+	}
 	if (rg->f.k == F_NAME || rg->f.k == F_SLOT) { /* the editor's names: kept with the editor, never an entry */
 		struct pl_point *q = malloc(n * sizeof *q);
 		if (q) {
@@ -1146,6 +1154,8 @@ static void caret_move(int d)
 
 static void choose_period(struct period p)
 {
+	if (view_ask_close(&P.v)) /* turning the page: the note goes (FR-043b) */
+		P.ask_end_ms = 0;
 	P.v.whole = false; /* a period chosen: its own template again */
 	if (P.v.journal)
 		P.v.scroll = 0;
@@ -1216,6 +1226,56 @@ static void editor_tap(int op, int arg)
 	default: break;
 	}
 }
+
+/* ---- Ask and the index (spec 003 FR-040 to FR-048) ---- */
+
+/* the planner's state as ask.c's rules want it: writing (the pen down or its pause not over, a title being
+ * written, text being typed), how long since the last touch, and whether a battery charges */
+static void ask_env_now(struct ask_env *e)
+{
+	static long long chg_ms;
+	static bool chg;
+	long long now = now_ms();
+	if (!chg_ms || now - chg_ms > 30000) {
+		chg = ask_charging();
+		chg_ms = now;
+	}
+	e->now_ms = now, e->now_s = (long long)time(NULL);
+	e->writing = ask_writing(P.pen_down || P.touch_id >= 0, P.v.wr || P.v.tm, now, P.pen_up_ms, PAUSE_MS);
+	e->idle_ms = now - P.last_in_ms;
+	e->charging = chg;
+	e->mode = P.s.jr_index;
+}
+
+/* the note goes at this time (FR-043e: no touch for the set time), pushed back by a touch of the note */
+static void ask_arm(void)
+{
+	P.ask_end_ms = now_ms() + ask_timeout_ms(P.s.jr_reply);
+}
+
+static void ask_gone(void)
+{
+	if (view_ask_close(&P.v))
+		relayout_later();
+	P.ask_end_ms = 0;
+	if (P.ask)
+		ask_set_writing(P.ask, false);
+}
+
+/* what the service answered (FR-041): the note is laid down, if it is still wanted */
+static void ask_take(void)
+{
+	static struct ask_note n;
+	int ev = ask_dispatch(P.ask, &P.s, &n);
+	if (ev & AE_NOTE) {
+		n.index_mode = P.s.jr_index;
+		if (view_ask_show(&P.v, &n)) {
+			ask_arm();
+			relayout_later();
+		}
+	}
+}
+
 
 static void tap_(double x, double y, bool finger)
 {
@@ -1464,6 +1524,53 @@ static void tap_(double x, double y, bool finger)
 		relayout_later();
 		break;
 	case A_JR_ENTRY: v->jr_entry = h->id, v->jr_ask = false, v->ov = OV_ENTRY; relayout_later(); break;
+	case A_JR_ASK: { /* Ask (FR-040): the entry is the question. The card goes; the note comes with the answer */
+		struct ask_env env;
+		ask_env_now(&env);
+		uint32_t seq = P.ask ? ask_begin(P.ask, &P.s, h->id, &env) : 0;
+		if (seq)
+			view_ask_begin(v, h->id, seq), P.ask_end_ms = 0;
+		else
+			v->ov = OV_NONE;
+		relayout_later();
+		break;
+	}
+	case A_ASK_RES: { /* a result opens the thing, the note goes (FR-046) */
+		bool ok = false;
+		uint32_t f = view_ask_open(v, &P.s, h->id, &ok);
+		if (!ok)
+			view_ask_close(v);
+		if (f)
+			P.find = f;
+		P.ask_end_ms = 0;
+		relayout_later();
+		break;
+	}
+	case A_ASK_MORE:
+		view_ask_more(v);
+		ask_arm();
+		relayout_later();
+		break;
+	case A_ASK_WORDS: { /* the planner's own search over the same words (FR-048): the (i) popover of the day */
+		const char *q = P.ask ? ask_last_question(P.ask) : "";
+		size_t len = strlen(q), from = len > sizeof P.q - 1 ? len - (sizeof P.q - 1) : 0;
+		while (from < len && ((unsigned char)q[from] & 0xC0) == 0x80)
+			from++;
+		snprintf(P.q, sizeof P.q, "%s", q + from);
+		view_ask_close(v);
+		P.ask_end_ms = 0;
+		v->journal = false;
+		v->ov = OV_INFO;
+		v->search = true;
+		v->q = P.q;
+		v->q_cur = (int)strlen(P.q);
+		ti_state();
+		relayout_later();
+		break;
+	}
+	case A_ASK_OUT: /* a tap anywhere else takes it away and does nothing else (FR-043c) */
+		ask_gone();
+		break;
 	case A_JR_TYPE:
 		for (int i = 0; i < v->nf; i++)
 			if (v->f[i].k == F_ENTRY && v->f[i].entry == h->id) {
@@ -2045,9 +2152,17 @@ static double mpp_of(uint32_t id)
 	return 0;
 }
 
+/* a finger on the reply note, once More has made it longer than the room: dragging it scrolls its results */
+static double ask_drag_y;
+static bool ask_drag;
+
 static void finger_down(double x, double y)
 {
 	P.tx = x, P.ty = y;
+	P.last_in_ms = now_ms();
+	ask_drag = P.v.ov == OV_ASK && P.v.note_max > 0 && x >= P.v.note.x && x < P.v.note.x + P.v.note.w &&
+		   y + P.v.scroll >= P.v.note.y && y + P.v.scroll < P.v.note.y + P.v.note.h;
+	ask_drag_y = y;
 	P.drag = 0;
 	P.ed.a.drag = 0;
 	if (P.v.ed && P.ed.a.sel && P.ed.ov == EO_NONE) {
@@ -2093,6 +2208,14 @@ static void hold_due(void)
 
 static void finger_motion(double x, double y)
 {
+	if (ask_drag) {
+		if (view_ask_scroll(&P.v, ask_drag_y - y)) {
+			ask_drag_y = y;
+			ask_arm();
+			relayout_later();
+		}
+		return;
+	}
 	if (editor_motion(&P.ed, &P.v.g, x, y, V_PAD, V_BAR + V_PAD)) {
 		/* the widget dragged: a marker where it would land (board event.drag move) */
 		editor_relayout();
@@ -2138,6 +2261,7 @@ static void finger_motion(double x, double y)
 
 static void finger_up(double x, double y)
 {
+	ask_drag = false;
 	content_end(&P.said); /* what is drawn now is a drag's result, no step */
 	int dragged = editor_release(&P.ed, &P.v.g, x, y, V_PAD, V_BAR + V_PAD);
 	if (dragged) /* a drag applied, or a short one whose marker went: laid out again */
@@ -2319,6 +2443,11 @@ static void tt_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t s)
 		tm_close(); /* writing with the pen goes back to ink (FR-012) */
 	P.tool_down = true;
 	P.pen_down = true;
+	P.last_in_ms = now_ms();
+	if (P.ask)
+		ask_set_writing(P.ask, true); /* no batch is sent from now on */
+	if (P.v.ov == OV_ASK) /* the pen down on the page: the reply note goes, the stroke begins as writing (FR-043a) */
+		ask_gone();
 	down_x = P.tool_x, down_y = P.tool_y;
 	pen_focus(down_x, down_y);
 	if (P.v.journal && (P.v.jr_ctl || P.v.jr_list)) { /* the pen on the page: the controls go (FR-003) */
@@ -2779,6 +2908,8 @@ int main(int argc, char **argv)
 	store_init(&P.s, dir);
 	P.pim = pim_open(&P.s, dir); /* the person's store, when the session has it */
 	store_load(&P.s);
+	P.ask = ask_open(&P.s); /* the system's search service, when the session has it (spec 003 FR-048: not needed) */
+	P.last_in_ms = now_ms();
 	if (P.s.nrep)
 		P.save_due = 1; /* journals of an earlier run: into planner.ics when idle */
 	struct sigaction sa = { .sa_handler = on_signal }; /* no SA_RESTART: poll returns */
@@ -2899,6 +3030,21 @@ int main(int argc, char **argv)
 			}
 		} else
 			P.jr_hide_ms = 0;
+		if (P.ask) {
+			/* the index (FR-047): batches at the set interval, resubmissions when the service asks, only
+			 * when the person isn't writing; and the reply note's end: its time, or the system's sleep (FR-043e) */
+			struct ask_env env;
+			ask_env_now(&env);
+			ask_tick(P.ask, &P.s, &env);
+			struct timespec bt, mt;
+			clock_gettime(CLOCK_BOOTTIME, &bt);
+			clock_gettime(CLOCK_MONOTONIC, &mt);
+			long long b1 = bt.tv_sec * 1000LL + bt.tv_nsec / 1000000, m1 = mt.tv_sec * 1000LL + mt.tv_nsec / 1000000;
+			bool slept = P.boot0 && ask_slept(P.mono0, P.boot0, m1, b1);
+			P.boot0 = b1, P.mono0 = m1;
+			if (P.v.ov == OV_ASK && (slept || (P.ask_end_ms && now_ms() >= P.ask_end_ms)))
+				ask_gone();
+		}
 		bool pim_now = P.pim && !P.pen_down && !P.v.wr; /* never while the pen writes */
 		if (pim_now)
 			pim_take();
@@ -2907,7 +3053,8 @@ int main(int argc, char **argv)
 		if (P.dirty || P.part.w > 0)
 			draw();
 		wl_display_flush(P.dpy);
-		struct pollfd fds[3] = { { wl_display_get_fd(P.dpy), POLLIN, 0 }, { P.ino, POLLIN, 0 }, { pim_now ? pim_fd(P.pim) : -1, POLLIN, 0 } };
+		struct pollfd fds[4] = { { wl_display_get_fd(P.dpy), POLLIN, 0 }, { P.ino, POLLIN, 0 }, { pim_now ? pim_fd(P.pim) : -1, POLLIN, 0 },
+					 { P.ask ? ask_fd(P.ask) : -1, POLLIN, 0 } };
 		int timeout = -1;
 		if (P.st.asked || P.v.wr) {
 			long long left = PAUSE_MS - (now_ms() - P.pen_up_ms);
@@ -2931,6 +3078,11 @@ int main(int argc, char **argv)
 			int t2 = left > 0 ? (int)left + 5 : 5;
 			timeout = timeout < 0 || t2 < timeout ? t2 : timeout;
 		}
+		if (P.v.ov == OV_ASK && P.ask_end_ms) {
+			long long left = P.ask_end_ms - now_ms();
+			int t2 = left > 0 ? (int)(left < 30000 ? left + 5 : 30000) : 5; /* and a look for the system's sleep */
+			timeout = timeout < 0 || t2 < timeout ? t2 : timeout;
+		}
 		if (P.quiet_ms) {
 			long long left = P.quiet_ms - now_ms();
 			int t2 = left > 0 ? (int)left + 5 : 5;
@@ -2940,7 +3092,7 @@ int main(int argc, char **argv)
 			wl_display_dispatch_pending(P.dpy);
 			continue;
 		}
-		int r = poll(fds, 3, timeout);
+		int r = poll(fds, 4, timeout);
 		if (r > 0 && (fds[0].revents & POLLIN)) {
 			if (wl_display_read_events(P.dpy) < 0)
 				break;
@@ -2948,6 +3100,8 @@ int main(int argc, char **argv)
 			wl_display_cancel_read(P.dpy);
 		if (wl_display_dispatch_pending(P.dpy) < 0)
 			break;
+		if (r > 0 && P.ask && (fds[3].revents & POLLIN))
+			ask_take();
 		if (r > 0 && P.ino >= 0 && (fds[1].revents & POLLIN)) {
 			char buf[4096];
 			while (read(P.ino, buf, sizeof buf) > 0)
@@ -2967,6 +3121,7 @@ int main(int argc, char **argv)
 		pim_dispatch(P.pim);
 	}
 	pim_close(P.pim);
+	ask_close(P.ask);
 	for (struct region *x = P.regions; x;) {
 		struct region *n = x->next;
 		ghw_region_destroy(x->r);

@@ -116,6 +116,56 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 	shot(s, voice, &v, "journal.card"), (*cnt)++;
 	v.jr_ask = true;
 	shot(s, voice, &v, "journal.card.confirm"), (*cnt)++;
+	/* the reply note (spec 003 FR-041; boards journal.ask): the answers are made up here, the store's own entries */
+	{
+		struct ask_hit h[8];
+		int nh = 0;
+		struct entry *pool[4] = { NULL };
+		int np = 0;
+		for (int i = 0; i < s->n && np < 4; i++)
+			if (s->e[i]->kind == E_JOURNAL && s->e[i]->id != last && s->e[i]->f.value && *s->e[i]->f.value)
+				pool[np++] = s->e[i];
+		for (int i = 0; i < 6; i++) { /* more than a page: the same ones again (a different id is not needed to paint) */
+			if (!np)
+				break;
+			ask_key(pool[i % np], h[nh].key);
+			h[nh++].score = 0.9 - i * 0.1;
+		}
+		struct ask_state st = { 40, 0, 0, false, true };
+		struct ask_state none = { 0, 0, 0, false, true };
+		const char *names[] = { "ask", "ask.one", "ask.more", "ask.none", "ask.empty", "ask.missing" };
+		for (int k = 0; k < 12; k++) { /* portrait, then landscape */
+			if (k < 6)
+				JV();
+			else
+				JV(.W = 936, .H = 662, .land = true);
+			v.jr_entry = last, v.jr_to = last;
+			view_ask_begin(&v, last, 1);
+			struct ask_note n;
+			memset(&n, 0, sizeof n);
+			n.seq = 1;
+			if (k % 6 == 0)
+				ask_note_build(s, h, np > 1 ? 3 : nh, &st, last, today, &n);
+			else if (k % 6 == 1)
+				ask_note_build(s, h, 1, &st, last, today, &n);
+			else if (k % 6 == 2) {
+				ask_note_build(s, h, nh, &st, last, today, &n);
+				ask_note_more_tap(&n);
+			} else if (k % 6 == 3)
+				ask_note_build(s, NULL, 0, &st, last, today, &n);
+			else if (k == 4)
+				ask_note_build(s, NULL, 0, &none, last, today, &n);
+			else {
+				n.how = AH_MISSING;
+				n.asked = last;
+				strcpy(n.question, "x");
+			}
+			view_ask_show(&v, &n);
+			char nm[64];
+			snprintf(nm, sizeof nm, "journal.%s%s", names[k % 6], k < 6 ? "" : ".landscape");
+			shot(s, voice, &v, nm), (*cnt)++;
+		}
+	}
 	JV();
 	v.jr_events = true;
 	shot(s, voice, &v, "journal.margin"), (*cnt)++;
@@ -672,7 +722,7 @@ int main(int argc, char **argv)
 						v.sc_kind = SC_TIME;
 						v.drag = tc->id, v.drag_s0 = tc->start, v.drag_e0 = tc->end;
 						tc->start += 60, tc->end += 60;
-					} else if (k == 2) {
+					} else if (k % 6 == 2) {
 						v.sc_kind = SC_TEXT;
 						const struct pl_word *w = tc->f.nw ? &tc->f.w[tc->f.nw - 1] : NULL;
 						sample_ink(&tc->f, "room 3", w ? w->box[0] + w->box[2] + 5 : 60, 20, 78);

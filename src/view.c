@@ -4133,7 +4133,7 @@ static void run_(struct ctx *c_)
 		ed_run(&c);
 		return;
 	}
-	if (v->journal && (v->ov == OV_NONE || v->ov == OV_ENTRY || v->ov == OV_MOVE || v->ov == OV_CARD || v->ov == OV_DELETE ||
+	if (v->journal && (v->ov == OV_NONE || v->ov == OV_ENTRY || v->ov == OV_ASK || v->ov == OV_MOVE || v->ov == OV_CARD || v->ov == OV_DELETE ||
 			   v->ov == OV_SCOPE)) {
 		journal_run(&c);
 		return;
@@ -5897,11 +5897,86 @@ void view_journal_open(struct view *v, int day)
 
 bool view_journal_pen(struct view *v)
 {
-	bool was = v->jr_ctl || v->jr_list || v->ov == OV_ENTRY;
+	bool was = v->jr_ctl || v->jr_list || v->ov == OV_ENTRY || v->ov == OV_ASK;
 	v->jr_ctl = v->jr_list = v->jr_ask = false;
 	if (v->ov == OV_ENTRY)
 		v->ov = OV_NONE;
+	view_ask_close(v); /* the pen down takes the reply note away too (FR-043a); the stroke then begins as writing */
 	return was;
+}
+
+void view_ask_begin(struct view *v, uint32_t entry, uint32_t seq)
+{
+	/* asking again, on any entry: the new note replaces the old (FR-043d), the page as it was */
+	view_ask_close(v);
+	memset(&v->note, 0, sizeof v->note);
+	v->note.how = AH_WAIT, v->note.seq = seq, v->note.asked = entry, v->note.scroll0 = -1, v->note.shown = ASK_PAGE;
+	v->jr_ctl = v->jr_list = v->jr_ask = false;
+	v->ov = OV_ASK; /* the card goes */
+}
+
+bool view_ask_show(struct view *v, const struct ask_note *n)
+{
+	if (v->ov != OV_ASK || v->note.how != AH_WAIT || v->note.seq != n->seq)
+		return false;
+	v->note = *n;
+	v->note.scroll0 = -1;
+	v->note.scroll = 0;
+	return true;
+}
+
+bool view_ask_close(struct view *v)
+{
+	if (v->ov != OV_ASK)
+		return false;
+	if (v->note.scroll0 >= 0) /* it moved the page for room: put back */
+		v->scroll = v->note.scroll0;
+	v->ov = OV_NONE;
+	v->note.how = AH_NONE;
+	v->note.scroll0 = -1;
+	return true;
+}
+
+void view_ask_more(struct view *v)
+{
+	if (v->ov == OV_ASK && v->note.how == AH_RESULTS)
+		ask_note_more_tap(&v->note);
+}
+
+bool view_ask_scroll(struct view *v, double dy)
+{
+	if (v->ov != OV_ASK || v->note.how == AH_NONE || v->note.how == AH_WAIT || v->note_max <= 0)
+		return false;
+	double to = fmax(0, fmin(v->note.scroll + dy, v->note_max));
+	bool moved = to != v->note.scroll;
+	v->note.scroll = to;
+	return moved;
+}
+
+uint32_t view_ask_open(struct view *v, struct store *s, uint32_t id, bool *ok)
+{
+	struct entry *e = store_get(s, id);
+	if (ok)
+		*ok = e != NULL;
+	if (!e)
+		return 0;
+	view_ask_close(v);
+	if (e->kind == E_JOURNAL) { /* an entry, or an event's note: its journal page, the entry in view */
+		view_journal_open(v, e->per.start);
+		v->jr_to = e->id;
+		return 0;
+	}
+	v->journal = false;
+	v->whole = false;
+	v->scroll = 0;
+	if (e->kind == E_EVENT) { /* its card, on its day */
+		v->per = (struct period){ P_DAY, e->per.start };
+		v->title = e->id, v->ov = OV_CARD;
+		return 0;
+	}
+	v->per = e->per; /* a to-do: the view of its period, shown (the opening rule of a search result, 001 FR-050) */
+	v->ov = OV_NONE;
+	return e->id;
 }
 
 uint32_t view_jr_strike(const struct view *v, const struct pl_point *p, int n)
