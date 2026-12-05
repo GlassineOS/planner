@@ -1,0 +1,15 @@
+# The entry's name is the planner's app id (ASK_APP_ID in src/ask.h, its name on the session bus):
+# the system's launch helper starts the app in a group of that name, which is how the search
+# service knows the caller (GlassineOS/docs decision 0019). The window's app id stays
+# glassine-planner (StartupWMClass).
+[Desktop Entry]
+Type=Application
+Name=Planner
+GenericName=Planner
+Comment=Days, weeks and months, written with the pen
+Exec=glassine-planner
+Icon=x-office-calendar
+Terminal=false
+Categories=Office;Calendar;
+Keywords=calendar;agenda;diary;todo;planner;
+StartupWMClass=glassine-planner
