@@ -45,6 +45,18 @@ int jr_day(struct store *s, int day, struct entry **out, int max);
 /* marks[i] for day from + i, 0 <= i <= to - from: the day holds entries or notes (FR-013),
  * computed without reading ink. Returns how many are marked */
 int jr_marks(struct store *s, int from, int to, bool *marks);
+/* ---- changing when an entry was begun (FR-039a) ---- */
+/* the minute of the day (0..1439, local time) x was begun */
+int jr_minute(const struct entry *x);
+/* x's date is its event's day and changed only by moving the event: a note still linked to its event */
+bool jr_day_fixed(const struct entry *x);
+/* x was begun at minute (0..1439) of day instead: its place among the day's entries follows (they are shown
+ * in the order begun, a tie keeping the order it had, the moved one last), and on another day it shows there.
+ * A note keeps its event's day. Only when it was begun and the day it belongs to change: its ink, reading and
+ * place in its own lines are untouched (the search index follows with the day in what is handed over, FR-047).
+ * false: not a journal entry, read-only, or nothing changed. The caller journals the change */
+bool jr_move(struct store *s, struct entry *x, int day, int minute);
+
 /* a new, empty entry of day, in the journal calendar; ev: the event it is a note of (an
  * occurrence of a repeating one: that occurrence). NULL: out of memory */
 struct entry *jr_add(struct store *s, int day, const struct entry *ev);

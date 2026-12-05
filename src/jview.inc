@@ -11,6 +11,7 @@
 #define JR_TOOLS_H 72.0 /* the tools at the foot (the board's .pj-tools) */
 #define JR_MAX 256
 
+static const char *const JIC_CLOCK = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 7v5l3 2";
 static const char *const JIC_PLUS = "M12 5v14 M5 12h14", *const JIC_CAL = "M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5",
 		  *const JIC_LIST = "M4 7h2 M9 7h11 M4 12h2 M9 12h11 M4 17h2 M9 17h11",
 		  *const JIC_MARGIN = "M4 5h16v14H4z M15 5v14 M17.5 9h.01 M17.5 12h.01 M17.5 15h.01",
@@ -480,7 +481,119 @@ static void jr_list(struct ctx *c)
 	hitf(c, x, y, w, h, A_NONE, 0);
 }
 
-/* ---- an entry's card (FR-039; board journal.write card, card-confirm) ---- */
+/* ---- an entry's card (FR-039; boards journal.write card, card-confirm; journal.ask card, card-note, time, date) ---- */
+
+#define JR_CARD_H 140.0    /* the card: the time and the date, then the actions, each a 48 px button */
+#define JR_CONFIRM_H 137.0 /* the card that asks before Delete entry */
+#define JR_TIME_H 252.0    /* the time picker beside the card */
+#define JR_BTN 48.0
+
+/* a button of the card's first row: its icon and text; live: a tap opens a picker (the one open is filled). Returns its width */
+static double jr_chip(struct ctx *c, double x, double y, const char *ic, const char *label, bool open, int arg, uint32_t id)
+{
+	const struct look *L = c->L;
+	UiFont bf = btn_font(L); /* the board's .pj-chip: White's button as it is, the others' in plain mono 600 16 px */
+	if (L->voice != V_WHITE)
+		bf.family = L->mono, bf.weight = 600, bf.px = 16, bf.italic = 0, bf.smallcaps = 0, bf.ls = 0, bf.tcase = UI_CASE_LOWER;
+	double w = 14 + 20 + 8 + tw(c, &bf, label) + 16;
+	box(c, x, y, w, JR_BTN, L->ui_r, open ? 0 : L->edge, L->ink, open ? L->ink : L->paper);
+	icon(c, ic, x + 14 + 10, y + JR_BTN / 2, 20, open ? L->paper : L->ink);
+	tc(c, &bf, label, x + 14 + 20 + 8, y + JR_BTN / 2, 0, 0, open ? L->paper : L->ink);
+	hit(c, x, y, w, JR_BTN, A_JR_WHEN, arg, id);
+	return w;
+}
+
+/* where the card lies: under the entry's last line, above its first where there is no room below (the time picker
+ * and the date's month take the same place) */
+static void jr_card_pos(struct view *v, const struct jgeom *g, const struct jrow *row, double CW, double hgt, double *px, double *py)
+{
+	double x = g->tx - 6, y = row ? row->y1 + 4 : v->H / 3;
+	if (row && y + hgt > v->H - 8) /* no room below: above its first line */
+		y = row->y0 - hgt - 8;
+	*px = fmax(8, fmin(x, v->W - 8 - CW));
+	*py = fmax(8, fmin(y, v->H + v->scroll - 8 - hgt));
+}
+
+/* the time picker (board journal.ask time; the event page's − and + steppers, at touch size): the hour by 1, the minute by 5,
+ * round the clock; what Set would do is said under them. Beside the card: below it, above it where there is no room, and
+ * at the card's right in a landscape screen */
+static void jr_time_pick(struct ctx *c, const struct entry *e, double cx, double cy, double CW, double chgt)
+{
+	const struct look *L = c->L;
+	struct view *v = c->v;
+	double x = cx, y = cy + chgt + 8;
+	if (v->land && cx + CW + 14 + CW <= v->W - 8)
+		x = cx + CW + 14, y = cy;
+	else if (y + JR_TIME_H > v->H + v->scroll - 8)
+		y = cy - JR_TIME_H - 8;
+	y = fmax(8, y);
+	v->pk_x = x, v->pk_y = y, v->pk_w = CW, v->pk_h = JR_TIME_H;
+	pop_frame(c, x, y, CW, JR_TIME_H);
+	UiFont qf = fpx(L->h1, 17), vf = fam(L->mono, 600, 0, 24);
+	UiFont lf = L->voice == V_WHITE ? fam(L->mono, 400, 0, 12) : fam(L->text, 400, 1, 15); /* as the event page's from and to */
+	tc(c, &qf, "Begun at", x + 8, y + 18, 0, CW - 16, L->ink);
+	static const char *const LBL[2] = { "hour", "min" };
+	double bx0 = x + (CW - 210) / 2;
+	for (int r = 0; r < 2; r++) {
+		double by = y + 36 + r * 58, bx = bx0;
+		tc(c, &lf, LBL[r], bx + 34, by + JR_BTN / 2, 2, 0, L->ink);
+		bx += 34 + 8;
+		step_btn(c, "−", bx, by, 56, JR_BTN, A_JR_STEP, r * 2, e->id);
+		char vs[8];
+		snprintf(vs, sizeof vs, "%02d", r ? v->jr_min % 60 : v->jr_min / 60);
+		tc(c, &vf, vs, bx + 56 + 8 + 20, by + JR_BTN / 2, 1, 0, L->ink);
+		step_btn(c, "+", bx + 56 + 8 + 40 + 8, by, 56, JR_BTN, A_JR_STEP, r * 2 + 1, e->id);
+	}
+	char fact[96], d[40];
+	jr_date(e, d, sizeof d);
+	snprintf(fact, sizeof fact, "Set moves the entry to %02d:%02d · %s", v->jr_min / 60, v->jr_min % 60, d);
+	UiFont ff = fam(L->mono, 400, 0, 12);
+	tc(c, &ff, fact, x + 12, y + 166, 0, CW - 24, L->ink);
+	if (c->paint)
+		lk_rule(c->cr, x, y + 181, CW, 1.5, L->ink, 2);
+	btn_rh(c, x + CW - 12, y + 192, JR_BTN, "Set", 1, A_JR_SETTIME, 0, e->id);
+	UiFont bf = btn_font(L);
+	double w = tw(c, &bf, "Cancel") + 28;
+	box(c, x + 12, y + 192, w, JR_BTN, L->ui_r, L->edge, L->ink, L->paper);
+	tc(c, &bf, "Cancel", x + 12 + w / 2, y + 192 + JR_BTN / 2, 1, 0, L->ink);
+	hit(c, x + 12, y + 192, w, JR_BTN, A_JR_WHEN, 0, e->id);
+	hit(c, x, y, CW, JR_TIME_H, A_NONE, 0, 0);
+}
+
+/* the date's month (board journal.ask date; the move sheet's days and arrows), in the card's place, below the entry */
+static void jr_date_pick(struct ctx *c, const struct entry *e, double cx, double cy, double CW, int rows)
+{
+	const struct look *L = c->L;
+	struct view *v = c->v;
+	double hgt = 216 + rows * 46;
+	cy = fmax(8, fmin(cy, v->H + v->scroll - 8 - hgt));
+	v->pk_x = cx, v->pk_y = cy, v->pk_w = CW, v->pk_h = hgt;
+	v->pop_x = cx, v->pop_y = cy, v->pop_w = CW, v->pop_h = hgt;
+	pop_frame(c, cx, cy, CW, hgt);
+	UiFont qf = fpx(L->h1, 17);
+	tc(c, &qf, "Move to another day", cx + 8, cy + 18, 0, CW - 16, L->ink);
+	int yr, m, d;
+	day_to_ymd(v->move_at, &yr, &m, &d);
+	char name[48];
+	snprintf(name, sizeof name, "%s %d", MON[m - 1], yr);
+	struct mgrid mg = { .hx = cx + 26, .hw = CW - 52, .hy = cy + 34, .bh = JR_BTN, .gx = cx + 14, .gw = CW - 28, .gy = cy + 88, .rh = 46,
+			    .ringh = 44, .ringdy = 1, .ry = 25, .ty = 23, .nav = A_MOVE_NAV, .day = A_JR_DAY };
+	move_head(c, &mg, name);
+	move_days(c, &mg, yr, m, e->per.start);
+	double yy = cy + 113 + rows * 46;
+	char fact[96];
+	snprintf(fact, sizeof fact, "a tap on a day moves the entry there · %02d:%02d", jr_minute(e) / 60, jr_minute(e) % 60);
+	UiFont ff = fam(L->mono, 400, 0, 12);
+	tc(c, &ff, fact, cx + 12, yy + 16, 0, CW - 24, L->ink);
+	if (c->paint)
+		lk_rule(c->cr, cx, yy + 31, CW, 1.5, L->ink, 2);
+	UiFont bf = btn_font(L);
+	double w = tw(c, &bf, "Cancel") + 28;
+	box(c, cx + 12, yy + 42, w, JR_BTN, L->ui_r, L->edge, L->ink, L->paper);
+	tc(c, &bf, "Cancel", cx + 12 + w / 2, yy + 42 + JR_BTN / 2, 1, 0, L->ink);
+	hit(c, cx + 12, yy + 42, w, JR_BTN, A_JR_WHEN, 0, e->id);
+	hit(c, cx, cy, CW, hgt, A_NONE, 0, 0);
+}
 
 static void jr_card(struct ctx *c)
 {
@@ -492,7 +605,19 @@ static void jr_card(struct ctx *c)
 		if (v->jr[i].id == v->jr_entry)
 			row = &v->jr[i];
 	struct jgeom g = jr_geom(v);
-	bool ask = v->jr_ask, ro = e && store_read_only(c->s, e);
+	bool ask = v->jr_ask, ro = e && store_read_only(c->s, e), note = e && jr_day_fixed(e);
+	double CW = v->land ? 420 : 392;
+	v->pk_w = 0;
+	if (e && !ask && v->jr_pick == 2) { /* the date: its month takes the card's place, below the entry */
+		double x, y;
+		int yr, m, d;
+		day_to_ymd(v->move_at, &yr, &m, &d);
+		int rows = (day_weekday(day_from_ymd(yr, m, 1)) + days_in_month(yr, m) + 6) / 7;
+		jr_card_pos(v, &g, row, CW, 0, &x, &y); /* below the entry (the month is too tall to go above it): the page's foot at most */
+		jr_date_pick(c, e, x, y, CW, rows);
+		hit(c, 0, 0, v->W, v->H + v->scroll, A_JR_WHEN, 0, v->jr_entry); /* a tap outside leaves the entry as it was */
+		return;
+	}
 	char fact[160], d[40], tm[16];
 	if (e) {
 		jr_time(e, tm, sizeof tm);
@@ -507,45 +632,63 @@ static void jr_card(struct ctx *c)
 		fact[0] = 0;
 	bool reading = e && e->f.value && *e->f.value;
 	UiFont bf = btn_font(L), qf = fpx(L->h1, 17);
-	double CW = v->land ? 420 : 392, qh = ask ? 28 : 0, hgt = 8 + qh + 31 + 60;
-	double x = g.tx - 6, y = row ? row->y1 + 4 : v->H / 3;
-	if (row && y + hgt > v->H - JR_TOOLS_H * 0 - 8) /* no room below: above its first line */
-		y = row->y0 - hgt - 8;
-	x = fmax(8, fmin(x, v->W - 8 - CW));
-	y = fmax(8, fmin(y, v->H + v->scroll - 8 - hgt));
+	double qh = ask ? 28 : 0, hgt = ask ? JR_CONFIRM_H : JR_CARD_H;
+	double x, y;
+	jr_card_pos(v, &g, row, CW, hgt, &x, &y);
 	v->pop_x = x, v->pop_y = y, v->pop_w = CW, v->pop_h = hgt;
 	pop_frame(c, x, y, CW, hgt);
 	double yy = y + 8;
 	if (ask) {
 		tc(c, &qf, "Delete this entry?", x + 12, yy + 14, 0, CW - 24, L->ink);
 		yy += qh;
+		if (c->paint)
+			lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
+		UiFont ff = fam(L->mono, 400, 0, 12);
+		tc(c, &ff, fact, x + 12, yy + 16, 0, CW - 24, L->ink);
+		yy += 31;
+	} else if (!ro && e) { /* the time and the date, each a button (FR-039a); a note's date is its event's: no button */
+		double cx = x + 12, cy = y + 15;
+		tm[0] = 0;
+		jr_time(e, tm, sizeof tm);
+		cx += jr_chip(c, cx, cy, JIC_CLOCK, tm, v->jr_pick == 1, 1, e->id) + 8;
+		if (!note) {
+			jr_date(e, d, sizeof d);
+			jr_chip(c, cx, cy, JIC_CAL, d, false, 2, e->id);
+		} else {
+			char rest[160];
+			snprintf(rest, sizeof rest, "%s", fact + strlen(tm) + 3);
+			UiFont ff = fam(L->mono, 400, 0, 14);
+			tc(c, &ff, rest, cx, cy + JR_BTN / 2, 0, x + CW - 12 - cx, L->soft);
+		}
+		yy = y + 70;
+	} else {
+		UiFont ff = fam(L->mono, 400, 0, 12);
+		tc(c, &ff, fact, x + 12, yy + 16, 0, CW - 24, L->ink);
+		yy += 31;
 	}
 	if (c->paint)
 		lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
-	UiFont ff = fam(L->mono, 400, 0, 12);
-	tc(c, &ff, fact, x + 12, yy + 16, 0, CW - 24, L->ink);
-	yy += 31;
-	if (c->paint)
-		lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
-	double bx = x + CW - 12;
+	double by = ask ? yy + 10 : yy + 11, bx = x + CW - 12;
 	if (ask) {
-		bx -= btn_r(c, bx, yy + 10, "Delete entry", 1, A_JR_DEL, 1, v->jr_entry) + 8;
-		btn_r(c, bx, yy + 10, "Keep", 0, A_JR_DEL, 0, v->jr_entry);
+		bx -= btn_rh(c, bx, by, JR_BTN, "Delete entry", 1, A_JR_DEL, 1, v->jr_entry) + 8;
+		btn_rh(c, bx, by, JR_BTN, "Keep", 0, A_JR_DEL, 0, v->jr_entry);
 	} else {
 		if (reading) /* an entry with no reading has no Ask (FR-039) */
-			bx -= btn_r(c, bx, yy + 10, "Ask", 1, A_JR_ASK, 0, v->jr_entry) + 8;
-		bx -= btn_r(c, bx, yy + 10, "Type", reading ? 0 : 1, A_JR_TYPE, 0, v->jr_entry) + 8;
+			bx -= btn_rh(c, bx, by, JR_BTN, "Ask", 1, A_JR_ASK, 0, v->jr_entry) + 8;
+		bx -= btn_rh(c, bx, by, JR_BTN, "Type", reading ? 0 : 1, A_JR_TYPE, 0, v->jr_entry) + 8;
 		if (!ro) { /* Delete entry, left of the others (the board's pj-left) */
 			double dw = tw(c, &bf, "Delete entry") + 28;
 			double dx = x + 12;
-			box(c, dx, yy + 10, dw, 40, L->ui_r, L->edge, L->ink, L->paper);
-			tc(c, &bf, "Delete entry", dx + dw / 2, yy + 30, 1, 0, L->ink);
-			hit(c, dx, yy + 10, dw, 40, A_JR_DEL, 2, v->jr_entry);
+			box(c, dx, by, dw, JR_BTN, L->ui_r, L->edge, L->ink, L->paper);
+			tc(c, &bf, "Delete entry", dx + dw / 2, by + JR_BTN / 2, 1, 0, L->ink);
+			hit(c, dx, by, dw, JR_BTN, A_JR_DEL, 2, v->jr_entry);
 		}
 	}
 	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
-	/* a tap outside closes it, the question's default being Keep */
-	hit(c, 0, 0, v->W, v->H + v->scroll, A_JR_DEL, 0, v->jr_entry);
+	if (e && v->jr_pick == 1) /* the time picker, beside the card; its own targets are first in line */
+		jr_time_pick(c, e, x, y, CW, hgt);
+	/* a tap outside closes it, the question's default being Keep; an open picker's: the entry as it was */
+	hit(c, 0, 0, v->W, v->H + v->scroll, v->jr_pick ? A_JR_WHEN : A_JR_DEL, 0, v->jr_entry);
 }
 
 

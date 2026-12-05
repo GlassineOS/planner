@@ -136,6 +136,9 @@ static struct {
 	 * pen lifts or leaves; hover: the pen reports where it is before it touches */
 	long long quiet_ms;
 	long long jr_hide_ms; /* the journal's controls go at this time (spec 003 FR-003) */
+	/* what a tap on an entry's time or date repaints (FR-039a): 1 only the picker (a step, a month's arrow; old: where it
+	 * was), 2 the entries between a moved entry's old and new place (top, bot: page y; same: it stayed on the day) */
+	struct { int kind; double ox, oy, ow, oh, top, bot; bool same; uint32_t id; } jd;
 	/* the reply note (spec 003 FR-041 to FR-043): the search service's client, the time the note goes at (its
 	 * setting), the clocks that show the system slept, the last touch (the index is brought up to date idle) */
 	struct ask *ask;
@@ -545,7 +548,7 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 		uint32_t id = view_jr_strike(&P.v, P.xpt, P.nxs);
 		if (id && id == rg->entry) {
 			P.strike_rg = rg;
-			P.v.jr_entry = id, P.v.jr_ask = true, P.v.ov = OV_ENTRY;
+			P.v.jr_entry = id, P.v.jr_ask = true, P.v.jr_pick = 0, P.v.ov = OV_ENTRY;
 			settle_done(&P.st);
 			layout();
 			P.dirty = true;
@@ -1532,7 +1535,40 @@ static void tap_(double x, double y, bool finger)
 		}
 		relayout_later();
 		break;
-	case A_JR_ENTRY: v->jr_entry = h->id, v->jr_ask = false, v->ov = OV_ENTRY; relayout_later(); break;
+	case A_JR_ENTRY: v->jr_entry = h->id, v->jr_ask = false, v->jr_pick = 0, v->ov = OV_ENTRY; relayout_later(); break;
+	case A_JR_WHEN: /* the card's time (arg 1) or date (2): its picker; 0 (Cancel, a tap outside): the entry as it was, the card closed */
+		e = store_get(&P.s, h->id);
+		if (e && v->ov == OV_ENTRY && h->arg == 1) /* the picker appears (or goes) in one refresh of its area */
+			P.jd.kind = 1, P.jd.ox = v->pk_x, P.jd.oy = v->pk_y, P.jd.ow = v->jr_pick == 1 ? v->pk_w : 0, P.jd.oh = v->pk_h;
+		else if (e && v->ov == OV_ENTRY && h->arg == 2) /* the month takes the card's place */
+			P.jd.kind = 1, P.jd.ox = v->pop_x, P.jd.oy = v->pop_y, P.jd.ow = v->pop_w, P.jd.oh = v->pop_h;
+		view_jr_when(v, e, h->arg);
+		relayout_later();
+		break;
+	case A_JR_STEP: /* the picker's − and +: the hour by 1, the minute by 5, round the clock; only the time in it changes */
+		if (v->jr_pick == 1) {
+			view_jr_step(v, h->arg);
+			P.jd.kind = 1, P.jd.ox = v->pk_x, P.jd.oy = v->pk_y, P.jd.ow = v->pk_w, P.jd.oh = v->pk_h;
+			relayout_later();
+		}
+		break;
+	case A_JR_SETTIME:
+	case A_JR_DAY:
+		if ((e = store_get(&P.s, h->id)) && v->jr_pick) {
+			int day = h->a == A_JR_DAY ? h->arg : e->per.start, min = h->a == A_JR_DAY ? jr_minute(e) : v->jr_min;
+			double y0 = v->pop_y, bot = v->pop_y + v->pop_h; /* the card (or the month) that closes */
+			for (int i = 0; i < v->njr; i++)
+				if (v->jr[i].id == e->id)
+					y0 = fmin(y0, v->jr[i].y0), bot = fmax(bot, v->jr[i].y1);
+			int day0 = e->per.start;
+			if (jr_move(&P.s, e, day, min)) {
+				note(e->id);
+				P.jd.kind = 2, P.jd.top = y0, P.jd.bot = bot, P.jd.same = e->per.start == day0, P.jd.id = e->id;
+			}
+		}
+		v->ov = OV_NONE, v->jr_pick = 0;
+		relayout_later();
+		break;
 	case A_JR_ASK: { /* Ask (FR-040): the entry is the question. The card goes; the note comes with the answer */
 		struct ask_env env;
 		ask_env_now(&env);
@@ -1605,7 +1641,7 @@ static void tap_(double x, double y, bool finger)
 					restore(r, k);
 		}
 		P.strike_rg = NULL;
-		v->ov = OV_NONE, v->jr_ask = false;
+		v->ov = OV_NONE, v->jr_ask = false, v->jr_pick = 0;
 		relayout_later();
 		break;
 	case A_PREV: choose_period(period_step(v->per, -1)); break;
@@ -1675,6 +1711,8 @@ static void tap_(double x, double y, bool finger)
 			else if (m > 12)
 				m = 1, y++;
 			v->move_at = day_from_ymd(y, m, 1);
+			if (v->ov == OV_ENTRY && v->jr_pick == 2) /* an entry's date picker: only its month repaints */
+				P.jd.kind = 1, P.jd.ox = v->pk_x, P.jd.oy = v->pk_y, P.jd.ow = v->pk_w, P.jd.oh = v->pk_h;
 			relayout_later();
 		} else if ((e = store_get(&P.s, v->move))) {
 			int y, m, d;
@@ -1914,6 +1952,28 @@ static bool pop_ov(enum overlay o)
 	return o == OV_NONE || o == OV_INFO || o == OV_MENU;
 }
 
+/* an entry's time or date changed (P.jd): the picker's rectangle (old and new), or the entries a moved one passes and the card
+ * that closes (FR-039a), repainted alone. The caller has laid out */
+static void jd_repaint(const struct view *v)
+{
+	if (P.jd.kind == 1) {
+		if (P.jd.ow > 0)
+			repaint(P.jd.ox, P.jd.oy - v->scroll, P.jd.ow, P.jd.oh);
+		if (v->pk_w > 0)
+			repaint(v->pk_x, v->pk_y - v->scroll, v->pk_w, v->pk_h);
+	} else if (P.jd.kind == 2) {
+		double top = P.jd.top, bot = P.jd.same ? P.jd.bot : v->H + v->scroll;
+		for (int i = 0; i < v->njr; i++)
+			if (P.jd.same && v->jr[i].id == P.jd.id) {
+				top = fmin(top, v->jr[i].y0);
+				bot = fmax(bot, v->jr[i].y1);
+			}
+		repaint(0, top - v->scroll - 6, v->W, bot - top + 12);
+	} else
+		return;
+	P.dirty = false;
+}
+
 static void tap(double x, double y, bool finger)
 {
 	struct view *v = &P.v;
@@ -1928,12 +1988,17 @@ static void tap(double x, double y, bool finger)
 	double px = v->pop_x, py = v->pop_y, pw = v->pop_w, ph = v->pop_h;
 	bool held = P.st.held;
 	bool drawn0 = P.dirty || P.part.w > 0;
+	double scroll0 = v->scroll;
 	P.jr_hide_ms = 0; /* a tap: the controls' timeout starts again */
+	P.jd.kind = 0;
 	tap_(x, y, finger);
 	if (settle_tap_end(&P.st) && P.configured && !P.refused) {
 		settle_done(&P.st);
 		layout();
 		P.dirty = true;
+		if (P.jd.kind && plain0 && !held && v->journal && v->scroll == scroll0 && v->per.kind == per0.kind && v->per.start == per0.start &&
+		    !v->tm && !v->search && !v->ed)
+			jd_repaint(v); /* an entry's time or date: one refresh of what it changed, not the page */
 		if (plain0 && !held && ov0 != v->ov && pop_ov(ov0) && pop_ov(v->ov) && v->per.kind == per0.kind &&
 		    v->per.start == per0.start && v->t == t0 && !v->tm && !v->search && !v->ed && v->scroll == 0) {
 			P.dirty = false;

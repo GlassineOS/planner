@@ -108,6 +108,10 @@ enum act {
 	A_JR_SET, A_JR_PLACE, A_JR_PLACE_GO,
 	/* a choice of the journal's interval sheets (arg 0 the sync interval, 1 the index interval; id: the value) */
 	A_JR_PICK,
+	/* an entry's time and date (FR-039a), on its card: A_JR_WHEN arg 1 opens the time picker, 2 the date's month, 0 closes
+	 * the card (Cancel, a tap outside); A_JR_STEP the picker's hour − (0) and + (1), minute − (2) and + (3); A_JR_SETTIME
+	 * its Set; A_JR_DAY a day of the month (arg: the day number), moving the entry there. The month's arrows are A_MOVE_NAV */
+	A_JR_WHEN, A_JR_STEP, A_JR_SETTIME, A_JR_DAY,
 	/* the reply note (FR-041 to FR-046): Ask on the card (id: the entry); a result (id: the entry it opens); More; "Search the
 	 * words" (the planner's own search, FR-048); a tap anywhere else (it goes, and does nothing else) */
 	A_ASK_RES, A_ASK_MORE, A_ASK_WORDS, A_ASK_OUT,
@@ -275,6 +279,9 @@ struct view {
 	 * top (jr_new_y), the page's height (the scroll's end) */
 	bool journal, jr_ctl, jr_events, jr_list, jr_ask;
 	uint32_t jr_entry;
+	int jr_pick;                  /* OV_ENTRY: 0 the card, 1 its time picker beside it, 2 its date's month in its place (FR-039a) */
+	int jr_min;                   /* the time picker: the minute of the day it would set (move_at: the month shown) */
+	double pk_x, pk_y, pk_w, pk_h; /* the picker's rectangle, page coordinates (0 width: none): what a step repaints */
 	uint32_t jr_for;              /* "Add note": the next entry written is a note of this event */
 	int jr_for_n;                 /* the event's notes when Add note was pressed: once there are more, the note is made
 	                               * (it has its own heading) and the open row below it is a plain entry again */
@@ -355,6 +362,12 @@ double view_jr_scroll_to(const struct view *v, uint32_t id);
 
 /* ---- the reply note (spec 003 FR-040 to FR-043, FR-046) ---- */
 /* Ask on entry's card: the card goes, the note waits for question seq (nothing is shown until the answer) */
+/* an entry's time and date (spec 003 FR-039a): the card's time (arg 1) and date (2) open their picker (the time's again closes it),
+ * arg 0 (Cancel, a tap outside) closes the card; a step of the time picker: the hour − (0) and + (1) by 1, the minute − (2) and
+ * + (3) by 5, each round the clock, the other part unchanged */
+void view_jr_when(struct view *v, const struct entry *e, int arg);
+void view_jr_step(struct view *v, int arg);
+
 void view_ask_begin(struct view *v, uint32_t entry, uint32_t seq);
 /* the answer: laid down as the note (false: it is not wanted any more, the person turned the page or
  * did something else, or asked again) */

@@ -180,6 +180,74 @@ int main(void)
 	const struct vhit *out = view_hit(&v, 5, 880);
 	CHECK(out && out->a == A_JR_DEL && out->arg == 0);
 	v.ov = OV_NONE, v.jr_ask = false;
+	/* an entry's time and date (FR-039a): both are buttons of the card, 48 px at least; the time opens its picker beside the card */
+	v.jr_entry = a->id, v.ov = OV_ENTRY, v.jr_pick = 0;
+	view_layout(&v, &s, &L, cr);
+	const struct vhit *wt = find(&v, A_JR_WHEN, 1), *wd = find(&v, A_JR_WHEN, 2);
+	CHECK(wt && wd && wt->w >= 48 && wt->h >= 48 && wd->w >= 48 && wd->h >= 48);
+	CHECK(find(&v, A_JR_DEL, 2) && find(&v, A_JR_TYPE, -1) && find(&v, A_JR_DEL, 2)->h >= 48);
+	view_paint(&v, &s, &L, cr);
+	long long age0 = a->age;
+	view_jr_when(&v, a, 1);
+	CHECK(v.ov == OV_ENTRY && v.jr_pick == 1 && v.jr_min == jr_minute(a));
+	view_layout(&v, &s, &L, cr);
+	for (int i = 0; i < 4; i++) { /* the hour and the minute each between − and +, at touch size */
+		const struct vhit *sb = find(&v, A_JR_STEP, i);
+		CHECK(sb && sb->w >= 48 && sb->h >= 48);
+	}
+	const struct vhit *set = find(&v, A_JR_SETTIME, -1), *cn = find(&v, A_JR_WHEN, 0);
+	CHECK(set && cn && set->h >= 48 && cn->h >= 48);
+	CHECK(v.pk_w > 0 && v.pk_y >= 0 && v.pk_y + v.pk_h <= v.H + v.scroll);
+	view_paint(&v, &s, &L, cr);
+	/* the steps: the hour by 1, the minute by 5, round the clock, each leaving the other */
+	v.jr_min = 23 * 60 + 55;
+	view_jr_step(&v, 1);
+	CHECK_INT(v.jr_min, 0 * 60 + 55);
+	view_jr_step(&v, 0);
+	CHECK_INT(v.jr_min, 23 * 60 + 55);
+	view_jr_step(&v, 3);
+	CHECK_INT(v.jr_min, 23 * 60 + 0);
+	view_jr_step(&v, 2);
+	CHECK_INT(v.jr_min, 23 * 60 + 55);
+	v.jr_min = 11 * 60 + 30;
+	view_jr_step(&v, 1), view_jr_step(&v, 3);
+	CHECK_INT(v.jr_min, 12 * 60 + 35);
+	view_jr_step(&v, 4);
+	CHECK_INT(v.jr_min, 12 * 60 + 35);
+	/* Cancel (or a tap outside, or the pen put down) leaves the entry as it was */
+	view_jr_when(&v, a, 0);
+	CHECK(v.ov == OV_NONE && v.jr_pick == 0 && a->age == age0 && a->per.start == day);
+	v.jr_entry = a->id, v.ov = OV_ENTRY;
+	view_jr_when(&v, a, 1);
+	CHECK(view_journal_pen(&v) && v.ov == OV_NONE && v.jr_pick == 0 && a->age == age0);
+	/* the date: its month takes the card's place (no card, the arrows and a day of it each at touch size), the entry's day ringed */
+	v.jr_entry = a->id, v.ov = OV_ENTRY;
+	view_jr_when(&v, a, 2);
+	CHECK(v.jr_pick == 2 && v.move_at == day);
+	view_layout(&v, &s, &L, cr);
+	CHECK(!find(&v, A_JR_TYPE, -1) && !find(&v, A_JR_DEL, -1) && count(&v, A_JR_DAY) == 31 && find(&v, A_JR_DAY, day));
+	CHECK(find(&v, A_MOVE_NAV, -1) && find(&v, A_MOVE_NAV, -1)->w >= 48 && find(&v, A_MOVE_NAV, 1)->h >= 48 && find(&v, A_JR_WHEN, 0));
+	CHECK(find(&v, A_JR_DAY, day)->h >= 46);
+	CHECK(v.pk_w > 0 && v.pk_y + v.pk_h <= v.H + v.scroll);
+	view_paint(&v, &s, &L, cr);
+	CHECK(a->age == age0 && a->per.start == day);
+	v.move_at = day_from_ymd(2026, 4, 1); /* the arrows step the month: April has 30 days */
+	view_layout(&v, &s, &L, cr);
+	CHECK_INT(count(&v, A_JR_DAY), 30);
+	view_jr_when(&v, a, 0);
+	CHECK(v.ov == OV_NONE && v.jr_pick == 0);
+	/* a note's card: only its time is a button (its date is its event's day) */
+	struct entry *nev = store_add(&s, E_EVENT, (struct period){ P_DAY, day });
+	nev->start = 9 * 60, nev->end = 10 * 60;
+	field_set_value(&nev->f, "Dentist", NULL, 0);
+	jr_link(&s, b, nev);
+	v.jr_entry = b->id, v.ov = OV_ENTRY, v.jr_pick = 0;
+	view_layout(&v, &s, &L, cr);
+	CHECK(find(&v, A_JR_WHEN, 1) && !find(&v, A_JR_WHEN, 2) && find(&v, A_JR_TYPE, -1));
+	view_paint(&v, &s, &L, cr);
+	jr_link(&s, b, NULL);
+	store_delete(&s, nev->id);
+	v.ov = OV_NONE;
 	/* the date's picker: the existing sheet with any day */
 	v.ov = OV_MOVE, v.move = 0, v.move_at = day;
 	view_layout(&v, &s, &L, cr);

@@ -3490,6 +3490,46 @@ static void title_card(struct ctx *c)
 
 /* ---- Move: another day, week or month for an entry (from the hidden list) ---- */
 
+/* the month of the move sheet and of an entry's date picker (spec 003 FR-039a; boards hidden.move, journal.ask date): its
+ * arrows and name, then the days, Monday first, the current one ringed. Geometry in mgrid: the arrows' row (hx, hw, hy, bh),
+ * the days (gx, gw, gy: the heading's row; rh: a row), the ring (ringh, ringdy), and the actions of the arrows and of a day */
+struct mgrid {
+	double hx, hw, hy, bh, gx, gw, gy, rh, ringh, ringdy, ry, ty; /* ry: the first row's top below gy, ty: a number's centre in its row */
+	enum act nav, day;
+};
+
+static void move_head(struct ctx *c, const struct mgrid *g, const char *name)
+{
+	const struct look *L = c->L;
+	box(c, g->hx, g->hy, g->bh, g->bh, L->ui_r, L->edge, L->ink, L->paper);
+	icon(c, IC_CHEV_L, g->hx + g->bh / 2, g->hy + g->bh / 2, 20, L->ink);
+	hit(c, g->hx, g->hy, g->bh, g->bh, g->nav, -1, 0);
+	box(c, g->hx + g->hw - g->bh, g->hy, g->bh, g->bh, L->ui_r, L->edge, L->ink, L->paper);
+	icon(c, IC_CHEV_R, g->hx + g->hw - g->bh / 2, g->hy + g->bh / 2, 20, L->ink);
+	hit(c, g->hx + g->hw - g->bh, g->hy, g->bh, g->bh, g->nav, 1, 0);
+	tc(c, &(UiFont){ L->mono, 600, 0, 14, 0, 0, UI_CASE_NONE }, name, g->hx + g->hw / 2, g->hy + g->bh / 2, 1, 0, L->ink);
+}
+
+static void move_days(struct ctx *c, const struct mgrid *g, int yr, int m, int cur)
+{
+	const struct look *L = c->L;
+	UiFont cf = fam(L->mono, 500, 0, 13);
+	double cw = g->gw / 7;
+	for (int i = 0; i < 7; i++)
+		tc(c, &(UiFont){ L->mono, 400, 0, 11, 0, 0, UI_CASE_NONE }, DOW3[i], g->gx + i * cw + cw / 2, g->gy + 8, 1, 0, L->soft);
+	int first = day_from_ymd(yr, m, 1), n = days_in_month(yr, m), off = day_weekday(first);
+	for (int i = 0; i < n; i++) {
+		int col = (off + i) % 7, row = (off + i) / 7, day = first + i;
+		double cx = g->gx + col * cw, cy = g->gy + g->ry + row * g->rh;
+		char num[8];
+		snprintf(num, sizeof num, "%d", i + 1);
+		if (day == cur)
+			box(c, cx + cw / 2 - 16, cy + g->ringdy, 32, g->ringh, 16, 2, L->ink, 0);
+		tc(c, &cf, num, cx + cw / 2, cy + g->ty, 1, 0, L->ink);
+		hit(c, cx, cy, cw, g->rh, g->day, day, 0);
+	}
+}
+
 static void sheet_move(struct ctx *c)
 {
 	const struct look *L = c->L;
@@ -3527,14 +3567,10 @@ static void sheet_move(struct ctx *c)
 	else
 		snprintf(head_, sizeof head_, "%s %d", MON[m - 1], yr);
 	double hy = y + 112;
-	box(c, 16, hy, 40, 40, L->ui_r, L->edge, L->ink, L->paper);
-	icon(c, IC_CHEV_L, 36, hy + 20, 20, L->ink);
-	hit(c, 16, hy, 40, 40, A_MOVE_NAV, -1, 0);
-	box(c, W - 56, hy, 40, 40, L->ui_r, L->edge, L->ink, L->paper);
-	icon(c, IC_CHEV_R, W - 36, hy + 20, 20, L->ink);
-	hit(c, W - 56, hy, 40, 40, A_MOVE_NAV, 1, 0);
-	tc(c, &(UiFont){ L->mono, 600, 0, 14, 0, 0, UI_CASE_NONE }, head_, W / 2, hy + 20, 1, 0, L->ink);
-	double gy = hy + 56, gx = 16, gw = W - 32;
+	struct mgrid mg = { .hx = 16, .hw = W - 32, .hy = hy, .bh = 40, .gx = 16, .gw = W - 32, .gy = hy + 56, .rh = 40, .ringh = 32, .ringdy = 2, .ry = 20, .ty = 18,
+			    .nav = A_MOVE_NAV, .day = A_MOVE_TO };
+	move_head(c, &mg, head_);
+	double gy = mg.gy, gx = mg.gx, gw = mg.gw;
 	UiFont cf = fam(L->mono, 500, 0, 13);
 	int cur = e ? e->per.start : v->per.start;
 	if (k == P_MONTH) { /* twelve months, three to a row */
@@ -3561,22 +3597,8 @@ static void sheet_move(struct ctx *c)
 			hit(c, gx, cy, gw, 44, A_MOVE_TO, dd, 0);
 			row++;
 		}
-	} else { /* the month's days, Monday first */
-		double cw = gw / 7;
-		for (int i = 0; i < 7; i++)
-			tc(c, &(UiFont){ L->mono, 400, 0, 11, 0, 0, UI_CASE_NONE }, DOW3[i], gx + i * cw + cw / 2, gy + 8, 1, 0, L->soft);
-		int first = day_from_ymd(yr, m, 1), n = days_in_month(yr, m), off = day_weekday(first);
-		for (int i = 0; i < n; i++) {
-			int col = (off + i) % 7, row = (off + i) / 7, day = first + i;
-			double cx = gx + col * cw, cy = gy + 20 + row * 40;
-			char num[8];
-			snprintf(num, sizeof num, "%d", i + 1);
-			if (day == cur)
-				box(c, cx + cw / 2 - 16, cy + 2, 32, 32, 16, 2, L->ink, 0);
-			tc(c, &cf, num, cx + cw / 2, cy + 18, 1, 0, L->ink);
-			hit(c, cx, cy, cw, 40, A_MOVE_TO, day, 0);
-		}
-	}
+	} else /* the month's days, Monday first */
+		move_days(c, &mg, yr, m, cur);
 	hit(c, 0, y, W, sh, A_NONE, 0, 0); /* the sheet takes its taps: after its own targets */
 }
 
@@ -4676,19 +4698,25 @@ static const char *const W_SUB[W_NWIDGETS] = { "compresses · min 200 w", "compr
 #define EC_W 340
 
 /* a button (.pl-btn), its right edge at x: 0 plain, 1 primary; its width */
-static double btn_r(struct ctx *c, double x, double y, const char *label, int style, enum act a, int arg, uint32_t id)
+/* a button ending at x, h tall (40; an entry's card and its pickers: 48, a finger's size) */
+static double btn_rh(struct ctx *c, double x, double y, double h, const char *label, int style, enum act a, int arg, uint32_t id)
 {
 	const struct look *L = c->L;
 	UiFont bf = btn_font(L);
 	double w = tw(c, &bf, label) + 28;
 	x -= w;
 	if (style == 1)
-		box(c, x, y, w, 40, L->ui_r, 0, 0, L->ink);
+		box(c, x, y, w, h, L->ui_r, 0, 0, L->ink);
 	else
-		box(c, x, y, w, 40, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &bf, label, x + w / 2, y + 20, 1, 0, style == 1 ? L->paper : L->ink);
-	hit(c, x, y, w, 40, a, arg, id);
+		box(c, x, y, w, h, L->ui_r, L->edge, L->ink, L->paper);
+	tc(c, &bf, label, x + w / 2, y + h / 2, 1, 0, style == 1 ? L->paper : L->ink);
+	hit(c, x, y, w, h, a, arg, id);
 	return w;
+}
+
+static double btn_r(struct ctx *c, double x, double y, const char *label, int style, enum act a, int arg, uint32_t id)
+{
+	return btn_rh(c, x, y, 40, label, style, a, arg, id);
 }
 
 /* the stroke that struck the title through, as the pen drew it */
@@ -5059,13 +5087,18 @@ static double pg_fixed(struct ctx *c, const char *t, const char *small, double x
 	return h;
 }
 
-/* a square button of the times (− or +) */
-static void pg_step(struct ctx *c, const char *t, double x, double y, int arg)
+/* a button of the times (− or +), w x h: the event page's are 40 square; an entry's time picker's (FR-039a) 56 x 48 */
+static void step_btn(struct ctx *c, const char *t, double x, double y, double w, double h, enum act a, int arg, uint32_t id)
 {
 	const struct look *L = c->L;
-	box(c, x, y, 40, 40, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &(UiFont){ L->mono, 600, 0, 18, 0, 0, UI_CASE_NONE }, t, x + 20, y + 20, 1, 0, L->ink);
-	hit(c, x, y, 40, 40, A_PG_TIME, arg, c->v->title);
+	box(c, x, y, w, h, L->ui_r, L->edge, L->ink, L->paper);
+	tc(c, &(UiFont){ L->mono, 600, 0, 18, 0, 0, UI_CASE_NONE }, t, x + w / 2, y + h / 2, 1, 0, L->ink);
+	hit(c, x, y, w, h, a, arg, id);
+}
+
+static void pg_step(struct ctx *c, const char *t, double x, double y, int arg)
+{
+	step_btn(c, t, x, y, 40, 40, A_PG_TIME, arg, c->v->title);
 }
 
 /* the rest of the page's one Notes row, below the typed notes: the event's handwritten notes, each a
@@ -5943,7 +5976,7 @@ void view_journal_open(struct view *v, int day)
 	v->per = (struct period){ P_DAY, day };
 	v->whole = false;
 	v->ov = OV_NONE;
-	v->jr_ctl = v->jr_list = v->jr_ask = false;
+	v->jr_ctl = v->jr_list = v->jr_ask = false, v->jr_pick = 0;
 	v->jr_for = v->jr_to = 0, v->jr_for_n = 0, v->jr_to_new = false;
 	v->scroll = 0;
 }
@@ -5965,11 +5998,35 @@ void view_journal_close(struct view *v)
 bool view_journal_pen(struct view *v)
 {
 	bool was = v->jr_ctl || v->jr_list || v->ov == OV_ENTRY || v->ov == OV_ASK;
-	v->jr_ctl = v->jr_list = v->jr_ask = false;
+	v->jr_ctl = v->jr_list = v->jr_ask = false, v->jr_pick = 0;
 	if (v->ov == OV_ENTRY)
 		v->ov = OV_NONE;
 	view_ask_close(v); /* the pen down takes the reply note away too (FR-043a); the stroke then begins as writing */
 	return was;
+}
+
+void view_jr_when(struct view *v, const struct entry *e, int arg)
+{
+	if (arg == 0 || !e || v->ov != OV_ENTRY) { /* Cancel, a tap outside: the entry as it was, the card closed */
+		v->ov = OV_NONE, v->jr_pick = 0;
+	} else if (arg == 1) { /* the time picker beside the card (again: closed) */
+		v->jr_pick = v->jr_pick == 1 ? 0 : 1;
+		v->jr_min = jr_minute(e);
+	} else { /* the month, in the card's place */
+		v->jr_pick = 2, v->move = 0, v->move_at = e->per.start;
+	}
+}
+
+void view_jr_step(struct view *v, int arg)
+{
+	int hh = v->jr_min / 60, mi = v->jr_min % 60;
+	if (arg < 0 || arg > 3)
+		return;
+	if (arg < 2)
+		hh = (hh + (arg & 1 ? 1 : 23)) % 24;
+	else
+		mi = (mi + (arg & 1 ? 5 : 55)) % 60;
+	v->jr_min = hh * 60 + mi;
 }
 
 void view_ask_begin(struct view *v, uint32_t entry, uint32_t seq)
@@ -5978,7 +6035,7 @@ void view_ask_begin(struct view *v, uint32_t entry, uint32_t seq)
 	view_ask_close(v);
 	memset(&v->note, 0, sizeof v->note);
 	v->note.how = AH_WAIT, v->note.seq = seq, v->note.asked = entry, v->note.scroll0 = -1, v->note.shown = ASK_PAGE;
-	v->jr_ctl = v->jr_list = v->jr_ask = false;
+	v->jr_ctl = v->jr_list = v->jr_ask = false, v->jr_pick = 0;
 	v->ov = OV_ASK; /* the card goes */
 }
 
