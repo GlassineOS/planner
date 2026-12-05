@@ -59,6 +59,7 @@ struct grid_ctx {
 struct placed {
 	const struct tnode *n;
 	double x, y, w, h;
+	double min_w, need_w, min_h, need_h; /* what the widget declared for this layout (the library's gap drag lays out again with them) */
 };
 
 #define GRID_MAX 32
@@ -67,6 +68,8 @@ struct grid {
 	int n;
 	bool short_;   /* the minimums don't fit */
 	double deficit;
+	double w, h;   /* the area it was laid out in, and its orientation (the library's grid carries them) */
+	bool land;
 };
 
 void grid_solve(const struct tmpl *t, double w, double h, bool land, need_fn need, void *ud, struct grid *out);

@@ -465,7 +465,11 @@ it says that it needs the handwriting service and why, and doesn't start.
   and doesn't save the template until it fits.
 - **FR-045**: In the template editor the person adds, removes, moves and resizes widgets,
   changes their weights and settings, and sees the result with the data of a real period.
-  Each of these has a tap target; dragging a widget or its edge does the same by hand. The
+  Adding, removing and a widget's settings have a tap target; dragging a widget onto another's
+  edge moves it, and dragging the gap between two neighbours changes their weights (the divider
+  and both weights show while the finger is down, the page settles when it lifts); the widget's tag
+  has the settings control only for a widget that has options, and there are no weight or move
+  buttons (GlassineOS/ui spec 004 FR-012, FR-015, FR-017). The
   editor only arranges: its view of the period's entries can't be written into, and
   nothing done in it creates, changes or deletes an entry.
 - **FR-046**: There is no relayout while the person writes: while the pen is down, and

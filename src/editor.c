@@ -315,8 +315,10 @@ void editor_flex_grid(const struct grid *g, UiFlexGrid *out)
 	out->n = g->n;
 	out->short_ = g->short_;
 	out->deficit = g->deficit;
+	out->w = g->w, out->h = g->h, out->land = g->land;
 	for (int i = 0; i < g->n; i++)
-		out->p[i] = (UiFlexPlaced){ g->p[i].n, g->p[i].x, g->p[i].y, g->p[i].w, g->p[i].h };
+		out->p[i] = (UiFlexPlaced){ g->p[i].n, g->p[i].x, g->p[i].y, g->p[i].w, g->p[i].h,
+					    g->p[i].min_w, g->p[i].need_w, g->p[i].min_h, g->p[i].need_h };
 }
 
 int editor_drop_at(const struct grid *g, const struct tnode *sel, double x, double y, const struct tnode **target)
@@ -424,10 +426,6 @@ enum ed_result editor_act(struct editor *e, enum ed_op op, int arg, const char *
 		ui_flex_act(&e->a, UI_FLEX_SELECT, 0);
 		e->ov = EO_NONE;
 		return ER_CHANGED;
-	case ED_BEFORE:
-	case ED_AFTER:
-	case ED_LESS:
-	case ED_MORE:
 	case ED_GROW:
 	case ED_LAND:
 	case ED_DROP:

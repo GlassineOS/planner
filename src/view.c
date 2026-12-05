@@ -5589,6 +5589,13 @@ static const char *ed_title(const void *n, void *ud)
 	return w_title(n);
 }
 
+/* a widget's tag has the settings control when the sheet has something to set: every widget does (it takes leftover
+ * space or not; a lower node can turn), so the control is always there */
+static int ed_options(const void *n, void *ud)
+{
+	return 1;
+}
+
 /* the selected widget's edge, handles and tag, the marker of a drop, the empty page and the
  * message that it doesn't fit (planner.css .pl-ed-*): GlassineOS/ui's */
 static void ed_marks(struct ctx *c)
@@ -5597,7 +5604,7 @@ static void ed_marks(struct ctx *c)
 	UiFlexSink s = { ed_sink, c };
 	UiFlexGrid g;
 	editor_flex_grid(&v->g, &g);
-	ui_flex_marks(&c->g, &c->L->fx, &ui_flex_words_default, &v->ed->a, &g, PAD, BAR + PAD, v->W, ed_title, NULL, &s);
+	ui_flex_marks(&c->g, &c->L->fx, &ui_flex_words_default, &v->ed->a, &g, PAD, BAR + PAD, v->W, ed_title, ed_options, NULL, &s);
 }
 
 /* a bottom sheet's frame and head (planner.css .pl-sheet); its top */
@@ -5688,9 +5695,6 @@ static void ed_wset_sheet(struct ctx *c)
 	}
 	tc(c, &kf, "Size", 16, y + 8, 0, 0, L->soft);
 	y += 18;
-	snprintf(b, sizeof b, "%g", n->w > 0 ? n->w : 1);
-	ed_row(c, y, "Weight", "its share of what is left after every minimum", b, 0, ED_LESS, ED_MORE, false);
-	y += 54;
 	ed_row(c, y, "Takes leftover space", NULL, NULL, 1, ED_GROW, ED_GROW, n->grow);
 	y += 62;
 	struct tnode *p = editor_parent(e->t->root, n, NULL);
