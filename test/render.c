@@ -116,6 +116,21 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 	shot(s, voice, &v, "journal.card"), (*cnt)++;
 	v.jr_ask = true;
 	shot(s, voice, &v, "journal.card.confirm"), (*cnt)++;
+	/* typing into an entry (card: Type; spec 001 FR-012): its text as a text field with the caret, the keyboard up */
+	for (int land = 0; land < 2; land++) {
+		JV(.W = land ? 936 : 702, .H = land ? 662 : 896, .land = land);
+		shot(s, voice, &v, "tmp");
+		const struct vfield *f = view_field_of(&v, last);
+		static char text[160];
+		snprintf(text, sizeof text, "a long walk after dinner. the park smelled of rain.");
+		if (f) {
+			snprintf(v.tm_name, sizeof v.tm_name, "%s", f->name);
+			v.tm = 1, v.tm_text = text, v.tm_cur = 24, v.tm_neaten = true;
+			v.vis_h = v.H - 236;
+			v.scroll = view_scroll_to(&v, f);
+		}
+		shot(s, voice, &v, land ? "journal.type.landscape" : "journal.type"), (*cnt)++;
+	}
 	/* the reply note (spec 003 FR-041; boards journal.ask): the board's own page, a day with one entry and then
 	 * the question, free paper below; the answers are made-up entries on other days */
 	{
@@ -187,8 +202,14 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 	v.title = ev->id, v.ov = OV_CARD;
 	shot(s, voice, &v, "journal.event.card"), (*cnt)++;
 	JV();
-	v.jr_for = ev->id, v.jr_to_new = true;
+	view_journal_add_note(&v, s, ev);
 	shot(s, voice, &v, "journal.addnote"), (*cnt)++;
+	/* the note written there: its own heading above it, and none for the open row under it (it was shown twice) */
+	x = jr_add(s, today, ev);
+	jr_write(x, "asked about the x-ray from May. they will post a copy, bring it to the next check.", base + 16 * 3600 + 10 * 60);
+	v.jr_to_new = true;
+	shot(s, voice, &v, "journal.addnote.written"), (*cnt)++;
+	store_delete(s, x->id);
 	/* the event's notes as the boards have them: this day's two (14:55 and 16:10), in the order begun; the
 	 * reply note's sample entry of another day isn't one of them */
 	for (int i = 0; i < s->n; i++)

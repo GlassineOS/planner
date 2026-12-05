@@ -1448,7 +1448,7 @@ static void tap_(double x, double y, bool finger)
 			relayout_later();
 			break;
 		}
-		v->journal = false;
+		view_journal_close(v);
 		choose_period(period_of(h->arg, v->per.kind == (enum pkind)h->arg ? v->per.start : (v->today >= v->per.start && v->today <= period_end(v->per) ? v->today : v->per.start))); break;
 	case A_JR_CTL: v->jr_ctl = true; relayout_later(); break;
 	case A_JR_HIDE: v->jr_ctl = v->jr_list = false; relayout_later(); break;
@@ -1521,8 +1521,7 @@ static void tap_(double x, double y, bool finger)
 		break;
 	case A_EV_NOTE: /* the card's Add note: the event's date, the open row heading a note of it (FR-014) */
 		if ((e = store_get(&P.s, h->id))) {
-			view_journal_open(v, e->per.start);
-			v->jr_for = e->id, v->jr_to_new = true;
+			view_journal_add_note(v, &P.s, e);
 		}
 		relayout_later();
 		break;
@@ -1569,7 +1568,7 @@ static void tap_(double x, double y, bool finger)
 		snprintf(P.q, sizeof P.q, "%s", q + from);
 		view_ask_close(v);
 		P.ask_end_ms = 0;
-		v->journal = false;
+		view_journal_close(v);
 		v->ov = OV_INFO;
 		v->search = true;
 		v->q = P.q;
@@ -2380,6 +2379,8 @@ static const struct wl_pointer_listener pointer_listener = { p_enter, p_leave, p
 /* the pen: its strokes reach the fields through the regions; here only a tap outside them */
 static bool in_field(double x, double y)
 {
+	if (view_under_controls(&P.v, x, y))
+		return false; /* the journal's controls lie over the page: a pen tap there is theirs */
 	y += P.v.scroll;
 	for (int i = 0; i < P.v.nf; i++) {
 		const struct vfield *f = &P.v.f[i];

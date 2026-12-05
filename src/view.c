@@ -2793,7 +2793,7 @@ static void text_fields(struct ctx *c)
 
 static const char *kind_word(enum ekind k)
 {
-	return k == E_EVENT ? "event" : k == E_TODO ? "to-do" : k == E_NOTE ? "note" : k == E_PRIO ? "priority" : "habit";
+	return k == E_EVENT ? "event" : k == E_TODO ? "to-do" : k == E_NOTE ? "note" : k == E_JOURNAL ? "entry" : k == E_PRIO ? "priority" : "habit";
 }
 
 static UiFont btn_font(const struct look *L); /* planner.css .pl-btn (with the editor's buttons) */
@@ -5500,6 +5500,11 @@ uint32_t view_gap_at(const struct view *v, double x, double y)
 	return best;
 }
 
+bool view_under_controls(const struct view *v, double x, double y)
+{
+	return v->journal && v->jr_ctl && v->jr_bot > 0 && (y < v->jr_top || y >= v->jr_bot);
+}
+
 bool view_covered(const struct view *v, const struct vfield *f)
 {
 	if (v->ed)
@@ -5939,8 +5944,22 @@ void view_journal_open(struct view *v, int day)
 	v->whole = false;
 	v->ov = OV_NONE;
 	v->jr_ctl = v->jr_list = v->jr_ask = false;
-	v->jr_for = v->jr_to = 0, v->jr_to_new = false;
+	v->jr_for = v->jr_to = 0, v->jr_for_n = 0, v->jr_to_new = false;
 	v->scroll = 0;
+}
+
+void view_journal_add_note(struct view *v, struct store *s, const struct entry *ev)
+{
+	struct entry *l[128];
+	view_journal_open(v, ev->per.start);
+	v->jr_for = ev->id, v->jr_to_new = true;
+	v->jr_for_n = jr_notes(s, ev, l, 128);
+}
+
+void view_journal_close(struct view *v)
+{
+	v->journal = false;
+	v->scroll = 0; /* the other views' bar lies in the page: left scrolled, it would be off the screen */
 }
 
 bool view_journal_pen(struct view *v)

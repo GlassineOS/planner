@@ -336,6 +336,11 @@ static void journal_page(struct ctx *c)
 		lk_rule(c->cr, 14, y + 8, g.tx + g.tw - 14, 1, L->soft, 0);
 	double ny = n > 0 ? y + 22 : y;
 	struct entry *fev = v->jr_for ? store_get(s, v->jr_for) : NULL;
+	if (fev) { /* the note asked for is made once the event has more notes than it had: its own heading stands above it */
+		struct entry *l[128];
+		if (jr_notes(s, fev, l, 128) > v->jr_for_n)
+			fev = NULL;
+	}
 	if (fev && fev->per.start == day) { /* the next entry written is a note of this event (FR-014) */
 		char hd[160];
 		snprintf(hd, sizeof hd, "%s", fev->f.value ? fev->f.value : "");
@@ -433,6 +438,7 @@ static void jr_list(struct ctx *c)
 	int rows = n < (int)(avail / 52) ? n : (int)(avail / 52);
 	double h = 48 + rows * 52 + 4, y = bot - h;
 	pop_frame(c, x, y, w, h);
+	v->jr_bot = y;
 	tc(c, &L->tag, "The day’s entries", x + 16, y + 24, 0, w - 80, L->soft);
 	icon(c, JIC_CLOSE, x + w - 6 - 24, y + 24, 20, L->ink);
 	hitf(c, x + w - 54, y, 54, 48, A_JR_LIST, 0);
@@ -872,10 +878,19 @@ static void journal_run(struct ctx *c)
 			c->fixed = false;
 			hits_front(v, mark);
 		}
+		if (v->tm) { /* text mode: the bar above the keyboard (Done, Neaten, Autograph) is first in line */
+			int m3 = v->nh;
+			c->fixed = true;
+			tbar(c);
+			c->fixed = false;
+			hits_front(v, m3);
+		}
 		/* the controls over the page: fixed to the screen, first in line for taps */
 		c->fixed = true;
 		int m2 = v->nh;
+		v->jr_top = v->jr_bot = 0;
 		if (v->jr_ctl) {
+			v->jr_top = V_BAR, v->jr_bot = v->H - JR_TOOLS_H;
 			if (v->jr_list)
 				jr_list(c);
 			jr_tools(c);
@@ -890,6 +905,8 @@ static void journal_run(struct ctx *c)
 	cairo_save(cr);
 	cairo_translate(cr, 0, -v->scroll);
 	journal_page(c);
+	if (v->tm) /* the field being typed in, as an ordinary text field with its caret, over its rows (the other views' text_fields) */
+		text_fields(c);
 	if (v->ov == OV_ENTRY)
 		jr_card(c);
 	if (v->ov == OV_ASK)

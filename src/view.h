@@ -276,8 +276,12 @@ struct view {
 	bool journal, jr_ctl, jr_events, jr_list, jr_ask;
 	uint32_t jr_entry;
 	uint32_t jr_for;              /* "Add note": the next entry written is a note of this event */
+	int jr_for_n;                 /* the event's notes when Add note was pressed: once there are more, the note is made
+	                               * (it has its own heading) and the open row below it is a plain entry again */
 	uint32_t jr_to;               /* the entry the page scrolls to when next laid out */
 	bool jr_to_new;               /* the page scrolls to its open row when next laid out */
+	double jr_top, jr_bot;        /* while the controls are shown: the page's free part lies between these screen
+	                               * heights (below the bar, above the tools or the day's list); jr_bot 0: none */
 	int jr_move;                  /* the settings' place card: 0 none, 1 the journal would move to this device, 2 + i to calendar i */
 	int del_notes, del_sc;        /* the delete card asks about this many notes (FR-019); del_sc: the scope it waits for, -1 none */
 	struct jrow jr[V_JROWS];
@@ -437,6 +441,12 @@ bool view_margin_line(double dx, double dy);
 void view_margin_span(const struct vfield *f, double y0, double y1, int *start, int *end);
 /* under an overlay: the field takes no strokes */
 bool view_covered(const struct view *v, const struct vfield *f);
+/* the journal's controls lie over screen point (x, y): the page there takes no stroke and no tap of its own */
+bool view_under_controls(const struct view *v, double x, double y);
+/* the event's card's Add note (FR-014): the journal page of the event's date, its open row heading a note of it */
+void view_journal_add_note(struct view *v, struct store *s, const struct entry *ev);
+/* the journal view left for another view: the page's own scroll goes with it */
+void view_journal_close(struct view *v);
 /* the event page's Remind choices, in minutes before its start (-1: none) */
 extern const int VIEW_REMIND_MIN[5];
 /* the made-up sample title i (spec 002 FR-016; any i) */
