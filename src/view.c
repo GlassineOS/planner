@@ -6414,7 +6414,12 @@ void view_row_prepare(struct store *s, const struct look *L, UiGc *g)
 		return;
 	view_ink_cache(false); /* a long-lived host: no masks kept */
 	struct ctx c = { .v = v, .s = s, .L = L, .cr = g->cr, .g = *g, .paint = 1 };
-	outside_layout(&c);
+	oc.c = &c; /* Home draws rows of any entry: all of them, once (the caches keep what is measured) */
+	cairo_get_matrix(c.cr, &oc.m);
+	oc.tf = typed_font(L, TYPED_PX);
+	for (int i = 0; i < s->n + s->nph; i++)
+		outside_need(i < s->n ? s->e[i] : s->ph[i - s->n]);
+	oc.c = NULL;
 	free(v);
 }
 
