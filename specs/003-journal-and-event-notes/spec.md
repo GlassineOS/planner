@@ -325,12 +325,36 @@ nothing is kept; it is changed only in the day view.
   lines or its time) opens its card beside it, the way a tap on an event's title opens the
   event's card (001): under the entry's last line, or above its first line where there is no
   room below. The card says when the entry was begun and its date (for a note, also the
-  event's title) and holds the entry's actions: "Delete entry", which asks first in the
-  card itself (Keep, Delete entry); "Type", which opens text mode for the entry (001
-  FR-012); and "Ask" (FR-040). An action is shown only when it can be done: an entry with no
+  event's title), each as a button the card marks as touchable (FR-039a; a note's date is
+  its event's day and is no button), and holds the entry's actions: "Delete entry", which
+  asks first in the card itself (Keep, Delete entry); "Type", which opens text mode for the
+  entry (001 FR-012); and "Ask" (FR-040). An action is shown only when it can be done: an entry with no
   reading (only a drawing, or nothing the recognizer could read) has no "Ask". A tap outside
   the card, the pen put down, or turning the page closes it, in one refresh of its area;
   the ink has not moved. A tap on a note's heading still opens the event's card (FR-018).
+- **FR-039a**: **Changing an entry's time and date.** Times and dates are never written
+  (001 FR-018), so the entry card's time and date open the widgets the planner already uses
+  for events, in their look, at touch size and for finger or pen:
+  - the time opens a picker beside the card with the hour and the minute each between − and
+    +: the hour moves by 1 and the minute by 5, round the clock. The picker shows the time it
+    would set, and has "Cancel" and "Set". Set moves the entry; Cancel, a tap outside it, the
+    pen put down or turning the page closes it and leaves the entry as it was;
+  - the date opens the month of the date picker of 001 FR-018 beside the card: the entry's
+    day ringed, the arrows stepping the month, a tap on a day moves the entry to it at once.
+    Cancel, a tap outside, the pen put down or turning the page leaves it as it was;
+  - an entry moved within its day takes its place among the day's entries by its new time,
+    and an entry moved to another day shows on that day's page, by its time, and no longer
+    on this one; two entries at the same minute keep the order they had, the moved one
+    last. The page stays on the day it was on. The move changes only when the entry was
+    begun and, with the date, the day it belongs to: its ink, its reading and its
+    place in the entry's own lines are untouched, and nothing moves while the person
+    writes (FR-007). Its search entry follows with the next batch (FR-047);
+  - an event note's time is changed the same way, among its date's entries; its date is its
+    event's day and is changed only by moving the event (FR-019);
+  - the picker and the move are no animation: the picker appears in one refresh of its area,
+    each tap on − or + changes only the time in it, and the move redraws only the entries
+    between the entry's old and new place (or, on another day, the place it leaves), in
+    one refresh.
 - **FR-040**: **Ask.** "Ask" on an entry's card is the one deliberate way to make the paper
   answer; nothing the person writes starts it, however it reads: a written question mark
   doesn't, because ordinary question marks would set it off. A side button of the pen may
@@ -412,6 +436,10 @@ Host level:
 - a recorded pen input for a journal field gives a stored reading; the stored object is a
   calendar journal object with a date, no slot, the reading as its text and the ink beside it;
   an app that knows nothing of ink reads the text;
+- changing an entry's time to another time of its day reorders the day's entries by time
+  and leaves its ink and reading byte for byte; changing its date moves it to that date's
+  list, by its time, and away from the old one; a cancelled picker changes nothing; an event
+  note's time can be changed and its date cannot;
 - several entries on one date keep their order of beginning; a pen-down after the last
   entry begins a new one; an empty entry is not stored; deleting one leaves the others
   byte for byte;
@@ -543,8 +571,8 @@ portrait and landscape, and the pause before the controls hide; they're judged o
 Needed in GlassineOS/ui `designs/planner` before implementation: the journal page with and
 without controls, in portrait and landscape; a date with three entries and an event note
 with its heading; the day's events in the margin; the event card with its notes and "Add
-note"; the delete card with the notes choice; the week and month marks; an entry's card and
-its delete confirmation; the reply note with results, with one result, with More, empty and
+note"; the delete card with the notes choice; the week and month marks; an entry's card with its time and date as buttons, the time picker, the date picker and the entry
+after a move, and its delete confirmation; the reply note with results, with one result, with More, empty and
 with the service missing; the "Journal" section of
 the planner's settings with the place choice (on this device, accounts offered or refused
 with the reason) and its interval sheet; the journal page with a slot note above the entries.
