@@ -23,13 +23,17 @@ static void place(const struct region_env *e, const struct vfield *f, double *r,
 {
 	const struct view *v = e->v;
 	double x = f->x, y = f->y - v->scroll, w = f->w, h = f->h;
-	if (e->covered && e->covered(f))
+	/* the journal's shown controls lie over the page: what is under them takes no stroke */
+	bool jc = v->journal && v->jr_ctl && v->jr_bot > 0;
+	if ((e->covered && e->covered(f)) || (jc && (y + h <= v->jr_top || y >= v->jr_bot)))
 		x = y = w = h = 0;
 	r[0] = x, r[1] = y, r[2] = w, r[3] = h;
 	c[0] = c[1] = c[2] = c[3] = 0;
-	if ((v->scroll > 0 || v->vis_h > 0) && w > 0 && h > 0) {
-		double bot = v->vis_h > 0 ? v->vis_h - 46 : e->H;
-		double cy0 = fmax(y, 0), cy1 = fmin(y + h, bot);
+	if ((v->scroll > 0 || v->vis_h > 0 || jc) && w > 0 && h > 0) {
+		double bot = v->vis_h > 0 ? v->vis_h - 46 : e->H, top = 0;
+		if (jc)
+			top = v->jr_top, bot = fmin(bot, v->jr_bot);
+		double cy0 = fmax(y, top), cy1 = fmin(y + h, bot);
 		c[0] = (int)x, c[1] = (int)cy0, c[2] = (int)w, c[3] = cy1 > cy0 ? (int)(cy1 - cy0) : 1;
 	}
 }

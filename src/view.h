@@ -274,6 +274,8 @@ struct view {
 	uint32_t jr_for;              /* "Add note": the next entry written is a note of this event */
 	uint32_t jr_to;               /* the entry the page scrolls to when next laid out */
 	bool jr_to_new;               /* the page scrolls to its open row when next laid out */
+	double jr_top, jr_bot;        /* while the controls are shown: the page's free part lies between these screen
+	                               * heights (below the bar, above the tools or the day's list); jr_bot 0: none */
 	int jr_move;                  /* the settings' place card: 0 none, 1 the journal would move to this device, 2 + i to calendar i */
 	int del_notes, del_sc;        /* the delete card asks about this many notes (FR-019); del_sc: the scope it waits for, -1 none */
 	struct jrow jr[V_JROWS];
@@ -433,6 +435,10 @@ bool view_margin_line(double dx, double dy);
 void view_margin_span(const struct vfield *f, double y0, double y1, int *start, int *end);
 /* under an overlay: the field takes no strokes */
 bool view_covered(const struct view *v, const struct vfield *f);
+/* the journal's controls lie over screen point (x, y): the page there takes no stroke and no tap of its own */
+bool view_under_controls(const struct view *v, double x, double y);
+/* the journal view left for another view: the page's own scroll goes with it */
+void view_journal_close(struct view *v);
 /* the event page's Remind choices, in minutes before its start (-1: none) */
 extern const int VIEW_REMIND_MIN[5];
 /* the made-up sample title i (spec 002 FR-016; any i) */

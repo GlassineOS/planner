@@ -5455,6 +5455,11 @@ uint32_t view_gap_at(const struct view *v, double x, double y)
 	return best;
 }
 
+bool view_under_controls(const struct view *v, double x, double y)
+{
+	return v->journal && v->jr_ctl && v->jr_bot > 0 && (y < v->jr_top || y >= v->jr_bot);
+}
+
 bool view_covered(const struct view *v, const struct vfield *f)
 {
 	if (v->ed)
@@ -5896,6 +5901,12 @@ void view_journal_open(struct view *v, int day)
 	v->jr_ctl = v->jr_list = v->jr_ask = false;
 	v->jr_for = v->jr_to = 0, v->jr_to_new = false;
 	v->scroll = 0;
+}
+
+void view_journal_close(struct view *v)
+{
+	v->journal = false;
+	v->scroll = 0; /* the other views' bar lies in the page: left scrolled, it would be off the screen */
 }
 
 bool view_journal_pen(struct view *v)

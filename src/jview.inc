@@ -433,6 +433,7 @@ static void jr_list(struct ctx *c)
 	int rows = n < (int)(avail / 52) ? n : (int)(avail / 52);
 	double h = 48 + rows * 52 + 4, y = bot - h;
 	pop_frame(c, x, y, w, h);
+	v->jr_bot = y;
 	tc(c, &L->tag, "The day’s entries", x + 16, y + 24, 0, w - 80, L->soft);
 	icon(c, JIC_CLOSE, x + w - 6 - 24, y + 24, 20, L->ink);
 	hitf(c, x + w - 54, y, 54, 48, A_JR_LIST, 0);
@@ -875,7 +876,9 @@ static void journal_run(struct ctx *c)
 		/* the controls over the page: fixed to the screen, first in line for taps */
 		c->fixed = true;
 		int m2 = v->nh;
+		v->jr_top = v->jr_bot = 0;
 		if (v->jr_ctl) {
+			v->jr_top = V_BAR, v->jr_bot = v->H - JR_TOOLS_H;
 			if (v->jr_list)
 				jr_list(c);
 			jr_tools(c);

@@ -276,6 +276,66 @@ static void test_handback(void)
 	CHECK_INT(n, 1);
 }
 
+/* the journal's shown controls lie over the page: a field's region takes no stroke where the bar, the tools
+ * or the day's list are (the pen on a tab or a button is a tap, never ink), and has the whole field back when they go */
+static void test_journal_controls(void)
+{
+	struct t t = { 0 };
+	store_init(&t.s, NULL);
+	look_init(&t.L, "white");
+	int day = day_today();
+	cairo_surface_t *ms = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
+	t.cr = cairo_create(ms);
+	for (int i = 0; i < 2; i++) {
+		struct fmake mk = { E_JOURNAL, { P_DAY, day }, "", 0 };
+		uint32_t id = 0;
+		struct pl_point pt[2] = { { 4, 20, 0.5f, 0 }, { 50, 22, 0.5f, 8 } };
+		struct entry *x = field_stroke(&t.s, &id, 0, &mk, 1, pt, 2);
+		if (x)
+			x->age = 1000000 + i;
+	}
+	t.v = (struct view){ .per = period_of(P_DAY, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
+	view_journal_open(&t.v, day);
+	relayout(&t);
+	CHECK(t.v.nf >= 3);
+	CHECK(!view_under_controls(&t.v, 5, 20) && !view_under_controls(&t.v, 5, 870));
+	/* the page's first row lies under the bar, the open row at the foot under the tools */
+	t.v.jr_ctl = true;
+	relayout(&t);
+	CHECK(t.v.jr_bot == 884 - 72 && t.v.jr_top > 0);
+	CHECK(view_under_controls(&t.v, 5, 20) && view_under_controls(&t.v, 5, 870) && !view_under_controls(&t.v, 5, 400));
+	for (struct region *x = t.list; x; x = x->next) {
+		struct fake *k = (struct fake *)x->r;
+		if (!x->live || k->w == 0)
+			continue;
+		CHECK(k->cw > 0 && k->cy >= t.v.jr_top && k->cy + k->ch <= t.v.jr_bot);
+	}
+	/* the day's list is over the page too: what lies under it goes */
+	t.v.jr_list = true;
+	relayout(&t);
+	CHECK(t.v.jr_bot < 884 - 72);
+	for (struct region *x = t.list; x; x = x->next) {
+		struct fake *k = (struct fake *)x->r;
+		if (x->live && k->w != 0)
+			CHECK(k->cy + k->ch <= t.v.jr_bot);
+	}
+	/* hidden again: every region has its field's whole rectangle, no clip */
+	t.v.jr_ctl = t.v.jr_list = false;
+	relayout(&t);
+	CHECK_INT(mismatches(t.list, &t.v, t.v.H), 0);
+	CHECK(!view_under_controls(&t.v, 5, 20));
+	/* leaving the journal takes its scroll along (the bar of the other views is in the page) */
+	t.v.scroll = 300;
+	view_journal_close(&t.v);
+	CHECK(!t.v.journal && t.v.scroll == 0);
+	struct region_env env = { &t.v, &t.s, t.v.H, false, covered };
+	t.v.nf = 0;
+	regions_sync(&t.list, &env, &OPS);
+	cairo_destroy(t.cr);
+	cairo_surface_destroy(ms);
+	store_free(&t.s);
+}
+
 int main(void)
 {
 	setenv("GLASSINE_PLANNER_TODAY", SAMPLE_TODAY, 1);
@@ -456,5 +516,6 @@ int main(void)
 	cairo_surface_destroy(ms);
 	store_free(&t.s);
 	test_handback();
+	test_journal_controls();
 	return t_done("regions");
 }
