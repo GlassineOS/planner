@@ -556,7 +556,7 @@ static void outside_layout(struct ctx *c)
 			if (!f || !f->nout || !f->value || !outside_only(f))
 				continue;
 			unsigned long long sig = outside_sig(f, &tf, cm.xx);
-			if (f->ol_sig == sig && f->ol_gen == f->gen) {
+			if (!pl_caches_off && f->ol_sig == sig && f->ol_gen == f->gen) {
 				pl_tr_out_kept++;
 				continue; /* measured for this already, and nothing moved the words since */
 			}

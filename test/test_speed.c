@@ -91,11 +91,240 @@ static void test_outside_cache(void)
 	store_free(&s);
 }
 
+
+/* ---- the store's lookups: with the caches and without, the same answers, after every kind of change ---- */
+
+#define DAYS 100
+
+static unsigned long long mix(unsigned long long h, unsigned long long v)
+{
+	return (h ^ v) * 1099511628211ULL;
+}
+
+static unsigned long long mixs(unsigned long long h, const char *t)
+{
+	for (; t && *t; t++)
+		h = mix(h, (unsigned char)*t);
+	return mix(h, 0xff);
+}
+
+/* everything the views ask the store for over a stretch of days and periods, as one number (no ids: a phantom's
+ * id depends on when it was made); *n: how many entries it came to */
+static unsigned long long digest(struct store *s, int day0, int *n)
+{
+	unsigned long long h = 1469598103934665603ULL;
+	struct entry *e[256];
+	int total = 0;
+	for (int d = day0; d < day0 + DAYS; d++) {
+		int k = store_events(s, d, e, 256);
+		total += k;
+		h = mix(h, k);
+		for (int i = 0; i < k; i++) {
+			h = mix(h, e[i]->series ? 1 : 2), h = mix(h, e[i]->has_rid ? (unsigned long long)e[i]->rid : 0);
+			h = mix(h, e[i]->per.start), h = mix(h, e[i]->start), h = mix(h, e[i]->end), h = mix(h, e[i]->allday);
+			h = mixs(h, e[i]->f.value), h = mixs(h, e[i]->uid);
+		}
+	}
+	for (int kind = P_DAY; kind <= P_MONTH; kind++)
+		for (int d = day0; d < day0 + DAYS; d += kind == P_DAY ? 1 : kind == P_WEEK ? 7 : 30)
+			for (enum ekind ek = E_TODO; ek <= E_PRIO; ek++) {
+				int k = store_list(s, ek, period_of((enum pkind)kind, d), NULL, e, 256);
+				total += k;
+				h = mix(h, k);
+				for (int i = 0; i < k; i++)
+					h = mixs(h, e[i]->f.value), h = mix(h, e[i]->done), h = mix(h, e[i]->per.start);
+			}
+	*n = total;
+	return h;
+}
+
+/* the answers with the caches, and again without them */
+static bool same_both_ways(struct store *s, int day0, const char *what, int *n)
+{
+	int n1, n2;
+	pl_caches_off = false;
+	unsigned long long a = digest(s, day0, &n1);
+	unsigned long long a2 = digest(s, day0, &n2); /* (asked again: from the caches) */
+	pl_caches_off = true;
+	unsigned long long b = digest(s, day0, &n2);
+	pl_caches_off = false;
+	if (a != b || a != a2)
+		fprintf(stderr, "  differs after: %s\n", what);
+	if (n)
+		*n = n1;
+	return a == b && a == a2;
+}
+
+/* the idx'th series of kind k with an occurrence shown in the stretch (events: on a day; to-dos: on its day) */
+static struct entry *series_shown(struct store *s, enum ekind k, int day0, int idx)
+{
+	struct entry *e[256];
+	uint32_t seen[64];
+	int ns = 0;
+	for (int d = day0; d < day0 + DAYS; d++) {
+		int n = k == E_EVENT ? store_events(s, d, e, 256) : store_list(s, k, period_of(P_DAY, d), NULL, e, 256);
+		for (int i = 0; i < n; i++) {
+			bool dup = false;
+			for (int j = 0; j < ns; j++)
+				dup |= seen[j] == e[i]->series;
+			if (e[i]->series && !dup && ns < 64) {
+				if (ns++ == idx)
+					return store_get(s, e[i]->series);
+				seen[ns - 1] = e[i]->series;
+			}
+		}
+	}
+	return NULL;
+}
+
+static void test_lookups(void)
+{
+	struct store s;
+	store_init(&s, NULL);
+	int made = synth_fill(&s, 1500, 3);
+	CHECK(made == 1500 && s.n > 1500); /* (and exceptions) */
+	int today = day_today(), day0 = today - 40, n = 0;
+
+	CHECK(same_both_ways(&s, day0, "the store as it was read", &n));
+	CHECK(n > 500); /* (it is not empty both ways) */
+	int exc = 0;
+	for (int i = 0; i < s.n; i++)
+		exc += s.e[i]->has_rid;
+	CHECK(exc > 5);
+
+	/* an edit: Repeat chosen on the page of a series, and a series dragged to another day */
+	struct entry *x = series_shown(&s, E_EVENT, day0, 2);
+	CHECK(x != NULL);
+	x->repeat = REP_DAILY;
+	CHECK(same_both_ways(&s, day0, "a series' Repeat changed", NULL));
+	struct entry *y = series_shown(&s, E_EVENT, day0, 5);
+	for (int i = 6; y && y->allday; i++)
+		y = series_shown(&s, E_EVENT, day0, i);
+	CHECK(y != NULL);
+	y->per.start += 3;
+	CHECK(same_both_ways(&s, day0, "a series moved by three days", NULL));
+
+	/* one occurrence deleted (an EXDATE), one series deleted */
+	struct entry *e[64];
+	int found = 0;
+	for (int d = today - 30; d < today + 60 && !found; d++) {
+		int k = store_events(&s, d, e, 64);
+		for (int i = 0; i < k && !found; i++)
+			if (e[i]->series) {
+				store_scope_delete(&s, e[i]->id, SCOPE_THIS);
+				found = 1;
+			}
+	}
+	CHECK(found);
+	CHECK(same_both_ways(&s, day0, "an occurrence deleted", NULL));
+	struct entry *z = series_shown(&s, E_EVENT, day0, 7);
+	CHECK(z != NULL);
+	store_delete(&s, z->id);
+	CHECK(same_both_ways(&s, day0, "a series deleted", NULL));
+
+	/* a series changed by another app and taken in (a sync from the store) */
+	struct entry *w = series_shown(&s, E_EVENT, day0, 9);
+	CHECK(w != NULL);
+	char uid[PL_UID];
+	char *text = store_item_ics(&s, w->uid, w->item);
+	CHECK(text != NULL);
+	char *at = text ? strstr(text, "RRULE:FREQ=") : NULL;
+	CHECK(at != NULL);
+	if (at) { /* its rule is another one: the object as another app wrote it back, in its own place in the store */
+		char *eol = strchr(at, '\n');
+		char *nt = malloc(strlen(text) + 64);
+		memcpy(nt, text, at - text);
+		strcpy(nt + (at - text), "RRULE:FREQ=DAILY;COUNT=6\r\n");
+		strcat(nt, eol + 1);
+		CHECK(store_take_item(&s, "/c/", "/c/w.ics", nt, uid, sizeof uid));
+		free(nt);
+	}
+	free(text);
+	CHECK(same_both_ways(&s, day0, "a series taken in from the store with another rule", NULL));
+
+	/* another time zone for the device */
+	setenv("GLASSINE_PLANNER_TZ", "EST5EDT,M3.2.0,M11.1.0", 1);
+	store_tz_check(&s);
+	CHECK(same_both_ways(&s, day0, "the device's zone changed", NULL));
+	setenv("GLASSINE_PLANNER_TZ", "UTC0", 1);
+	store_tz_check(&s);
+	CHECK(same_both_ways(&s, day0, "the device's zone changed back", NULL));
+
+	/* to-dos: one done in a series (an exception), one repeat changed */
+	struct entry *td = series_shown(&s, E_TODO, day0, 1);
+	CHECK(td != NULL);
+	if (td) {
+		free(td->rule);
+		td->rule = strdup("FREQ=DAILY;COUNT=9");
+	}
+	CHECK(same_both_ways(&s, day0, "a to-do series' rule changed", NULL));
+
+	/* the day changes: the views' layout of another day on the same store */
+	CHECK(same_both_ways(&s, day0 + 45, "another stretch of days", NULL));
+	store_free(&s);
+}
+
+/* ---- a layout of a store of thousands of entries stays inside a bound of CPU time ----
+ * The bounds are generous (a slow CI machine, a different libc): a layout takes about a tenth of them, and took
+ * more than twice the warm bound when every outside field was measured again on every layout */
+#define WARM_MS 100.0
+#define COLD_MS 3000.0
+
+static double cpu_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+	return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+static void test_perf(void)
+{
+	struct store s;
+	store_init(&s, NULL);
+	synth_fill(&s, 4500, 7);
+	CHECK(s.n > 4500);
+	struct look L;
+	look_init(&L, "white");
+	int today = day_today();
+	struct view v = { .per = period_of(P_DAY, today), .today = today, .W = 702, .H = 884, .hidden_kind = -1 };
+
+	double t0 = cpu_ms();
+	lay_at(&s, &v, &L, 2);
+	double cold = cpu_ms() - t0;
+	CHECK(pl_tr_out_n > 1000); /* (a store of other apps' entries: the first layout measures them) */
+	fprintf(stderr, "  cold layout: %.1f ms of CPU (bound %.0f)\n", cold, COLD_MS);
+	CHECK(cold < COLD_MS);
+
+	static const struct { const char *name; enum pkind k; } VIEW[] = { { "day", P_DAY }, { "week", P_WEEK }, { "month", P_MONTH } };
+	for (int i = 0; i < 3; i++) {
+		v.per = period_of(VIEW[i].k, today);
+		double best = 1e9;
+		for (int r = 0; r < 5; r++) {
+			t0 = cpu_ms();
+			lay_at(&s, &v, &L, 2);
+			double d = cpu_ms() - t0;
+			best = d < best ? d : best;
+		}
+		CHECK_INT(pl_tr_out_n, 0); /* nothing measured again */
+		fprintf(stderr, "  %s layout: %.1f ms of CPU (bound %.0f)\n", VIEW[i].name, best, WARM_MS);
+		if (best >= WARM_MS)
+			fprintf(stderr, "  too slow: %s layout %.1f ms\n", VIEW[i].name, best);
+		CHECK(best < WARM_MS);
+	}
+	/* the day moves on (a tap on next): the same store, no more measuring */
+	v.per = period_step(period_of(P_DAY, today), 1);
+	lay_at(&s, &v, &L, 2);
+	CHECK_INT(pl_tr_out_n, 0);
+	store_free(&s);
+}
+
 int main(void)
 {
 	setenv("GLASSINE_PLANNER_TODAY", SAMPLE_TODAY, 1);
 	setenv("GLASSINE_PLANNER_TZ", "UTC0", 1);
 	setenv("GLASSINE_PLANNER_NOW", "860", 1);
 	test_outside_cache();
+	test_lookups();
+	test_perf();
 	return t_done("speed");
 }

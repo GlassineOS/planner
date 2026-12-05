@@ -255,6 +255,7 @@ struct pl_orig {
 	bool kept;  /* in pim.orig.<jid>, beside the journal */
 };
 
+struct occ_memo;
 struct store {
 	struct entry **e;
 	int n, cap;
@@ -293,6 +294,14 @@ struct store {
 	 * found by store_get, never written; one the views changed becomes an exception */
 	struct entry **ph;
 	int nph, cph;
+	/* a hash of the phantoms by (series id, key), so an occurrence is found without a walk of them all
+	 * (phx_ok: it has every one of ph) */
+	struct entry **phx;
+	int cphx;
+	bool phx_ok;
+	/* the occurrence keys store_occurrences made, by the series and the range asked (a direct-mapped memo,
+	 * each valid for the series as its sig says): a views' layout asks for the same ones again and again */
+	struct occ_memo *occ;
 	/* the store's calendars (none without it), the default for events, to-dos and journal
 	 * entries (pim 001 FR-011), and the calendars the person hid here (settings.conf) */
 	struct pl_cal *cals;
@@ -330,6 +339,10 @@ struct store {
 };
 
 void store_init(struct store *s, const char *dir);
+
+/* tests: the layout's caches off (the occurrence memo, the exception and phantom hashes, the outside words
+ * kept), so every answer is computed from the entries as it was before them; a test compares both */
+extern bool pl_caches_off;
 
 /* ---- the person's store (pim client) ---- */
 /* calendar object item ("": one not made yet) of uid: its entries (a series with its

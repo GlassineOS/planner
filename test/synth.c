@@ -38,7 +38,7 @@ static const char *WORDS[] = { "call", "plumber", "dentist", "yoga", "market", "
 			       "garden", "flight", "review", "book club", "school", "swim", "tax", "parcel", "repair", "choir" };
 #define NW (int)(sizeof WORDS / sizeof *WORDS)
 
-static const char *RULES[] = { "FREQ=DAILY;COUNT=40", "FREQ=WEEKLY;BYDAY=MO", "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH",
+static const char *RULES[] = { "FREQ=DAILY;COUNT=40", "FREQ=WEEKLY", "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH",
 			       "FREQ=MONTHLY;BYDAY=2TU", "FREQ=MONTHLY", "FREQ=YEARLY", "FREQ=WEEKLY;BYDAY=MO,WE,FR" };
 
 int synth_fill(struct store *s, int n, unsigned seed)
@@ -61,9 +61,24 @@ int synth_fill(struct store *s, int n, unsigned seed)
 				add(&b, "DTSTART;TZID=Europe/Berlin:%04d%02d%02dT%02d0000\r\nDTEND;TZID=Europe/Berlin:%04d%02d%02dT%02d3000\r\n", y, m, d, h, y, m, d, h);
 			else
 				add(&b, "DTSTART:%04d%02d%02dT%02d0000\r\nDTEND:%04d%02d%02dT%02d3000\r\n", y, m, d, h, y, m, d, h);
-			if (rnd(&seed) % 10 == 0)
-				add(&b, "RRULE:%s\r\n", RULES[rnd(&seed) % (sizeof RULES / sizeof *RULES)]);
+			int rep = -1;
+			if (rnd(&seed) % 10 == 0) {
+				rep = (int)(rnd(&seed) % (sizeof RULES / sizeof *RULES));
+				add(&b, "RRULE:%s\r\n", RULES[rep]);
+				if (rep == 1 && !allday && !zoned) { /* a week's repeat with one date left out and one changed */
+					int y2, m2, d2;
+					day_to_ymd(day + 14, &y2, &m2, &d2);
+					add(&b, "EXDATE:%04d%02d%02dT%02d0000\r\n", y2, m2, d2, h);
+				}
+			}
 			add(&b, "DESCRIPTION:Notes about %s and %s.\r\nEND:VEVENT\r\n", w1, w2);
+			if (rep == 1 && !allday && !zoned) {
+				int y2, m2, d2;
+				day_to_ymd(day + 7, &y2, &m2, &d2);
+				add(&b, "BEGIN:VEVENT\r\nUID:syn-%d@example.org\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:%s moved %d\r\n"
+					"RECURRENCE-ID:%04d%02d%02dT%02d0000\r\nDTSTART:%04d%02d%02dT%02d0000\r\nDTEND:%04d%02d%02dT%02d3000\r\nEND:VEVENT\r\n",
+				    i, w2, i, y2, m2, d2, h, y2, m2, d2, h + 1, y2, m2, d2, h + 1);
+			}
 		} else if (kind < 85) { /* to-dos */
 			add(&b, "BEGIN:VTODO\r\nUID:syn-%d@example.org\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:%s %s %d\r\n"
 				"DTSTART;VALUE=DATE:%04d%02d%02d\r\nDUE;VALUE=DATE:%04d%02d%02d\r\n",
