@@ -66,7 +66,7 @@ enum act {
 	A_SETTINGS, A_SET_NEATEN, A_SET_STRENGTH, A_SET_AUTOGRAPH, /* the settings sheet */
 	A_SET_CAL, A_SET_ACCOUNTS, /* its calendars (spec 002 FR-004): a Show switch (arg the calendar), Settings' accounts page */
 	A_SET_PAGE,    /* the settings' pager: arg -1 or +1 (FR-004) */
-	A_SET_SHEET,   /* a sheet of the settings: arg 1 Outside entries, 2 New entries go to */
+	A_SET_SHEET,   /* a sheet of the settings: arg 1 Outside entries, 2 New entries go to, 3 where the journal is kept, 4 how often it syncs, 5 the search index */
 	A_SET_FACE,    /* how outside words are shown: arg OUT_* (spec 002 FR-016) */
 	A_SET_DEFAULT, /* where new entries go: arg the calendar, id the kind (0 events, 1 to-dos, 2 notes; FR-002) */
 	A_TM_NEATEN, A_TM_AUTOGRAPH, A_TM_DONE,                   /* the bar above the keyboard */
@@ -106,6 +106,8 @@ enum act {
 	 * index interval, 2 the reply note's timeout), the place chosen (arg the calendar, -1 On this device) and the
 	 * card that confirms moving the entries (arg 1 Move, 0 Keep them where they are) */
 	A_JR_SET, A_JR_PLACE, A_JR_PLACE_GO,
+	/* a choice of the journal's interval sheets (arg 0 the sync interval, 1 the index interval; id: the value) */
+	A_JR_PICK,
 	/* the reply note (FR-041 to FR-046): Ask on the card (id: the entry); a result (id: the entry it opens); More; "Search the
 	 * words" (the planner's own search, FR-048); a tap anywhere else (it goes, and does nothing else) */
 	A_ASK_RES, A_ASK_MORE, A_ASK_WORDS, A_ASK_OUT,
@@ -250,6 +252,7 @@ struct view {
 	/* OV_SETTINGS: its sheet (0 the settings, 1 Outside entries, 2 New entries go to), its page
 	 * and how many the layout made (FR-004), and the sample's title (FR-016: one per showing) */
 	int set_sheet, set_page, set_pages, sample;
+	int idx_foot;       /* the date of the newest entry the search service has been handed (0: none), for the index sheet */
 	enum overlay back;  /* OV_TITLE, OV_MOVE: where Close goes back to */
 	uint32_t move;      /* OV_MOVE: the entry being moved */
 	int move_at;        /* OV_MOVE: a day of the month (the year, for a month's entry) shown */

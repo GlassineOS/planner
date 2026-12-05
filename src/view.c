@@ -3041,6 +3041,45 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 		}
 		return n;
 	}
+	if (v->set_sheet == 4 || v->set_sheet == 5) { /* spec 003 FR-027 / FR-047: the journal's intervals (boards journal.settings set-sync, set-index) */
+		const bool sync = v->set_sheet == 4;
+		static char kept[140], newest[24];
+		static const int SYNC_ORDER[3] = { 1, 0, 2 }; /* every hour, once a day, only when I ask */
+		static const char *const SYNC_SUB[3] = { "the default", "", "a Sync now row appears here" }; /* by value: 0 daily */
+		static const char *const IDX_SUB[4] = { "the default · when the device is idle or charging", "as soon as it is", "", "" };
+		const struct pl_cal *jc = store_cal(s, jr_cal(s));
+		for (int o = 0; o < (sync ? 3 : 4); o++) {
+			int val = sync ? SYNC_ORDER[o] : o;
+			if (!(x = ROW()))
+				break;
+			if (o == 0) {
+				if (sync) {
+					snprintf(kept, sizeof kept, "Kept %s", !jc || jc->local ? "on this device" : jc->name);
+					x->head = kept;
+				} else
+					x->head = "Bring the index up to date";
+			}
+			static const char *const SYNC_NAME[3] = { "Once a day", "Every hour", "Only when I ask" };
+			static const char *const IDX_NAME[4] = { "Once a day", "When the device is idle or charging", "Every hour", "Only when I ask" };
+			snprintf(x->t, sizeof x->t, "%s", sync ? SYNC_NAME[val] : IDX_NAME[val]);
+			snprintf(x->sub, sizeof x->sub, "%s", sync ? SYNC_SUB[val] : IDX_SUB[val]);
+			x->rad = (sync ? s->jr_sync % 3 : s->jr_index % 4) == val;
+			x->a = A_JR_PICK, x->arg = sync ? 0 : 1, x->id = (uint32_t)val;
+		}
+		if (!sync && (x = ROW())) {
+			x->head = "Now";
+			snprintf(x->t, sizeof x->t, "Last brought up to date");
+			snprintf(x->sub, sizeof x->sub, "the newest entry it knows");
+			if (v->idx_foot > 0) {
+				int y, m, d;
+				day_to_ymd(v->idx_foot, &y, &m, &d);
+				snprintf(newest, sizeof newest, "%s %d %.3s", DOW3[day_weekday(v->idx_foot)], d, MON[m - 1]);
+			} else
+				snprintf(newest, sizeof newest, "none yet");
+			x->end = newest;
+		}
+		return n;
+	}
 	if (v->set_sheet == 2) { /* spec 002 FR-002: where new entries go, by kind */
 		for (int k = 0; k < 3; k++) {
 			const char *d = s->cdef[k];
@@ -3103,7 +3142,8 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 			x->end = "Open ›", x->a = A_SET_ACCOUNTS;
 		}
 	}
-	/* spec 002 FR-016: how outside words are shown, right after Calendars */
+	/* spec 002 FR-016: how outside words are shown, right after Calendars; then the journal's section (board
+	 * journal.settings: Journal, then Ink in every field) */
 	if ((x = ROW())) {
 		x->head = "Outside entries";
 		snprintf(x->t, sizeof x->t, "How their words are shown");
@@ -3118,25 +3158,8 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 		}
 		x->end = "›", x->a = A_SET_SHEET, x->arg = 1;
 	}
-	static char nsub[96];
-	snprintf(nsub, sizeof nsub, "straighter lines, a steady slant, even sizes · %s", strength_name(s->strength));
-	if ((x = ROW())) {
-		x->head = "Ink in every field";
-		snprintf(x->t, sizeof x->t, "Neaten");
-		snprintf(x->sub, sizeof x->sub, "%s", nsub);
-		x->tog = s->neaten, x->ta = A_SET_NEATEN, x->a = A_SET_STRENGTH, x->strength = true;
-	}
-	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "Set in Autograph");
-		snprintf(x->sub, sizeof x->sub, "each word that was read, in your font");
-		x->tog = s->autograph, x->ta = A_SET_AUTOGRAPH;
-	}
-	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "One field’s own choice wins");
-		snprintf(x->sub, sizeof x->sub, "set it in that field’s text mode");
-	}
 	/* spec 003 FR-050: the journal's section */
-	static char jplace[100], jsync[40], jindex[40], jreply[40];
+	static char jplace[100], jsync[40], jsyncs[48], jindex[48], jreply[40];
 	if ((x = ROW())) {
 		x->head = "Journal";
 		snprintf(x->t, sizeof x->t, "Paper");
@@ -3155,21 +3178,39 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 		snprintf(x->t, sizeof x->t, "How often it syncs");
 		snprintf(x->sub, sizeof x->sub, "only when the journal is kept in an account");
 		snprintf(jsync, sizeof jsync, "%s", JR_SYNC[s->jr_sync % 3]);
-		x->end = jsync, x->soft = jdev; /* applies only to an account: dimmed on this device */
+		snprintf(jsyncs, sizeof jsyncs, "%s ›", JR_SYNC[s->jr_sync % 3]);
+		x->end = jdev ? jsync : jsyncs, x->soft = jdev; /* applies only to an account: dimmed on this device */
 		if (!jdev)
-			x->a = A_JR_SET, x->arg = 0;
+			x->a = A_SET_SHEET, x->arg = 4;
 	}
 	if ((x = ROW())) {
 		snprintf(x->t, sizeof x->t, "Search index");
 		snprintf(x->sub, sizeof x->sub, "how often the planner hands its entries to the system’s search");
-		snprintf(jindex, sizeof jindex, "%s", JR_INDEX[s->jr_index % 4]);
-		x->end = jindex, x->a = A_JR_SET, x->arg = 1;
+		snprintf(jindex, sizeof jindex, "%s ›", JR_INDEX[s->jr_index % 4]);
+		x->end = jindex, x->a = A_SET_SHEET, x->arg = 5;
 	}
 	if ((x = ROW())) {
 		snprintf(x->t, sizeof x->t, "The paper’s reply closes after");
 		snprintf(x->sub, sizeof x->sub, "with no touch, or when the screen sleeps");
 		snprintf(jreply, sizeof jreply, "%s", JR_REPLY[s->jr_reply % 5]);
 		x->end = jreply, x->a = A_JR_SET, x->arg = 2;
+	}
+	static char nsub[96];
+	snprintf(nsub, sizeof nsub, "straighter lines, a steady slant, even sizes · %s", strength_name(s->strength));
+	if ((x = ROW())) {
+		x->head = "Ink in every field";
+		snprintf(x->t, sizeof x->t, "Neaten");
+		snprintf(x->sub, sizeof x->sub, "%s", nsub);
+		x->tog = s->neaten, x->ta = A_SET_NEATEN, x->a = A_SET_STRENGTH, x->strength = true;
+	}
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "Set in Autograph");
+		snprintf(x->sub, sizeof x->sub, "each word that was read, in your font");
+		x->tog = s->autograph, x->ta = A_SET_AUTOGRAPH;
+	}
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "One field’s own choice wins");
+		snprintf(x->sub, sizeof x->sub, "set it in that field’s text mode");
 	}
 	/* the agenda's hours: of this template's first agenda */
 	static char hend[16];
@@ -3250,8 +3291,9 @@ static void settings(struct ctx *c)
 		} else
 			lk_rule(c->cr, 0, y, W, 1.5, L->ink, 0);
 	}
-	static const char *const TITLE[4] = { "Planner settings", "Outside entries", "New entries go to", "Where the journal is kept" };
-	static const char *const LEAD[4] = {
+	static const char *const TITLE[6] = { "Planner settings", "Outside entries", "New entries go to", "Where the journal is kept",
+					      "How often the journal syncs", "Search index" };
+	static const char *const LEAD[6] = {
 		"Ink is always kept as written; these change only how it is shown.",
 		"How the words of entries you didn’t write here are shown: events and to-dos from your phone or a shared calendar. "
 		"The same for every calendar; your own ink and words never change.",
@@ -3259,8 +3301,11 @@ static void settings(struct ctx *c)
 		"read-only ones never are. Moving one entry: its page’s Calendar row.",
 		"Journal entries and event notes are kept in one place. On this device they never leave it; in an account they "
 		"sync with that account, as often as you say. Only accounts whose server takes journal entries are offered.",
+		"Writing never waits for it: an entry written just now reaches the account at the next sync.",
+		"How often the planner hands its entries to the system’s search, so that the paper can find them by meaning. "
+		"Never while you write; an entry written today may be found tomorrow.",
 	};
-	int sheet = v->set_sheet >= 0 && v->set_sheet < 4 ? v->set_sheet : 0;
+	int sheet = v->set_sheet >= 0 && v->set_sheet < 6 ? v->set_sheet : 0;
 	if (!c->paint)
 		jr_place_card(c); /* its targets first: it lies on top */
 	UiFont h2 = fpx(L->h1, 21), bf = btn_font(L), pf = fam(L->mono, 400, 0, 13);

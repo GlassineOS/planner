@@ -775,6 +775,7 @@ static void layout(void)
 	double t0 = pl_trace ? pl_tr_now() : 0;
 	pl_tr_text_ms = 0, pl_tr_text_n = 0;
 	P.v.today = day_today();
+	P.v.idx_foot = P.ask ? ask_foot(P.ask) : 0;
 	P.v.W = P.W, P.v.H = P.lay_h ? P.lay_h : P.H;
 	/* measured at the output's scale, as paint_page draws: else a wrapped text is taller
 	 * or shorter when painted, and a dialog's buttons are painted off their targets */
@@ -1466,6 +1467,14 @@ static void tap_(double x, double y, bool finger)
 		relayout_later();
 		break;
 	case A_JR_PLACE: /* the place chosen: moving what is there waits for the card (FR-024) */
+	case A_JR_PICK: /* a choice on an interval sheet */
+		if (h->arg == 0 && h->id < 3)
+			P.s.jr_sync = (int)h->id;
+		else if (h->arg == 1 && h->id < 4)
+			P.s.jr_index = (int)h->id;
+		store_save_settings(&P.s);
+		relayout_later();
+		break;
 		if (h->arg >= 0 && h->arg < P.s.ncal && (P.s.cals[h->arg].local ? jr_cal_takes(&P.s.cals[h->arg]) : jr_offer(&P.s.cals[h->arg])) &&
 		    strcmp(jr_cal(&P.s), P.s.cals[h->arg].href)) {
 			if (jr_cal_pending(&P.s, P.s.cals[h->arg].href) > 0)
