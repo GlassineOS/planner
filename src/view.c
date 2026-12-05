@@ -18,6 +18,8 @@
 int pl_trace;
 double pl_tr_text_ms, pl_tr_ink_ms, pl_tr_paint_ms, pl_tr_diff_ms;
 int pl_tr_text_n, pl_tr_ink_n;
+double pl_tr_out_ms, pl_tr_ev_ms, pl_tr_list_ms, pl_tr_hid_ms;
+int pl_tr_out_n, pl_tr_out_kept, pl_tr_ev_n, pl_tr_list_n;
 
 #define PAD V_PAD       /* the page's inset */
 #define BAR V_BAR       /* the header bar */
@@ -78,11 +80,73 @@ static UiFont fam(const char *family, int w, int it, float px)
 #define TR_IN() double tr0_ = pl_trace ? pl_tr_now() : 0
 #define TR_OUT(ms, n) (pl_trace ? ((ms) += pl_tr_now() - tr0_, (n)++) : 0)
 
+/* the store's lists, timed for the trace (the layout asks them again and again) */
+static int tr_store_events(struct store *s, int day, struct entry **out, int max)
+{
+	TR_IN();
+	int n = store_events(s, day, out, max);
+	TR_OUT(pl_tr_ev_ms, pl_tr_ev_n);
+	return n;
+}
+
+static int tr_store_list(struct store *s, enum ekind k, struct period p, const char *slot, struct entry **out, int max)
+{
+	TR_IN();
+	int n = store_list(s, k, p, slot, out, max);
+	TR_OUT(pl_tr_list_ms, pl_tr_list_n);
+	return n;
+}
+
+#define store_events tr_store_events
+#define store_list tr_store_list
+
+/* A text's measure, kept: the same words in the same face at the same scale are measured once, not at every
+ * layout and again at every paint. The key is a hash of the text, the face (with the size the voice's minimums
+ * make of it) and the surface's scale; an entry is overwritten by another that lands on its place */
+#define TM_SLOTS 8192
+static struct tmeas {
+	unsigned long long key;
+	double w, h;
+} tmeas_[TM_SLOTS];
+
+static double tmeas(struct ctx *c, const UiFont *f, const char *s, double *h)
+{
+	if (pl_caches_off)
+		return ui_text_w(&c->g, f, s, h);
+	cairo_matrix_t m;
+	cairo_get_matrix(c->cr, &m);
+	unsigned long long k = 1469598103934665603ULL;
+#define MIXT(v) (k = (k ^ (unsigned long long)(v)) * 1099511628211ULL)
+	for (const char *p = s; p && *p; p++)
+		MIXT((unsigned char)*p);
+	MIXT(0x100);
+	for (const char *p = f->family; p && *p; p++)
+		MIXT((unsigned char)*p);
+	float fl[3] = { f->px, f->ls, ui_text_px(f) };
+	unsigned fb[3];
+	memcpy(fb, fl, sizeof fb);
+	MIXT(fb[0]), MIXT(fb[1]), MIXT(fb[2]), MIXT(f->weight), MIXT(f->italic), MIXT(f->smallcaps), MIXT(f->tcase);
+	MIXT(llround(m.xx * 4096)), MIXT(llround(m.yy * 4096));
+#undef MIXT
+	k |= 1; /* (an empty slot has key 0) */
+	struct tmeas *e = &tmeas_[(k >> 17) % TM_SLOTS];
+	if (e->key == k) {
+		if (h)
+			*h = e->h;
+		return e->w;
+	}
+	double hh, w = ui_text_w(&c->g, f, s, &hh);
+	*e = (struct tmeas){ k, w, hh };
+	if (h)
+		*h = hh;
+	return w;
+}
+
 static double tw(struct ctx *c, const UiFont *f, const char *s)
 {
 	double h;
 	TR_IN();
-	double w = ui_text_w(&c->g, f, s, &h);
+	double w = tmeas(c, f, s, &h);
 	TR_OUT(pl_tr_text_ms, pl_tr_text_n);
 	return w;
 }
@@ -92,7 +156,7 @@ static double tc(struct ctx *c, const UiFont *f, const char *s, double x, double
 {
 	double h;
 	TR_IN();
-	double w = ui_text_w(&c->g, f, s, &h);
+	double w = tmeas(c, f, s, &h);
 	if (c->paint)
 		ui_text(&c->g, f, s, x, cy - h / 2, align, maxw, cl, &h);
 	TR_OUT(pl_tr_text_ms, pl_tr_text_n);
@@ -104,7 +168,7 @@ static double tb(struct ctx *c, const UiFont *f, const char *s, double x, double
 {
 	double h;
 	TR_IN();
-	double w = ui_text_w(&c->g, f, s, &h);
+	double w = tmeas(c, f, s, &h);
 	if (c->paint)
 		ui_text(&c->g, f, s, x, by - h, align, maxw, cl, &h);
 	TR_OUT(pl_tr_text_ms, pl_tr_text_n);
@@ -468,7 +532,7 @@ static void outside_words(struct ctx *c, const struct field *f, double ox, doubl
 		char *t = strndup(f->value + w->start, w->len);
 		if (!t)
 			continue;
-		double h, ww = ui_text_w(&c->g, &tf, t, &h), bw = (w->box[0] + w->box[2]) * k + ox - x;
+		double h, ww = tmeas(c, &tf, t, &h), bw = (w->box[0] + w->box[2]) * k + ox - x;
 		UiFont wf = tf;
 		if (bw > 0 && ww > bw * 1.02) /* no wider than its place: never over what follows */
 			wf.px = (float)(tf.px * bw / ww), ww = bw;
@@ -493,9 +557,38 @@ static bool outside_only(const struct field *f)
 	return true;
 }
 
+/* what a field's outside words were measured for: its text and spans, the face and the surface's scale. The
+ * words are measured again only when this, or the field's ink version (where they stand), changed. Never 0 */
+static unsigned long long outside_sig(const struct field *f, const UiFont *tf, double scale)
+{
+	unsigned long long h = 1469598103934665603ULL;
+#define MIXH(v) (h = (h ^ (unsigned long long)(v)) * 1099511628211ULL)
+	for (const char *p = f->value; *p; p++)
+		MIXH((unsigned char)*p);
+	MIXH(f->nout);
+	for (int i = 0; i < f->nout; i++)
+		MIXH(f->out[i].start), MIXH(f->out[i].len);
+	for (const char *p = tf->family; p && *p; p++)
+		MIXH((unsigned char)*p);
+	float px = tf->px;
+	unsigned pxb;
+	memcpy(&pxb, &px, sizeof pxb);
+	MIXH(pxb), MIXH(tf->weight), MIXH(tf->italic), MIXH(tf->smallcaps), MIXH(tf->tcase);
+	float ls = tf->ls, up = ui_text_px(tf); /* (the size the text is set at, with the voice's minimums) */
+	unsigned lsb, upb;
+	memcpy(&lsb, &ls, sizeof lsb), memcpy(&upb, &up, sizeof upb);
+	MIXH(lsb), MIXH(upb);
+	long long sc = llround(scale * 4096);
+	MIXH(sc);
+#undef MIXH
+	return h | 1;
+}
+
 static void outside_layout(struct ctx *c)
 {
 	struct store *s = c->s;
+	cairo_matrix_t cm;
+	cairo_get_matrix(c->cr, &cm);
 	/* in the typed face: the layout is kept with the entry, the same for every choice of how
 	 * outside words are shown (a handwriting font is set in these places, outside_words) */
 	UiFont tf = typed_font(c->L, TYPED_PX);
@@ -504,6 +597,12 @@ static void outside_layout(struct ctx *c)
 			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
 			if (!f || !f->nout || !f->value || !outside_only(f))
 				continue;
+			unsigned long long sig = outside_sig(f, &tf, cm.xx);
+			if (!pl_caches_off && f->ol_sig == sig && f->ol_gen == f->gen) {
+				pl_tr_out_kept++;
+				continue; /* measured for this already, and nothing moved the words since */
+			}
+			pl_tr_out_n++;
 			struct pl_word w[MAXE];
 			int n = 0;
 			double x = 0, h = 0;
@@ -511,7 +610,7 @@ static void outside_layout(struct ctx *c)
 				char *t = strndup(f->value + f->out[j].start, f->out[j].len);
 				if (!t)
 					continue;
-				double ww = ui_text_w(&c->g, &tf, t, &h);
+				double ww = tmeas(c, &tf, t, &h);
 				free(t);
 				w[n++] = (struct pl_word){ .start = f->out[j].start, .len = f->out[j].len, .set = true,
 							   .box = { (float)x, (float)TYPED_TOP, (float)ww, (float)h } };
@@ -525,6 +624,7 @@ static void outside_layout(struct ctx *c)
 			}
 			if (n && !same)
 				field_set_words(f, w, n);
+			f->ol_sig = sig, f->ol_gen = f->gen;
 		}
 }
 
@@ -4180,7 +4280,10 @@ static void run_(struct ctx *c_)
 	cairo_t *cr = c.cr;
 	int paint = c.paint;
 	if (!paint) {
+		double tr_o = pl_trace ? pl_tr_now() : 0;
 		outside_layout(&c);
+		if (pl_trace)
+			pl_tr_out_ms += pl_tr_now() - tr_o;
 		v->nf = 0;
 		v->nh = 0;
 		int how = 3;
@@ -4193,7 +4296,10 @@ static void run_(struct ctx *c_)
 			how = 3;
 		}
 		v->how = how;
+		double tr_h = pl_trace ? pl_tr_now() : 0;
 		v->hidden_count = v->journal ? 0 : count_hidden(s, v->t, v->per); /* the journal has no hidden entries */
+		if (pl_trace)
+			pl_tr_hid_ms += pl_tr_now() - tr_h;
 		v->land = v->W > v->H;
 	}
 	if (v->ed && v->ed->t) {

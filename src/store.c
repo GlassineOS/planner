@@ -503,6 +503,8 @@ const char *store_outside_font(const struct store *s, double *k)
 
 /* ---- entries ---- */
 
+bool pl_caches_off;
+
 void store_init(struct store *s, const char *dir)
 {
 	memset(s, 0, sizeof *s);
@@ -512,6 +514,8 @@ void store_init(struct store *s, const char *dir)
 	s->dir = dir ? strdup(dir) : NULL;
 	s->devz = tz_local(NULL);
 }
+
+static void occ_memo_free(struct store *s);
 
 void store_free(struct store *s)
 {
@@ -530,6 +534,8 @@ void store_free(struct store *s)
 		free(s->ph[i]);
 	}
 	free(s->ph);
+	free(s->phx);
+	occ_memo_free(s);
 	free(s->cals);
 	free(s->hide);
 	for (int i = 0; i < s->norig; i++)
@@ -747,6 +753,65 @@ static void rule_sync(struct entry *x);
 static void ev_local(struct store *s, struct entry *x);
 static void ev_sync(struct store *s, struct entry *x);
 
+static long long fdiv_ll(long long a, long long b);
+
+#define FNV(h, v) ((h) = ((h) ^ (unsigned long long)(v)) * 1099511628211ULL)
+
+/* the exceptions among the store's entries, found once for a run of lookups (a view asks for hundreds):
+ * a hash by (uid, key) */
+struct xlist {
+	struct entry **t;
+	int cap;
+	bool built;
+};
+
+static unsigned xl_hash(const char *uid, long long key)
+{
+	unsigned long long h = 1469598103934665603ULL;
+	for (; *uid; uid++)
+		FNV(h, (unsigned char)*uid);
+	FNV(h, key);
+	return (unsigned)(h >> 20);
+}
+
+static void xl_build(struct store *s, struct xlist *xl)
+{
+	xl->built = true;
+	int n = 0;
+	for (int i = 0; i < s->n; i++)
+		n += s->e[i]->has_rid;
+	int cap = 16;
+	while (cap < 2 * n + 2)
+		cap *= 2;
+	xl->t = calloc(cap, sizeof *xl->t);
+	xl->cap = xl->t ? cap : 0;
+	if (!xl->t)
+		return;
+	for (int i = 0; i < s->n; i++) {
+		struct entry *x = s->e[i];
+		if (!x->has_rid)
+			continue;
+		unsigned j = xl_hash(x->uid, x->rid) & (cap - 1);
+		while (xl->t[j])
+			j = (j + 1) & (cap - 1);
+		xl->t[j] = x;
+	}
+}
+
+static struct entry *exception_in(struct store *s, struct xlist *xl, const struct entry *m, long long key)
+{
+	if (!xl->built)
+		xl_build(s, xl);
+	if (!xl->t || pl_caches_off) /* (no memory: the walk) */
+		return exception_at(s, m, key);
+	for (unsigned j = xl_hash(m->uid, key) & (xl->cap - 1); xl->t[j]; j = (j + 1) & (xl->cap - 1)) {
+		struct entry *x = xl->t[j];
+		if (x->rid == key && x->kind == m->kind && !strcmp(x->uid, m->uid))
+			return x;
+	}
+	return NULL;
+}
+
 void store_delete(struct store *s, uint32_t id)
 {
 	/* an occurrence of a series (shown or an exception): this one only (spec 002 FR-033) */
@@ -787,9 +852,17 @@ static int by_rank(const void *a, const void *b)
 int store_list(struct store *s, enum ekind k, struct period p, const char *slot, struct entry **out, int max)
 {
 	int n = 0;
+	struct xlist xl = { 0 };
+	int pend = period_end(p);
 	for (int i = 0; i < s->n && n < max; i++) {
 		struct entry *x = s->e[i];
-		if (x->kind != k || !store_shown(s, x)) /* a calendar hidden here: in no view (FR-004) */
+		if (x->kind != k)
+			continue;
+		/* what most entries fail (another period), before the calendar's lookup */
+		if (k == E_MARK ? (x->per.start < p.start || x->per.start > pend)
+				: k != E_HABIT && !is_series(x) && !period_eq(x->per, p))
+			continue;
+		if (!store_shown(s, x)) /* a calendar hidden here: in no view (FR-004) */
 			continue;
 		if (k == E_HABIT)
 			; /* habits belong to no period */
@@ -806,7 +879,7 @@ int store_list(struct store *s, enum ekind k, struct period p, const char *slot,
 			for (long long from = LLONG_MIN / 4; !o && !open_exc;) {
 				int nk = store_occurrences(s, x, from, LLONG_MAX / 4, k, 64);
 				for (int j = 0; j < nk && !o && !open_exc; j++) {
-					struct entry *e = exception_at(s, x, k[j]);
+					struct entry *e = exception_in(s, &xl, x, k[j]);
 					if (!e)
 						o = ph_get(s, x, k[j]);
 					else if (!e->done)
@@ -825,6 +898,7 @@ int store_list(struct store *s, enum ekind k, struct period p, const char *slot,
 			continue;
 		out[n++] = x;
 	}
+	free(xl.t);
 	qsort(out, n, sizeof *out, by_rank);
 	return n;
 }
@@ -846,23 +920,48 @@ static bool event_on(const struct entry *x, int day)
 	return day >= x->per.start && day <= (last < x->per.start ? x->per.start : last);
 }
 
+/* the keys of series x that may touch day (any zone: a day either side), the longest of them 2048. They come
+ * from the keys of a block of 64 days kept by store_occurrences: the layout of a view asks for the days
+ * of a month, and the series' rule is walked once for all of them */
+#define EV_BLOCK 64
+static int day_keys(struct store *s, const struct entry *x, int day, long long *k, int cap)
+{
+	long long dur = x_dur(x), d0 = (day - 2) * 86400LL - dur, d1 = (day + 2) * 86400LL;
+	int b = (int)fdiv_ll(day, EV_BLOCK) * EV_BLOCK;
+	static long long blk[4096];
+	int nb = pl_caches_off ? 4096 : store_occurrences(s, x, (b - 2) * 86400LL - dur, (b + EV_BLOCK + 2) * 86400LL, blk, 4096);
+	if (nb >= 4096 || pl_caches_off) /* a rule as dense as every few minutes: the day alone */
+		return store_occurrences(s, x, d0, d1, k, cap);
+	int n = 0;
+	for (int i = 0; i < nb && n < cap; i++)
+		if (blk[i] >= d0 && blk[i] <= d1)
+			k[n++] = blk[i];
+	return n;
+}
+
 int store_events(struct store *s, int day, struct entry **out, int max)
 {
 	int n = 0;
+	struct xlist xl = { 0 };
 	for (int i = 0; i < s->n && n < max; i++) {
 		struct entry *x = s->e[i];
-		if (x->kind != E_EVENT || !store_shown(s, x))
+		if (x->kind != E_EVENT)
+			continue;
+		/* one that repeats in no way (rule_sync has nothing to do for it, it is no series) is on the day or not:
+		 * most are not, and are passed before the calendar's lookup */
+		if (!x->rule && !x->nrdt && (x->repeat <= REP_NEVER || x->repeat >= REP_N) && !event_on(x, day))
+			continue;
+		if (!store_shown(s, x))
 			continue;
 		rule_sync(x); /* a Repeat chosen on its page: shown at once */
 		if (is_series(x)) {
 			ev_sync(s, x);
 			/* its occurrences that may touch the day (any zone: a day either side), each one
 			 * not changed on its own, as a phantom (FR-030) */
-			long long d0 = (day - 2) * 86400LL - x_dur(x), d1 = (day + 2) * 86400LL;
 			static long long k[2048]; /* five days of a rule as dense as every few minutes */
-			int nk = store_occurrences(s, x, d0, d1, k, 2048);
+			int nk = day_keys(s, x, day, k, 2048);
 			for (int j = 0; j < nk && n < max; j++) {
-				struct entry *p = exception_at(s, x, k[j]) ? NULL : ph_get(s, x, k[j]);
+				struct entry *p = exception_in(s, &xl, x, k[j]) ? NULL : ph_get(s, x, k[j]);
 				if (p && event_on(p, day))
 					out[n++] = p;
 			}
@@ -871,6 +970,7 @@ int store_events(struct store *s, int day, struct entry **out, int max)
 		if (event_on(x, day))
 			out[n++] = x;
 	}
+	free(xl.t);
 	qsort(out, n, sizeof *out, by_start);
 	return n;
 }
@@ -2572,7 +2672,7 @@ static int cmp_key(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-int store_occurrences(struct store *s, const struct entry *m, long long from, long long to, long long *out, int max)
+static int occ_compute(struct store *s, const struct entry *m, long long from, long long to, long long *out, int max)
 {
 	if (!is_series(m) || max <= 0)
 		return 0;
@@ -2606,6 +2706,78 @@ int store_occurrences(struct store *s, const struct entry *m, long long from, lo
 			out[n++] = buf[i];
 	}
 	free(buf);
+	return n;
+}
+
+/* ---- the occurrence memo ----
+ * What store_occurrences answers depends on the series alone (its rule, dates, zone, start) and the range
+ * asked, so the answer is kept by (series id, range) with a hash of those parts of the series: a change
+ * of any of them (an edit, a sync from the store, another zone) makes the old answer miss. */
+#define OCC_SLOTS 4096
+#define OCC_KEEP 2048 /* longer answers are not kept */
+struct occ_memo {
+	uint32_t id; /* 0: empty */
+	unsigned long long sig;
+	long long from, to;
+	int max, n;
+	long long *k;
+};
+
+static void occ_memo_free(struct store *s)
+{
+	if (!s->occ)
+		return;
+	for (int i = 0; i < OCC_SLOTS; i++)
+		free(s->occ[i].k);
+	free(s->occ);
+	s->occ = NULL;
+}
+
+static unsigned long long occ_sig(struct store *s, const struct entry *m)
+{
+	unsigned long long h = 1469598103934665603ULL;
+	FNV(h, m->kind), FNV(h, m->allday), FNV(h, m->zk), FNV(h, m->u0), FNV(h, m->per.start);
+	FNV(h, m->tdk[0]), FNV(h, m->tdk[1]), FNV(h, m->tdw[0]), FNV(h, m->tdw[1]);
+	FNV(h, m->nexd), FNV(h, m->nrdt);
+	for (int i = 0; i < m->nexd; i++)
+		FNV(h, m->exd[i]);
+	for (int i = 0; i < m->nrdt; i++)
+		FNV(h, m->rdt[i]);
+	for (const char *p = m->rule; p && *p; p++)
+		FNV(h, *p);
+	FNV(h, 0xff);
+	for (const char *p = m->tzid; *p; p++)
+		FNV(h, *p);
+	FNV(h, (uintptr_t)key_zone(s, m)); /* the zone its TZID is now (a VTIMEZONE may have come) */
+	return h;
+}
+
+int store_occurrences(struct store *s, const struct entry *m, long long from, long long to, long long *out, int max)
+{
+	if (!is_series(m) || max <= 0)
+		return 0;
+	unsigned long long sig = occ_sig(s, m);
+	struct occ_memo *mm = NULL;
+	if (!pl_caches_off && (s->occ || (s->occ = calloc(OCC_SLOTS, sizeof *s->occ)))) {
+		unsigned long long h = sig * 0x9E3779B97F4A7C15ULL;
+		FNV(h, m->id), FNV(h, from), FNV(h, to), FNV(h, max);
+		mm = &s->occ[(h >> 24) & (OCC_SLOTS - 1)];
+		if (mm->id == m->id && mm->sig == sig && mm->from == from && mm->to == to && mm->max == max) {
+			if (mm->n)
+				memcpy(out, mm->k, mm->n * sizeof *out);
+			return mm->n;
+		}
+	}
+	int n = occ_compute(s, m, from, to, out, max);
+	if (mm && n <= OCC_KEEP) {
+		long long *k = n ? malloc(n * sizeof *k) : NULL;
+		if (!n || k) {
+			free(mm->k);
+			if (n)
+				memcpy(k, out, n * sizeof *k);
+			*mm = (struct occ_memo){ m->id, sig, from, to, max, n, k };
+		}
+	}
 	return n;
 }
 
@@ -2714,15 +2886,57 @@ static bool ph_dirty(const struct entry *p)
 	return p->per.start != p->lday || p->start != p->lstart || p->end != p->lend;
 }
 
+/* the phantom hash: open addressing over (series id, key); rebuilt after any removal */
+static unsigned phx_hash(uint32_t series, long long key)
+{
+	unsigned long long h = (unsigned long long)key * 0x9E3779B97F4A7C15ULL ^ (unsigned long long)series * 0xC2B2AE3D27D4EB4FULL;
+	return (unsigned)(h >> 29);
+}
+
+static void phx_put(struct entry **t, int cap, struct entry *p)
+{
+	unsigned i = phx_hash(p->series, p->rid) & (cap - 1);
+	while (t[i])
+		i = (i + 1) & (cap - 1);
+	t[i] = p;
+}
+
+static bool phx_build(struct store *s)
+{
+	int cap = 64;
+	while (cap < 2 * (s->nph + 1))
+		cap *= 2;
+	struct entry **t = calloc(cap, sizeof *t);
+	if (!t)
+		return false;
+	for (int i = 0; i < s->nph; i++)
+		phx_put(t, cap, s->ph[i]);
+	free(s->phx);
+	s->phx = t, s->cphx = cap, s->phx_ok = true;
+	return true;
+}
+
+static struct entry *ph_find(struct store *s, uint32_t series, long long key)
+{
+	if (pl_caches_off || (!s->phx_ok && !phx_build(s))) { /* (no memory: the walk) */
+		for (int i = 0; i < s->nph; i++)
+			if (s->ph[i]->series == series && s->ph[i]->rid == key)
+				return s->ph[i];
+		return NULL;
+	}
+	for (unsigned i = phx_hash(series, key) & (s->cphx - 1); s->phx[i]; i = (i + 1) & (s->cphx - 1))
+		if (s->phx[i]->series == series && s->phx[i]->rid == key)
+			return s->phx[i];
+	return NULL;
+}
+
 static struct entry *ph_get(struct store *s, const struct entry *m, long long key)
 {
-	for (int i = 0; i < s->nph; i++) {
-		struct entry *p = s->ph[i];
-		if (p->series == m->id && p->rid == key) {
-			if (!ph_dirty(p) && p->psig != series_sig(m))
-				ph_fill(s, p, m, key); /* the series changed: shown as it is now */
-			return p;
-		}
+	struct entry *p = ph_find(s, m->id, key);
+	if (p) {
+		if (!ph_dirty(p) && p->psig != series_sig(m))
+			ph_fill(s, p, m, key); /* the series changed: shown as it is now */
+		return p;
 	}
 	if (s->nph == s->cph) {
 		int c = s->cph ? s->cph * 2 : 32;
@@ -2731,12 +2945,18 @@ static struct entry *ph_get(struct store *s, const struct entry *m, long long ke
 			return NULL;
 		s->ph = l, s->cph = c;
 	}
-	struct entry *p = calloc(1, sizeof *p);
+	p = calloc(1, sizeof *p);
 	if (!p)
 		return NULL;
 	p->id = s->next_id++;
 	ph_fill(s, p, m, key);
 	s->ph[s->nph++] = p;
+	if (s->phx_ok) {
+		if (2 * (s->nph + 1) > s->cphx)
+			s->phx_ok = false; /* grown: rebuilt on the next find */
+		else
+			phx_put(s->phx, s->cphx, p);
+	}
 	return p;
 }
 
@@ -2746,6 +2966,7 @@ static void ph_remove(struct store *s, int i)
 	free(s->ph[i]);
 	memmove(&s->ph[i], &s->ph[i + 1], (s->nph - i - 1) * sizeof *s->ph);
 	s->nph--;
+	s->phx_ok = false;
 }
 
 /* the phantoms of series id the views haven't changed (all of them: every) go */
@@ -2771,6 +2992,7 @@ static struct entry *ph_promote(struct store *s, int i)
 	}
 	memmove(&s->ph[i], &s->ph[i + 1], (s->nph - i - 1) * sizeof *s->ph);
 	s->nph--;
+	s->phx_ok = false;
 	p->series = 0;
 	p->repeat = REP_NEVER;
 	/* what the planner doesn't model of the series is the exception's too (its attendees,

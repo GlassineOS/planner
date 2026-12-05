@@ -272,7 +272,9 @@ static void save(void)
 		fprintf(stderr, "glassine-planner: could not save the entries\n");
 }
 
-static void layout(void);
+static void layout_(const char *why, int line);
+/* every layout names its caller in the trace: a layout twice in a row shows who asked for each */
+#define layout() layout_(__func__, __LINE__)
 static void relayout_later(void);
 
 /* the sample title of the outside-words choice (spec 002 FR-016): another one, at random
@@ -388,7 +390,6 @@ static void relayout_later(void)
 	P.dirty = true;
 }
 
-static void layout(void);
 static void restore(struct region *rg, struct entry *e);
 static void restore_(struct region *rg, struct entry *e, bool live, bool empty);
 static void delete_ask(uint32_t id, bool struck);
@@ -773,10 +774,13 @@ static void sync_regions(void)
 /* ---- drawing ---- */
 
 static double scale_now(void);
-static void layout(void)
+static void layout_(const char *why, int line)
 {
+	static double last_ms;
 	double t0 = pl_trace ? pl_tr_now() : 0;
 	pl_tr_text_ms = 0, pl_tr_text_n = 0;
+	pl_tr_out_ms = pl_tr_ev_ms = pl_tr_list_ms = pl_tr_hid_ms = 0;
+	pl_tr_out_n = pl_tr_out_kept = pl_tr_ev_n = pl_tr_list_n = 0;
 	P.v.today = day_today();
 	P.v.idx_foot = P.ask ? ask_foot(P.ask) : 0;
 	P.v.W = P.W, P.v.H = P.lay_h ? P.lay_h : P.H;
@@ -785,8 +789,10 @@ static void layout(void)
 	view_layout_at(&P.v, &P.s, &P.L, scale_now());
 	double t1 = pl_trace ? pl_tr_now() : 0;
 	sync_regions();
-	PL_TR("layout %.1f ms (text %.1f ms, %d), regions %.1f ms, %d fields", t1 - t0, pl_tr_text_ms, pl_tr_text_n,
-	      pl_tr_now() - t1, P.v.nf);
+	PL_TR("layout %.1f ms (text %.1f ms, %d; outside words %.1f ms, %d measured, %d kept; events %.1f ms, %d; lists %.1f ms, %d; hidden %.1f ms), regions %.1f ms, %d fields, from %s:%d, %.0f ms after the last",
+	      t1 - t0, pl_tr_text_ms, pl_tr_text_n, pl_tr_out_ms, pl_tr_out_n, pl_tr_out_kept, pl_tr_ev_ms, pl_tr_ev_n, pl_tr_list_ms,
+	      pl_tr_list_n, pl_tr_hid_ms, pl_tr_now() - t1, P.v.nf, why, line, last_ms ? t0 - last_ms : 0.0);
+	last_ms = t0;
 }
 
 /* device pixels per design pixel: the surface's preferred fractional scale, else the

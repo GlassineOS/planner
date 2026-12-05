@@ -15,6 +15,7 @@
 #include "../src/trace.h"
 #include "../src/view.h"
 #include "sample.h"
+#include "synth.h"
 
 static struct view V;
 static struct store S;
@@ -44,6 +45,7 @@ static double med(double *a, int n)
 static void act(const char *name, struct frame *fr, void (*from)(void), void (*go)(void), int reps)
 {
 	double lay[64], pnt[64], txt[64], ink[64], dif[64], all[64];
+	char parts[256] = "";
 	int bw = (int)V.W * SC, bh = (int)V.H * SC, runs_n = 0;
 	struct frect runs[128], box;
 	cairo_surface_t *ms = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
@@ -57,19 +59,29 @@ static void act(const char *name, struct frame *fr, void (*from)(void), void (*g
 		go();
 		double t0 = pl_tr_now();
 		pl_tr_text_ms = 0, pl_tr_text_n = 0;
+		pl_tr_out_ms = pl_tr_ev_ms = pl_tr_list_ms = pl_tr_hid_ms = 0;
+		pl_tr_out_n = pl_tr_out_kept = pl_tr_ev_n = pl_tr_list_n = 0;
 		view_layout(&V, &S, &L, mcr);
 		double t1 = pl_tr_now();
+		if (r == reps - 1)
+			sprintf(parts, "    layout parts: outside words %.1f (%d measured, %d kept), events %.1f (%d), lists %.1f (%d), hidden %.1f",
+				pl_tr_out_ms, pl_tr_out_n, pl_tr_out_kept, pl_tr_ev_ms, pl_tr_ev_n, pl_tr_list_ms, pl_tr_list_n, pl_tr_hid_ms);
 		pl_tr_text_ms = 0, pl_tr_text_n = 0, pl_tr_ink_ms = 0, pl_tr_ink_n = 0;
+		pl_tr_ev_ms = pl_tr_list_ms = 0, pl_tr_ev_n = pl_tr_list_n = 0;
 		runs_n = frame_update(fr, bw, bh, NULL, paint, NULL, runs, 128, &box);
 		double t2 = pl_tr_now();
 		lay[r] = t1 - t0, pnt[r] = pl_tr_paint_ms, txt[r] = pl_tr_text_ms, ink[r] = pl_tr_ink_ms, dif[r] = pl_tr_diff_ms;
 		all[r] = t2 - t0;
+		if (r == reps - 1)
+			sprintf(parts + strlen(parts), "; paint queries: events %.1f (%d), lists %.1f (%d)", pl_tr_ev_ms, pl_tr_ev_n, pl_tr_list_ms,
+				pl_tr_list_n);
 	}
 	double cold = all[0], cold_ink = ink[0];
 	printf("%-26s total %6.1f  layout %6.1f  paint %6.1f (text %6.1f, %4d; ink %5.1f, %3d)  diff %5.1f  runs %3d box %dx%d"
 	       "  first: total %6.1f ink %5.1f\n",
 	       name, med(all, reps), med(lay, reps), med(pnt, reps), med(txt, reps), pl_tr_text_n, med(ink, reps), pl_tr_ink_n,
 	       med(dif, reps), runs_n, box.w, box.h, cold, cold_ink);
+	printf("%s\n", parts);
 	cairo_destroy(mcr);
 	cairo_surface_destroy(ms);
 }
@@ -86,7 +98,12 @@ static void same(void) {}
 int main(int argc, char **argv)
 {
 	pl_trace = 1;
-	if (argc > 1) {
+	if (argc > 2 && !strcmp(argv[1], "--synth")) { /* a synthetic store of N entries (a few thousand: a long-used planner) */
+		setenv("GLASSINE_PLANNER_TODAY", SAMPLE_TODAY, 1);
+		store_init(&S, NULL);
+		synth_fill(&S, atoi(argv[2]), 7);
+		printf("synthetic store: %d entries\n", S.n);
+	} else if (argc > 1) {
 		store_init(&S, argv[1]);
 		store_load(&S);
 		tmpl_user_load(argv[1]);
@@ -110,6 +127,19 @@ int main(int argc, char **argv)
 	V.W = (e = getenv("BENCH_W")) ? atoi(e) : 702;
 	V.H = (e = getenv("BENCH_H")) ? atoi(e) : 884;
 	struct frame fr = { 0 };
+	{ /* the first layout of a store just loaded (nothing measured yet) */
+		cairo_surface_t *cs = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
+		cairo_t *ccr = cairo_create(cs);
+		cairo_scale(ccr, SC, SC);
+		V.per = period_of(P_DAY, day_today());
+		double t0 = pl_tr_now();
+		pl_tr_out_ms = 0, pl_tr_out_n = 0, pl_tr_out_kept = 0;
+		view_layout(&V, &S, &L, ccr);
+		printf("cold layout (store just loaded): %.1f ms, outside words %.1f ms (%d fields measured)\n", pl_tr_now() - t0,
+		       pl_tr_out_ms, pl_tr_out_n);
+		cairo_destroy(ccr);
+		cairo_surface_destroy(cs);
+	}
 	printf("voice %s, %gx%g x%d, %d reps, ms (median; first: the first rep, no ink kept)\n", voice, V.W, V.H, SC, reps);
 	act("day -> next day", &fr, day0, day1, reps);
 	act("day -> week", &fr, day0, week0, reps);

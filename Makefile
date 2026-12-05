@@ -11,6 +11,7 @@
 #
 #   make check        the core tests and the offscreen renders (out/renders)
 #   make check-pim    the planner against a running glassine-pim (test/pim.sh starts one, in alpine)
+#   make check-speed  what a layout costs: the caches, and a big synthetic store inside a CPU-time bound (also part of check)
 #   make check-search the planner's search client against a stand-in service on a private bus (test/search.sh)
 
 CC ?= cc
@@ -193,13 +194,20 @@ $(O)/test_askbus: test/test_askbus.c $(O)/askbus.o $(O)/sample.o $(BASE_OBJ) tes
 check-search: $(O)/test_askbus
 	./$(O)/test_askbus bus
 
+# what a layout costs (the outside words kept, the store's lookups, a layout of a big store inside a bound of CPU time)
+$(O)/test_speed: test/test_speed.c $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h test/synth.h test/outside.h | $(O)
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
+
+check-speed: $(O)/test_speed
+	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_speed
+
 $(O)/test_scale: test/test_scale.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
 $(O)/render: test/render.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
+check: $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_speed $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
 	./$(O)/test_store
 	./$(O)/test_journal
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_ask
@@ -219,14 +227,18 @@ check: $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/tes
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_jview
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_editor
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_scale
+	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_speed
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_outside
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 1.6
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 2 150
 
 # bench: what a view change costs (test/bench.c); not part of check
-$(O)/bench: test/bench.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
-	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
+$(O)/synth.o: test/synth.c test/synth.h src/store.h | $(O)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(O)/bench: test/bench.c $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
 renders: $(O)/render
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render
@@ -241,4 +253,4 @@ install: all
 clean:
 	rm -rf $(O)
 
-.PHONY: all check check-pim check-search renders install clean
+.PHONY: all check check-pim check-search check-speed renders install clean
