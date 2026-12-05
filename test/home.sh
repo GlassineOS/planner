@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Prints the path of the directory that holds glassine-home/module.h (Home's module interface, packaged as
 # glassine-home-dev), as test/ui.sh does for GlassineOS/ui:
-#   $GLASSINE_HOME_INC if set, else the installed one, else ../home/include beside this repository,
+#   $GLASSINE_HOME_INC if set, else the installed one, else the include folder of a sibling Home checkout,
 #   else a clone of GlassineOS/home at $GLASSINE_HOME_REF (default: main) in out/home-src.
 set -eu
 R=$(cd "$(dirname "$0")/.." && pwd)
