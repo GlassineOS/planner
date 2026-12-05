@@ -283,6 +283,17 @@ static void pim_take(void)
 {
 	pim_watch(P.pim, P.v.ov == OV_PAGE ? P.v.title : 0);
 	int r = pim_dispatch(P.pim);
+	if (P.s.jtry[0]) { /* a server being tried once with a journal object (FR-024): what the store said */
+		const struct entry *o = jr_try_object(&P.s);
+		if (o && pim_refused_uid(P.pim, o->uid)) {
+			jr_try_result(&P.s, false, NULL);
+			store_save_settings(&P.s);
+			P.dirty = true;
+		} else if (o && o->item[0]) {
+			jr_try_result(&P.s, true, NULL);
+			store_save_settings(&P.s);
+		}
+	}
 	if (r & PIM_GONE)
 		P.v.pg_gone = true;
 	if ((P.v.ov == OV_CARD || P.v.ov == OV_PAGE || P.v.ov == OV_TITLE) && !store_get(&P.s, P.v.title)) {
@@ -1390,17 +1401,17 @@ static void tap_(double x, double y, bool finger)
 		else if (h->arg == 1)
 			P.s.jr_index = (P.s.jr_index + 1) % 4;
 		else
-			P.s.jr_reply = (P.s.jr_reply + 1) % 3;
+			P.s.jr_reply = (P.s.jr_reply + 1) % 5;
 		store_save_settings(&P.s);
 		relayout_later();
 		break;
 	case A_JR_PLACE: /* the place chosen: moving what is there waits for the card (FR-024) */
-		if (h->arg >= 0 && h->arg < P.s.ncal && jr_cal_takes(&P.s.cals[h->arg]) &&
+		if (h->arg >= 0 && h->arg < P.s.ncal && (P.s.cals[h->arg].local ? jr_cal_takes(&P.s.cals[h->arg]) : jr_offer(&P.s.cals[h->arg])) &&
 		    strcmp(jr_cal(&P.s), P.s.cals[h->arg].href)) {
 			if (jr_cal_pending(&P.s, P.s.cals[h->arg].href) > 0)
 				v->jr_move = 2 + h->arg;
 			else { /* nothing there to move */
-				jr_cal_move(&P.s, P.s.cals[h->arg].href);
+				jr_place_pick(&P.s, P.s.cals[h->arg].href);
 				store_save_settings(&P.s);
 			}
 		}
@@ -1408,7 +1419,7 @@ static void tap_(double x, double y, bool finger)
 		break;
 	case A_JR_PLACE_GO:
 		if (h->arg == 1 && v->jr_move >= 2 && v->jr_move - 2 < P.s.ncal) {
-			jr_cal_move(&P.s, P.s.cals[v->jr_move - 2].href);
+			jr_place_pick(&P.s, P.s.cals[v->jr_move - 2].href);
 			store_save_settings(&P.s);
 			save();
 		}
@@ -1849,6 +1860,8 @@ static int notes_of(uint32_t id, int sc)
 	struct entry *e = store_get(&P.s, id);
 	if (!e)
 		return 0;
+	if (sc == SCOPE_FOLLOWING)
+		return jr_following(&P.s, e);
 	if (sc != SCOPE_ALL) {
 		struct entry *l[64];
 		return jr_notes(&P.s, e, l, 64);
@@ -1881,7 +1894,10 @@ static void delete_notes_done(int choice)
 	int sc = v->del_sc;
 	v->del_notes = 0, v->del_sc = -1;
 	if (e) {
-		jr_release(&P.s, e, choice == 2, sc == SCOPE_ALL);
+		if (sc == SCOPE_FOLLOWING)
+			jr_release_following(&P.s, e, choice == 2);
+		else
+			jr_release(&P.s, e, choice == 2, sc == SCOPE_ALL);
 		if (sc >= 0)
 			store_scope_delete(&P.s, v->title, sc);
 		else

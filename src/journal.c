@@ -16,7 +16,7 @@ bool jr_is(const struct entry *x)
 
 static bool takes(const struct pl_cal *c)
 {
-	return c && !c->ro && (c->kinds & CK_JOURNAL);
+	return c && !c->ro && !c->jr_why[0] && CAL_TAKES(c, CK_JOURNAL);
 }
 
 bool jr_cal_takes(const struct pl_cal *c)
@@ -228,4 +228,93 @@ int jr_release(struct store *s, const struct entry *ev, bool keep, bool all)
 		}
 	}
 	return n;
+}
+
+static bool following_of(const struct entry *x, const struct entry *ev)
+{
+	return x->kind == E_JOURNAL && x->ev[0] && x->ev_occ && !strcmp(x->ev, ev->uid) && x->ev_key >= ev->rid;
+}
+
+int jr_following(struct store *s, const struct entry *ev)
+{
+	int n = 0;
+	for (int i = 0; i < s->n; i++)
+		n += following_of(s->e[i], ev);
+	return n;
+}
+
+int jr_release_following(struct store *s, const struct entry *ev, bool keep)
+{
+	int n = 0;
+	for (int i = 0; i < s->n; i++) {
+		struct entry *x = s->e[i];
+		if (!following_of(x, ev) || (!keep && store_read_only(s, x)))
+			continue;
+		n++;
+		if (keep) {
+			if (ev->f.value)
+				title_of(ev, x->head, sizeof x->head);
+			x->ev[0] = 0, x->ev_occ = false, x->ev_key = 0;
+		} else {
+			store_delete(s, x->id);
+			i--;
+		}
+	}
+	return n;
+}
+
+/* ---- trying a server once (FR-024) ---- */
+
+int jr_offer(const struct pl_cal *c)
+{
+	if (!c || c->ro || c->jr_why[0])
+		return JR_OFFER_NO;
+	if (c->kinds & CK_JOURNAL)
+		return JR_OFFER_YES;
+	return c->kinds & CK_UNSAID ? JR_OFFER_TRY : JR_OFFER_NO;
+}
+
+bool jr_place_pick(struct store *s, const char *href)
+{
+	if (!href || !*href) /* On this device */
+		return jr_cal_move(s, "");
+	const struct pl_cal *c = store_cal(s, href);
+	int o = jr_offer(c);
+	if (o == JR_OFFER_NO)
+		return false;
+	if (o == JR_OFFER_TRY) {
+		snprintf(s->jprev, sizeof s->jprev, "%s", jr_cal(s));
+		snprintf(s->jtry, sizeof s->jtry, "%s", href);
+	}
+	return jr_cal_move(s, href);
+}
+
+const struct entry *jr_try_object(const struct store *s)
+{
+	const struct entry *o = NULL;
+	if (!s->jtry[0])
+		return NULL;
+	for (int i = 0; i < s->n; i++) {
+		const struct entry *x = s->e[i];
+		if (x->kind == E_JOURNAL && !strcmp(x->cal, s->jtry) && (!o || x->age < o->age))
+			o = x;
+	}
+	return o;
+}
+
+void jr_try_result(struct store *s, bool accepted, const char *why)
+{
+	if (!s->jtry[0])
+		return;
+	if (!accepted) {
+		struct pl_cal *c = (struct pl_cal *)store_cal(s, s->jtry);
+		if (c)
+			snprintf(c->jr_why, sizeof c->jr_why, "%s", why && *why ? why : "This server wouldn’t take a journal entry, so the journal can’t be kept there.");
+		char prev[PL_HREF];
+		snprintf(prev, sizeof prev, "%s", s->jprev);
+		s->jtry[0] = 0;
+		jr_cal_move(s, prev); /* its entries go back where they were */
+		jr_cal_choose(s, prev);
+	}
+	s->jtry[0] = s->jprev[0] = 0;
 }

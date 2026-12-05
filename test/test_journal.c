@@ -290,6 +290,39 @@ int main(void)
 		store_free(&r), store_free(&s);
 	}
 
+	for (int keep = 0; keep < 2; keep++) { /* "This and following events": the chosen occurrence's notes and the later ones'
+	   * get the person's choice; the earlier ones' and an every-occurrence note's never change */
+		struct store s;
+		store_init(&s, NULL);
+		CHECK(store_parse_ics(&s, WEEKLY));
+		int m1 = day_from_ymd(2027, 3, 1), m2 = m1 + 7, m3 = m1 + 14, m4 = m1 + 21;
+		struct entry *e[16], *occ[4], *nt[4];
+		int days[4] = { m1, m2, m3, m4 };
+		for (int i = 0; i < 4; i++) {
+			CHECK_INT(store_events(&s, days[i], e, 16), 1);
+			occ[i] = e[0];
+			nt[i] = write_entry(&s, days[i], "n", T0 + i, occ[i]->id);
+			CHECK(nt[i] && nt[i]->ev_occ);
+		}
+		CHECK_INT(jr_following(&s, occ[2]), 2); /* the third and fourth */
+		CHECK_INT(jr_following(&s, occ[1]), 3);
+		uint32_t before[2] = { nt[0]->id, nt[1]->id };
+		CHECK_INT(jr_release_following(&s, occ[2], keep), 2);
+		CHECK(store_get(&s, before[0]) && store_get(&s, before[1])); /* earlier ones stay */
+		CHECK(store_get(&s, before[0])->ev[0] && store_get(&s, before[1])->ev[0]); /* and keep their event */
+		CHECK(store_get(&s, before[0])->ev_occ && store_get(&s, before[1])->ev_occ);
+		if (keep) { /* plain entries of their dates, headed by the event's title */
+			CHECK_INT(jr_day(&s, m3, e, 16), 1);
+			CHECK_INT(jr_day(&s, m4, e, 16), 1);
+			CHECK(!e[0]->ev[0] && e[0]->head[0]);
+		} else {
+			CHECK_INT(jr_day(&s, m3, e, 16), 0);
+			CHECK_INT(jr_day(&s, m4, e, 16), 0);
+		}
+		CHECK_INT(jr_day(&s, m1, e, 16) + jr_day(&s, m2, e, 16), 2);
+		store_free(&s);
+	}
+
 	{ /* SC-002: the same recorded input through a slot note and a journal entry gives the same ink,
 	   * reading and state: writing in the journal is the planner's writing */
 		struct store s;
@@ -401,6 +434,63 @@ int main(void)
 		CHECK(store_load(&r));
 		CHECK_STR(jr_cal(&r), "/me/acc-1/");
 		store_free(&r), store_free(&s);
+	}
+	{ /* a fake server (Scenario 8): one that lists journal entries among a calendar's components is offered,
+	   * one that lists only events and to-dos isn't, one that says nothing is tried once with a journal
+	   * object and, when it refuses, isn't offered and the reason is kept */
+		struct fake {
+			struct pl_cal cal;
+			bool refuses;
+			const char *reason;
+		};
+		static struct fake F[4] = {
+			{ { "/me/lists/", "Lists", "cloud.example.org", CK_EVENT | CK_TODO | CK_JOURNAL, false, false, false, "a" }, false, NULL },
+			{ { "/me/ev/", "Events", "calendar.example.net", CK_EVENT | CK_TODO, false, false, false, "b" }, false, NULL },
+			{ { "/me/quiet-ok/", "Quiet", "mail.example.com", CK_EVENT | CK_TODO | CK_UNSAID, false, false, false, "c" }, false, NULL },
+			{ { "/me/quiet-no/", "Quiet too", "mail.example.org", CK_EVENT | CK_TODO | CK_UNSAID, false, false, false, "d" }, true,
+			  "The server answered 403: no journal entries here." },
+		};
+		struct store s;
+		store_init(&s, NULL);
+		store_cal_set(&s, &DEV);
+		for (int i = 0; i < 4; i++)
+			store_cal_set(&s, &F[i].cal);
+		CHECK_INT(jr_offer(store_cal(&s, "/me/lists/")), JR_OFFER_YES);
+		CHECK_INT(jr_offer(store_cal(&s, "/me/ev/")), JR_OFFER_NO);
+		CHECK_INT(jr_offer(store_cal(&s, "/me/quiet-ok/")), JR_OFFER_TRY);
+		CHECK(!jr_place_pick(&s, "/me/ev/")); /* not offered: nothing moves */
+		CHECK_STR(jr_cal(&s), "/me/device/");
+		/* the server that lists it: the journal goes there at once, nothing is tried */
+		struct entry *a = write_entry(&s, d, "one", T0, 0), *b = write_entry(&s, d, "two", T0 + 1, 0);
+		CHECK(jr_place_pick(&s, "/me/lists/") && !s.jtry[0]);
+		CHECK_STR(a->cal, "/me/lists/");
+		CHECK(jr_place_pick(&s, "") && !strcmp(a->cal, "/me/device/"));
+		/* one that says nothing and takes it: tried with the oldest entry, then kept */
+		CHECK(jr_place_pick(&s, "/me/quiet-ok/"));
+		CHECK_STR(s.jtry, "/me/quiet-ok/");
+		CHECK(jr_try_object(&s) == a && !strcmp(a->cal, "/me/quiet-ok/"));
+		jr_try_result(&s, !F[2].refuses, F[2].reason); /* the fake answers: accepted */
+		CHECK(!s.jtry[0]);
+		CHECK_STR(jr_cal(&s), "/me/quiet-ok/");
+		CHECK_STR(b->cal, "/me/quiet-ok/");
+		CHECK(!store_cal(&s, "/me/quiet-ok/")->jr_why[0]);
+		CHECK(jr_place_pick(&s, ""));
+		/* one that says nothing and refuses: the journal comes back, the calendar isn't offered, the reason shown */
+		CHECK(jr_place_pick(&s, "/me/quiet-no/"));
+		CHECK_STR(a->cal, "/me/quiet-no/");
+		jr_try_result(&s, !F[3].refuses, F[3].reason);
+		CHECK(!s.jtry[0]);
+		CHECK_STR(jr_cal(&s), "/me/device/");
+		CHECK_STR(a->cal, "/me/device/");
+		CHECK_STR(b->cal, "/me/device/");
+		CHECK_INT(jr_offer(store_cal(&s, "/me/quiet-no/")), JR_OFFER_NO);
+		CHECK_STR(store_cal(&s, "/me/quiet-no/")->jr_why, "The server answered 403: no journal entries here.");
+		CHECK(!jr_place_pick(&s, "/me/quiet-no/")); /* not offered again */
+		/* a refusal without the server's words says it plainly */
+		CHECK(jr_place_pick(&s, "/me/quiet-ok/"));
+		jr_try_result(&s, false, NULL);
+		CHECK(strstr(store_cal(&s, "/me/quiet-ok/")->jr_why, "wouldn’t take a journal entry") != NULL);
+		store_free(&s);
 	}
 	return t_done("journal");
 }

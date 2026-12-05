@@ -213,7 +213,12 @@ int main(void)
 	CHECK(find(&vd, A_JR_MARK, day)); /* the day's header bar */
 	vd.title = evn->id, vd.ov = OV_CARD;
 	view_layout(&vd, &s2, &L, cr);
-	CHECK(find(&vd, A_JR_NOTE, -1));
+	CHECK(find(&vd, A_EV_NOTE, -1) && !find(&vd, A_JR_NOTE, -1)); /* the card counts the notes ("1 note"), its page lists them */
+	view_paint(&vd, &s2, &L, cr);
+	vd.ov = OV_PAGE; /* the event's page: its notes under Journal, each opening the note, Add note below */
+	view_layout(&vd, &s2, &L, cr);
+	CHECK(find(&vd, A_JR_NOTE, -1) && find(&vd, A_EV_NOTE, -1));
+	CHECK(find(&vd, A_JR_NOTE, -1)->y + 48 <= find(&vd, A_EV_NOTE, -1)->y + 8);
 	view_paint(&vd, &s2, &L, cr);
 	vd.ov = OV_NONE;
 	view_layout(&vj, &s2, &L, cr);
@@ -224,7 +229,7 @@ int main(void)
 	/* the card from the journal page (a heading tap): the same card, over the page */
 	vj.title = evn->id, vj.ov = OV_CARD;
 	view_layout(&vj, &s2, &L, cr);
-	CHECK(find(&vj, A_EV_NOTE, -1) && find(&vj, A_JR_NOTE, -1) && find(&vj, A_EV_OPEN, -1));
+	CHECK(find(&vj, A_EV_NOTE, -1) && !find(&vj, A_JR_NOTE, -1) && find(&vj, A_EV_OPEN, -1));
 	view_paint(&vj, &s2, &L, cr);
 	vj.ov = OV_NONE;
 	/* the week overview and the month's days mark it too */
@@ -250,13 +255,13 @@ int main(void)
 		for (int pg = 0; pg < 3; pg++) {
 			vs.set_page = pg;
 			view_layout(&vs, &s3, &L, cr);
-			paper = paper || (find(&vs, A_JR_PAPER, 0) && find(&vs, A_JR_PAPER, 1));
+			paper = paper || find(&vs, A_JR_PAPER, -1);
 			place = place || find(&vs, A_SET_SHEET, 3);
 			sync = sync || find(&vs, A_JR_SET, 0);
 			idx = idx || find(&vs, A_JR_SET, 1);
 			rep = rep || find(&vs, A_JR_SET, 2);
 		}
-		CHECK(paper && place && sync && idx && rep);
+		CHECK(paper && place && !sync && idx && rep); /* the sync interval is dimmed while the journal is on this device */
 		vs.set_sheet = 3, vs.set_page = 0;
 		view_layout(&vs, &s3, &L, cr);
 		view_paint(&vs, &s3, &L, cr);

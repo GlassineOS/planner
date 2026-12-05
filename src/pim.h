@@ -34,6 +34,8 @@ void pim_gone_answer(struct pim *p, bool keep);
 void pim_set_default(struct pim *p, int kind, const char *href);
 /* the store has been read once since start (before that, saves wait in the journal) */
 bool pim_ready(const struct pim *p);
+/* the store refused to take a new object of this UID (not offered again in this run) */
+bool pim_refused_uid(const struct pim *p, const char *uid);
 /* nothing waits to be sent (tests) */
 bool pim_idle(const struct pim *p);
 void pim_close(struct pim *p);

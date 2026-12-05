@@ -631,8 +631,22 @@ static bool jr_mark(struct ctx *c, double cx, double cy, double px, int day)
 	bool m = false;
 	if (!jr_marks(c->s, day, day, &m) || !m)
 		return false;
-	icon(c, "M7 3h8l4 4v14H7z M15 3v4h4 M10 12h6 M10 16h6", cx, cy, px, c->L->ink);
-	hit(c, cx - px, cy - px, 2 * px, 2 * px, A_JR_MARK, day, 0);
+	if (c->paint) { /* a ribbon (the boards' RIBBON, 11 x 15), filled, its centre at cx, cy */
+		double k = px / 7.5;
+		cairo_t *cr = c->cr;
+		cairo_save(cr);
+		cairo_translate(cr, cx - 5.5 * k, cy - 7.5 * k);
+		cairo_scale(cr, k, k);
+		cairo_move_to(cr, 1, 0.75);
+		cairo_rel_line_to(cr, 9, 0);
+		cairo_rel_line_to(cr, 0, 13);
+		cairo_line_to(cr, 5.5, 11);
+		cairo_line_to(cr, 1, 13.75);
+		cairo_close_path(cr);
+		cairo_restore(cr);
+		lk_fill(cr, c->L->ink);
+	}
+	hit(c, cx - 14, cy - 24, 28, 48, A_JR_MARK, day, 0);
 	return true;
 }
 
@@ -915,6 +929,10 @@ static void bar(struct ctx *c)
 		hit(c, 16, cy - 20, bw, 40, A_WHOLE_BACK, 0, 0);
 		tx = 16 + bw + 12;
 	}
+	if (v->journal) { /* the date opens the date picker: a calendar before it (board journal.controls) */
+		icon(c, "M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5", 16 + 10, cy, 20, fg);
+		tx = 16 + 30;
+	}
 	/* the period, as much as fits */
 	char main[64], sub[96];
 	title_of(v, main, sizeof main, sub, sizeof sub);
@@ -927,7 +945,7 @@ static void bar(struct ctx *c)
 	if (v->per.kind == P_DAY && !v->journal) { /* the day's journal mark, by the day's name */
 		double w1 = fmin(ui_text_w(&c->g, &f1, main, &h1), maxw);
 		if (w1 + 34 < maxw)
-			jr_mark(c, tx + w1 + 20, cy, 11, v->per.start);
+			jr_mark(c, tx + w1 + 20, cy, 7, v->per.start);
 	}
 	if (c->paint) {
 		ui_text(&c->g, &f1, main, tx, top, 0, maxw, fg, &h1);
@@ -1263,7 +1281,10 @@ static void w_minimonth(struct ctx *c, struct wbox *b)
 				tc(c, &L->small, mm, x + 4, ey + 6, 0, 0, L->soft);
 			}
 		}
-		jr_mark(c, x + cw - 11, yy + 11, 6, day);
+		if (large)
+			jr_mark(c, x + cw - 14, yy + 14, 7, day);
+		else /* the mini month: small, in the corner, the event dot stays a dot */
+			jr_mark(c, x + cw - 7, yy + 8, 4, day);
 		hit(c, x, yy, cw, rh, A_DAY, day, 0);
 	}
 }
@@ -1290,7 +1311,7 @@ static void w_weekov(struct ctx *c, struct wbox *b)
 		double w2 = tb(c, &nf, n, dx + w1 + 5, y + 2 + 4 + 16, 0, 0, L->ink);
 		if (day == v->today)
 			box(c, dx + w1 + 5, y + 2 + 4 + 16 + 3, w2, 2, 0, 0, 0, L->ink);
-		jr_mark(c, dx + w1 + 5 + w2 + 14, y + 2 + 4 + 8, 7, day);
+		jr_mark(c, b->x + b->w - 16, y + 2 + 4 + 8, 7, day);
 		struct entry *e[16];
 		int ne = store_events(c->s, day, e, 16), cap = (int)floor((rh - 4) / 22);
 		if (cap < 1)
@@ -2013,7 +2034,7 @@ static void w_agenda(struct ctx *c, struct wbox *b, bool compact)
 		char t[16];
 		snprintf(t, sizeof t, "%s %d", DOW2[day_weekday(day)], d);
 		head(c, b, t, "", hh);
-		jr_mark(c, b->x + b->w - 18, b->y + hh / 2, 8, day);
+		jr_mark(c, b->x + b->w - 16, b->y + hh / 2, 7, day);
 		hit(c, b->x, b->y, b->w, hh, A_DAY, day, 0);
 	}
 	double top = !compact && nad ? 30 : 6;
@@ -2915,9 +2936,9 @@ static const int DEF_KIND[3] = { CK_EVENT, CK_TODO, CK_JOURNAL };
 /* the rows of the settings sheet v->set_sheet: 0 the planner's settings (board cog.settings,
  * sync.defaults), 1 Outside entries (sync.hand.settings), 2 New entries go to (sync.defaults) */
 /* the journal's setting names (FR-050): the choices each goes round */
-static const char *const JR_SYNC[3] = { "once a day", "hourly", "only when I ask" };
-static const char *const JR_INDEX[4] = { "daily", "on idle or charging", "hourly", "only when I ask" };
-static const char *const JR_REPLY[3] = { "30 seconds", "15 seconds", "60 seconds" };
+static const char *const JR_SYNC[3] = { "Once a day", "Hourly", "Only when I ask" };
+static const char *const JR_INDEX[4] = { "Once a day", "On idle or charging", "Hourly", "Only when I ask" };
+static const char *const JR_REPLY[5] = { "10 min", "2 min", "5 min", "20 min", "30 min" };
 
 /* the card that confirms moving the journal to another place (FR-024): how many entries and
  * notes go, Move, Keep them where they are */
@@ -2999,16 +3020,24 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 			const struct pl_cal *cl = &s->cals[i];
 			if (cl->ro || !(x = ROW()))
 				continue;
-			bool ok = jr_cal_takes(cl);
+			int off = cl->local ? (jr_cal_takes(cl) ? JR_OFFER_YES : JR_OFFER_NO) : jr_offer(cl);
+			bool ok = off != JR_OFFER_NO;
 			x->head = n == 1 ? "Keep the journal" : "";
+			if (cl->local && !x->sub[0])
+				snprintf(x->sub, sizeof x->sub, "the default · never synced");
 			snprintf(x->t, sizeof x->t, "%s", cl->local ? "On this device" : cl->name);
 			cal_sub(cl, x->sub, sizeof x->sub);
+			if (cl->local)
+				snprintf(x->sub, sizeof x->sub, "the default · never synced");
 			x->rad = !ok ? 2 : !strcmp(cur, cl->href);
 			x->soft = !ok;
-			if (!ok)
-				x->why = "This account’s calendar server doesn’t take journal entries.";
-			else
+			if (!ok) { /* refused when tried, or its server lists no journal entries */
+				x->why = cl->jr_why[0] ? cl->jr_why : "This server keeps events and to-dos only. It says it doesn’t take journal entries, so the journal can’t be kept there.";
+			} else {
+				if (off == JR_OFFER_TRY) /* it says nothing of what it keeps */
+					x->why = "This server doesn’t say what it keeps. The planner tries once with an entry when you pick it, and says why if it is refused.";
 				x->a = A_JR_PLACE, x->arg = i;
+			}
 		}
 		return n;
 	}
@@ -3110,37 +3139,36 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 	static char jplace[100], jsync[40], jindex[40], jreply[40];
 	if ((x = ROW())) {
 		x->head = "Journal";
-		snprintf(x->t, sizeof x->t, "Lined paper");
-		snprintf(x->sub, sizeof x->sub, "ruling is part of the page, never of the ink");
-		x->rad = !s->jr_blank, x->a = A_JR_PAPER, x->arg = 0;
+		snprintf(x->t, sizeof x->t, "Paper");
+		snprintf(x->sub, sizeof x->sub, "lined or blank, on every journal page");
+		x->end = s->jr_blank ? "Blank ›" : "Lined ›", x->a = A_JR_PAPER, x->arg = !s->jr_blank;
+	}
+	const struct pl_cal *jc = store_cal(s, jr_cal(s));
+	bool jdev = !jc || jc->local;
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "Where the journal is kept");
+		snprintf(jplace, sizeof jplace, "%s", jdev ? "On this device" : jc->name);
+		snprintf(x->sub, sizeof x->sub, "entries and event notes · %s", jdev ? "never synced" : "synced with it");
+		x->end = jdev ? "On this device ›" : jplace, x->a = A_SET_SHEET, x->arg = 3;
 	}
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "Blank paper");
-		x->rad = s->jr_blank, x->a = A_JR_PAPER, x->arg = 1;
-	}
-	if ((x = ROW())) {
-		const struct pl_cal *jc = store_cal(s, jr_cal(s));
-		snprintf(x->t, sizeof x->t, "Journal calendar");
-		snprintf(jplace, sizeof jplace, "%s", !jc || jc->local ? "On this device" : jc->name);
-		snprintf(x->sub, sizeof x->sub, "%s", jplace);
-		x->end = "›", x->a = A_SET_SHEET, x->arg = 3;
-	}
-	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "Sync the journal");
-		snprintf(x->sub, sizeof x->sub, "the planner never waits for it");
+		snprintf(x->t, sizeof x->t, "How often it syncs");
+		snprintf(x->sub, sizeof x->sub, "only when the journal is kept in an account");
 		snprintf(jsync, sizeof jsync, "%s", JR_SYNC[s->jr_sync % 3]);
-		x->end = jsync, x->a = A_JR_SET, x->arg = 0;
+		x->end = jsync, x->soft = jdev; /* applies only to an account: dimmed on this device */
+		if (!jdev)
+			x->a = A_JR_SET, x->arg = 0;
 	}
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "Update the index");
-		snprintf(x->sub, sizeof x->sub, "never while you write");
+		snprintf(x->t, sizeof x->t, "Search index");
+		snprintf(x->sub, sizeof x->sub, "how often the planner hands its entries to the system’s search");
 		snprintf(jindex, sizeof jindex, "%s", JR_INDEX[s->jr_index % 4]);
 		x->end = jindex, x->a = A_JR_SET, x->arg = 1;
 	}
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "A reply note stays");
-		snprintf(x->sub, sizeof x->sub, "before it closes by itself");
-		snprintf(jreply, sizeof jreply, "%s", JR_REPLY[s->jr_reply % 3]);
+		snprintf(x->t, sizeof x->t, "The paper’s reply closes after");
+		snprintf(x->sub, sizeof x->sub, "with no touch, or when the screen sleeps");
+		snprintf(jreply, sizeof jreply, "%s", JR_REPLY[s->jr_reply % 5]);
 		x->end = jreply, x->a = A_JR_SET, x->arg = 2;
 	}
 	/* the agenda's hours: of this template's first agenda */
@@ -3222,15 +3250,15 @@ static void settings(struct ctx *c)
 		} else
 			lk_rule(c->cr, 0, y, W, 1.5, L->ink, 0);
 	}
-	static const char *const TITLE[4] = { "Planner settings", "Outside entries", "New entries go to", "Journal calendar" };
+	static const char *const TITLE[4] = { "Planner settings", "Outside entries", "New entries go to", "Where the journal is kept" };
 	static const char *const LEAD[4] = {
 		"Ink is always kept as written; these change only how it is shown.",
 		"How the words of entries you didn’t write here are shown: events and to-dos from your phone or a shared calendar. "
 		"The same for every calendar; your own ink and words never change.",
 		"The calendar an entry you write here goes to, by its kind. Only calendars that take that kind are listed; "
 		"read-only ones never are. Moving one entry: its page’s Calendar row.",
-		"Where journal entries and event notes are kept: on this device, never synced, or in one of your accounts. "
-		"Changing it moves what is there, with its ink.",
+		"Journal entries and event notes are kept in one place. On this device they never leave it; in an account they "
+		"sync with that account, as often as you say. Only accounts whose server takes journal entries are offered.",
 	};
 	int sheet = v->set_sheet >= 0 && v->set_sheet < 4 ? v->set_sheet : 0;
 	if (!c->paint)
@@ -4098,7 +4126,7 @@ static void run_(struct ctx *c_)
 			how = 3;
 		}
 		v->how = how;
-		v->hidden_count = count_hidden(s, v->t, v->per);
+		v->hidden_count = v->journal ? 0 : count_hidden(s, v->t, v->per); /* the journal has no hidden entries */
 		v->land = v->W > v->H;
 	}
 	if (v->ed && v->ed->t) {
@@ -4685,10 +4713,10 @@ static void event_card(struct ctx *c)
 	bool ro = cal && cal->ro;
 	/* its notes (spec 003 FR-014): Add note, and the notes listed, a tap goes to one */
 	struct entry *nl[32];
-	int nn = e && !ro && !ask ? jr_notes(c->s, e, nl, 32) : 0, nshown = nn < 3 ? nn : 3;
-	double nth = nshown ? nshown * 38 + (nn > nshown ? 22 : 0) : 0;
+	int nn = e && !ro && !ask ? jr_notes(c->s, e, nl, 32) : 0; /* its notes are counted on the card, listed on its page (board journal.event) */
+	double nth = 0;
 	bool nask = ask && v->del_notes > 0; /* "This event has n notes": two choices (FR-019) */
-	double CW = fmax(!ro && !ask ? 400 : EC_W, fmin(v->W - 16, r + 24));
+	double CW = fmax(!ro && !ask ? 392 : EC_W, fmin(v->W - 16, r + 24));
 	k = r + 24 > CW ? (CW - 24) / fmax(r, 1) : 1;
 	UiFont nf = fpx(L->body, L->voice == V_STATIONERY ? 16 : 13.5);
 	double nlh = 0;
@@ -4725,6 +4753,8 @@ static void event_card(struct ctx *c)
 	if (e) {
 		char t[80 + 70];
 		ev_fact(e, t, sizeof t);
+		if (nn > 0)
+			snprintf(t + strlen(t), sizeof t - strlen(t), " · %d %s", nn, nn == 1 ? "note" : "notes");
 		if (cal && c->s->ncal > 1 && !ro) /* its calendar, when there is more than one (FR-003; read-only: the note names it) */
 			snprintf(t + strlen(t), sizeof t - strlen(t), " · %s", cal->name);
 		UiFont ff = fam(L->mono, 400, 0, 12);
@@ -4739,41 +4769,6 @@ static void event_card(struct ctx *c)
 		if (c->paint)
 			ui_text_wrap(&c->g, &nf, t, x + 12, yy + 7, CW - 24, 1, 1.35, L->ink);
 		yy += roh;
-		if (c->paint)
-			lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
-	}
-	if (nshown) {
-		UiFont mf = fam(L->mono, 500, 0, 12.5f);
-		for (int i = 0; i < nshown; i++) {
-			double ry = yy + i * 38;
-			char tm[16];
-			jr_time(nl[i], tm, sizeof tm);
-			tc(c, &mf, tm, x + 12, ry + 19, 0, 0, L->soft);
-			if (c->paint && (nl[i]->f.ns || nl[i]->f.nw)) {
-				double rr, bb, tp = ink_top(&nl[i]->f), kk = 0.8;
-				field_extent(&nl[i]->f, &rr, &bb);
-				cairo_save(c->cr);
-				cairo_rectangle(c->cr, x + 62, ry + 3, CW - 62 - 34, 32);
-				cairo_clip(c->cr);
-				ink(c, &nl[i]->f, x + 62, ry + 8 - tp * kk, kk);
-				cairo_restore(c->cr);
-			} else if (nl[i]->f.value) {
-				UiFont tf = outside_font(c, 14);
-				tc(c, &tf, nl[i]->f.value, x + 62, ry + 19, 0, CW - 62 - 34, L->ink);
-			}
-			tc(c, &mf, "›", x + CW - 14, ry + 19, 2, 0, L->soft);
-			hit(c, x, ry, CW, 38, A_JR_NOTE, 0, nl[i]->id);
-			if (i + 1 < nshown && c->paint)
-				rule(c, x, ry + 37, CW);
-		}
-		yy += nshown * 38;
-		if (nn > nshown) {
-			char mm[24];
-			snprintf(mm, sizeof mm, "+%d more notes", nn - nshown);
-			UiFont mf2 = fam(L->mono, 400, 0, 11.5f);
-			tc(c, &mf2, mm, x + 12, yy + 11, 0, 0, L->soft);
-			yy += 22;
-		}
 		if (c->paint)
 			lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
 	}
@@ -4798,8 +4793,8 @@ static void event_card(struct ctx *c)
 		btn_r(c, bx, yy + 10, "Keep", 0, A_DEL_KEEP, 0, v->title);
 	} else {
 		bx -= btn_r(c, bx, yy + 10, "Open", 1, A_EV_OPEN, 0, v->title) + 8;
-		bx -= btn_r(c, bx, yy + 10, "Delete event", 0, A_EV_ASK, 0, v->title) + 8;
-		btn_r(c, bx, yy + 10, "Add note", 0, A_EV_NOTE, 0, v->title);
+		bx -= btn_r(c, bx, yy + 10, "Add note", 0, A_EV_NOTE, 0, v->title) + 8;
+		btn_r(c, bx, yy + 10, "Delete event", 0, A_EV_ASK, 0, v->title);
 	}
 	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
 	/* a tap outside closes it, and the asking card keeps the event */
@@ -5028,6 +5023,47 @@ static void pg_step(struct ctx *c, const char *t, double x, double y, int arg)
 	hit(c, x, y, 40, 40, A_PG_TIME, arg, c->v->title);
 }
 
+/* the page's Journal row: the event's notes, each a line of its ink and the time begun, a tap opens it,
+ * Add note below (spec 003 FR-014; board journal.event) */
+static double pg_journal(struct ctx *c, struct entry *e, double kx, double vx, double vw, double y)
+{
+	const struct look *L = c->L;
+	struct entry *nl[32];
+	int nn = jr_notes(c->s, e, nl, 32);
+	pg_key(c, "Journal", kx, y + 6 + 16 + (nn ? 4 : 0));
+	double yy = y + 6;
+	UiFont mf = fam(L->mono, 500, 0, 12.5f);
+	for (int i = 0; i < nn; i++) {
+		char tm[16];
+		jr_time(nl[i], tm, sizeof tm);
+		tc(c, &mf, tm, vx + 2, yy + 24, 0, 0, L->soft);
+		if (c->paint && (nl[i]->f.ns || nl[i]->f.nw)) {
+			double rr, bb, tp = ink_top(&nl[i]->f), kk = 0.9;
+			field_extent(&nl[i]->f, &rr, &bb);
+			cairo_save(c->cr);
+			cairo_rectangle(c->cr, vx + 58, yy + 4, vw - 58 - 30, 40);
+			cairo_clip(c->cr);
+			ink(c, &nl[i]->f, vx + 58, yy + 10 - tp * kk, kk);
+			cairo_restore(c->cr);
+		} else if (nl[i]->f.value) {
+			UiFont tf = outside_font(c, 15);
+			tc(c, &tf, nl[i]->f.value, vx + 58, yy + 24, 0, vw - 58 - 30, L->ink);
+		}
+		tc(c, &mf, "›", vx + vw - 6, yy + 24, 2, 0, L->soft);
+		if (c->paint)
+			rule(c, vx, yy + 47, vw);
+		hit(c, vx, yy, vw, 48, A_JR_NOTE, 0, nl[i]->id);
+		yy += 48;
+	}
+	UiFont bf = btn_font(L);
+	double bw = tw(c, &bf, "Add note") + 28 + 30;
+	box(c, vx, yy + 8, bw, 48, L->ui_r, L->edge, L->ink, L->paper);
+	icon(c, "M12 5v14 M5 12h14", vx + 12 + 10, yy + 8 + 24, 18, L->ink);
+	tc(c, &bf, "Add note", vx + 12 + 28, yy + 8 + 24, 0, 0, L->ink);
+	hit(c, vx, yy + 8, bw, 48, A_EV_NOTE, 0, e->id);
+	return yy + 8 + 48 + 12;
+}
+
 static void event_page(struct ctx *c)
 {
 	const struct look *L = c->L;
@@ -5242,6 +5278,7 @@ static void event_page(struct ctx *c)
 	pg_key(c, "Notes", kx, y + 6 + 16);
 	pg_field(c, e, EF_NOTES, vx, y + 6, vw, 4, 36);
 	y += 6 + 4 * 36 + 12;
+	y = pg_journal(c, e, kx, vx, vw, y); /* its notes (spec 003 FR-014; board journal.event) */
 	pg_key(c, "With", kx, y + 6 + 16);
 	pg_field(c, e, EF_WITH, vx, y + 6, vw, 2, 36);
 	y += 6 + 2 * 36 + 12;

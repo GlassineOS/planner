@@ -6,7 +6,7 @@
 
 #define JR_PITCH 40.0   /* a ruled line */
 #define JR_TX 76.0      /* where an entry's lines start */
-#define JR_TOP 56.0     /* the page's first row: the strip above it is the controls' (a finger tap) */
+#define JR_TOP 8.0     /* the page's first row: the strip above it is the controls' (a finger tap) */
 #define JR_STRIP 48.0
 #define JR_TOOLS_H 72.0 /* the tools at the foot (the board's .pj-tools) */
 #define JR_MAX 256
@@ -102,6 +102,8 @@ static double jr_head(struct ctx *c, const struct jgeom *g, struct entry *ev, co
 {
 	const struct look *L = c->L;
 	UiFont lf = L->tag;
+	if (L->voice == V_WHITE)
+		lf = fam(L->mono, 600, 0, 11), lf.tcase = UI_CASE_UPPER, lf.ls = 0.08f;
 	double hx = g->tx - 4, lx = hx + 2 + 18 + 10;
 	if (ev)
 		icon(c, JIC_LINK, hx + 2 + 9, y + 24, 18, L->soft);
@@ -241,8 +243,11 @@ static double jr_slots(struct ctx *c, const struct jgeom *g, double y)
 		}
 		char nm[48];
 		jr_slot_name(e[i]->slot, nm, sizeof nm);
-		tc(c, &L->tag, nm, g->tx + 6, y + 17, 0, fw - 200, L->soft);
-		double nw = tw(c, &L->tag, nm);
+		UiFont nmf = L->tag;
+		if (L->voice == V_WHITE)
+			nmf = fam(L->mono, 600, 0, 11), nmf.tcase = UI_CASE_UPPER, nmf.ls = 0.08f;
+		tc(c, &nmf, nm, g->tx + 6, y + 17, 0, fw - 200, L->ink);
+		double nw = tw(c, &nmf, nm);
 		tc(c, &L->tag, "slot", g->tx + 6 + nw + 10, y + 17, 0, 0, L->soft);
 		UiFont mf = fam(L->mono, 400, 0, 11);
 		double lw = tw(c, &mf, "changed in the day view");
@@ -272,8 +277,6 @@ static void jr_margin(struct ctx *c, const struct jgeom *g)
 	if (n <= 0 || g->mw < 40)
 		return;
 	double y = 76;
-	if (c->paint)
-		lk_rule(c->cr, g->mx, y, 1, 4 + n * 72, L->soft, 0);
 	cairo_t *cr = c->cr;
 	for (int i = 0; i < n; i++) {
 		double ey = y + 4 + i * 72;
@@ -368,7 +371,7 @@ static void jr_tools(struct ctx *c)
 		lk_fill(c->cr, L->paper);
 		lk_rule(c->cr, 0, y, W, 1.5, L->ink, 0);
 	}
-	UiFont bf = btn_font(L);
+	UiFont bf = fam(L->text, 600, 0, 15); /* the strip's words as the board has them: plain, not capitals */
 	double x = 12;
 	/* Paper: Lined | Blank */
 	double lw = tw(c, &bf, "Lined") + 24, bw = tw(c, &bf, "Blank") + 24;
@@ -486,15 +489,12 @@ static void jr_card(struct ctx *c)
 	if (e) {
 		jr_time(e, tm, sizeof tm);
 		jr_date(e, d, sizeof d);
-		int w = ask ? view_jr_words(c->s, e->id) : -1;
 		snprintf(fact, sizeof fact, "%s · %s", tm, d);
 		if (e->kind == E_JOURNAL && e->head[0]) {
 			char hd[160];
 			jr_heading(c->s, e, hd, sizeof hd);
 			snprintf(fact + strlen(fact), sizeof fact - strlen(fact), " · note on %s", hd);
 		}
-		if (w >= 0)
-			snprintf(fact + strlen(fact), sizeof fact - strlen(fact), " · %d %s", w, w == 1 ? "word" : "words");
 	} else
 		fact[0] = 0;
 	bool reading = e && e->f.value && *e->f.value;
