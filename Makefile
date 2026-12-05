@@ -21,10 +21,10 @@ PREFIX ?= /usr
 DESTDIR ?=
 
 O := out
-CORE := store ics tz rrule grid tfile editor settle content lanes hold rewrap
+CORE := store ics tz rrule grid tfile editor settle content lanes hold rewrap journal
 CORE_OBJ := $(CORE:%=$(O)/%.o)
 # the part of the core that doesn't use GlassineOS/ui (test_pim in a container without it)
-BASE := store ics tz rrule settle content lanes hold rewrap
+BASE := store ics tz rrule settle content lanes hold rewrap journal
 BASE_OBJ := $(BASE:%=$(O)/%.o)
 FLEX_OBJ := $(O)/grid.o $(O)/tfile.o $(O)/editor.o
 SCREEN := look view frame regions
@@ -156,6 +156,9 @@ $(O)/test_content: test/test_content.c $(CORE_OBJ) $(PROTO_H) test/t.h | $(O)
 $(O)/test_store: test/test_store.c $(O)/sample.o $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) -o $@ $< $(O)/sample.o $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
+$(O)/test_journal: test/test_journal.c $(O)/sample.o $(CORE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) -o $@ $< $(O)/sample.o $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
+
 $(O)/test_frame: test/test_frame.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
@@ -177,8 +180,9 @@ $(O)/test_scale: test/test_scale.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/
 $(O)/render: test/render.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_store $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
+check: $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
 	./$(O)/test_store
+	./$(O)/test_journal
 	./$(O)/test_tz
 	./$(O)/test_rrule
 	./$(O)/test_repeat

@@ -85,7 +85,15 @@ static const struct {
 	{ "journal",
 	  HEAD "BEGIN:VJOURNAL" E_ "UID:j-1" E_ "DTSTAMP:20270101T080000Z" E_ "DTSTART;VALUE=DATE:20270304" E_ "SUMMARY;X-A=1:Head" E_
 	  "DESCRIPTION;X-B=2:Body" E_ "STATUS:FINAL" E_ "CLASS:PRIVATE" E_ "END:VJOURNAL" E_ TAIL,
-	  TITLE },
+	  TITLE | MOVE },
+	/* a journal entry and an event note as the planner writes them (spec 003): another app keeps its
+	 * own lines, a text or a date changed here changes those lines alone (its link, its creation time) */
+	{ "journal note",
+	  HEAD "BEGIN:VJOURNAL" E_ "UID:n-1@planner.glassine" E_ "DTSTAMP:20270301T080000Z" E_ "CREATED:20270304T143000Z" E_
+	  "X-GLASSINE-CREATED:1804001400" E_ "X-GLASSINE-KIND:journal" E_ "DTSTART;VALUE=DATE:20270304" E_ "X-GLASSINE-PERIOD:day" E_
+	  "DESCRIPTION:a quick visit" E_ "RELATED-TO;RELTYPE=PARENT:ev-1@example.org" E_ "X-GLASSINE-OCC:1804000000" E_
+	  "X-GLASSINE-HEADING:dentist" E_ "CLASS:PRIVATE" E_ "X-OTHER;P=1:kept" E_ "END:VJOURNAL" E_ TAIL,
+	  TITLE | MOVE },
 	{ "bare line ends, any case",
 	  "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:x\nbegin:vevent\nuid:l-1\ndtstamp:20270101T080000Z\ndtstart:20270304T100000Z\n"
 	  "dtend:20270304T110000Z\nSummary;language=en:Lower\nx-odd;a=\"b:c\":d\nend:vevent\nEND:VCALENDAR\n",
@@ -498,7 +506,7 @@ int main(void)
 			const char *names = "|";
 			struct entry *ev[32];
 			switch (what) {
-			case TITLE: field_set_value(&e->f, "A changed title; with, commas", NULL, 0), names = e->kind == E_NOTE ? "|DESCRIPTION|" : "|SUMMARY|"; break;
+			case TITLE: field_set_value(&e->f, "A changed title; with, commas", NULL, 0), names = e->kind == E_NOTE || e->kind == E_JOURNAL ? "|DESCRIPTION|" : "|SUMMARY|"; break;
 			case NOTES: field_set_value(&e->xf[EF_NOTES - 1], "New notes", NULL, 0), names = "|DESCRIPTION|"; break;
 			case MOVE: store_move(&s, e->id, e->per.start + 2), names = "|DTSTART|DTEND|DUE|"; break;
 			case LONGER: e->end += 30, names = "|DTEND|DURATION|"; break;

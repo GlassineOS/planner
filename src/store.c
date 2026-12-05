@@ -18,6 +18,7 @@
 
 #include "rrule.h"
 #include "store.h"
+#include "journal.h"
 #include "ics.h"
 #include "tz.h"
 
@@ -624,6 +625,8 @@ const char *store_cal_default(const struct store *s, enum ekind k)
 
 const char *store_cal_new(const struct store *s, enum ekind k)
 {
+	if (k == E_JOURNAL) /* the journal calendar, never the store's journal default (spec 003 FR-024) */
+		return jr_cal(s);
 	const char *d = store_cal_default(s, k);
 	const struct pl_cal *c = store_cal(s, d);
 	int ck = store_cal_kind(k);
@@ -885,7 +888,10 @@ struct entry *field_stroke(struct store *s, uint32_t *entry, int sub, const stru
 		e = store_add(s, mk->kind, mk->per);
 		if (!e)
 			return NULL;
-		e->rank = mk->rank;
+		if (mk->kind == E_JOURNAL) /* a note's row names its event by id (spec 003) */
+			jr_link(s, e, mk->rank ? store_get(s, (uint32_t)mk->rank) : NULL);
+		else
+			e->rank = mk->rank;
 		snprintf(e->slot, sizeof e->slot, "%s", mk->slot);
 		*entry = e->id;
 	}
@@ -1015,7 +1021,10 @@ struct entry *field_typed(struct store *s, uint32_t *entry, int sub, const struc
 		e = store_add(s, mk->kind, mk->per);
 		if (!e)
 			return NULL;
-		e->rank = mk->rank;
+		if (mk->kind == E_JOURNAL) /* a note's row names its event by id (spec 003) */
+			jr_link(s, e, mk->rank ? store_get(s, (uint32_t)mk->rank) : NULL);
+		else
+			e->rank = mk->rank;
 		snprintf(e->slot, sizeof e->slot, "%s", mk->slot);
 		*entry = e->id;
 	}
@@ -1095,6 +1104,7 @@ bool store_move(struct store *s, uint32_t id, int day)
 	if (period_eq(p, e->per))
 		return false;
 	e->per = p; /* its ink, reading and edits move with it (FR-021) */
+	jr_follow(s, e, false); /* an event's notes go with it (spec 003 FR-019) */
 	return true;
 }
 
@@ -1643,7 +1653,10 @@ static void fmt_date(char *o, size_t n, int day)
 	snprintf(o, n, "%04d%02d%02d", y, m, d);
 }
 
-static const char *KIND[] = { "event", "todo", "note", "priority", "habit", "habit-mark" };
+static const char *KIND[] = { "event", "todo", "note", "priority", "habit", "habit-mark", "journal" };
+_Static_assert(sizeof KIND / sizeof *KIND == E_NKINDS, "KIND");
+/* a note of a slot, or a journal entry (spec 003): its text is its DESCRIPTION (else its SUMMARY) */
+#define NOTELIKE(x) ((x)->kind == E_NOTE || (x)->kind == E_JOURNAL)
 static const char *REP_FREQ[] = { "", "DAILY", "WEEKLY", "MONTHLY", "YEARLY" };
 
 /* a handwriting field: its text as txt, its ink, neat ink, words, display and state as
@@ -2029,7 +2042,26 @@ static void entry_ics(struct store *s, struct buf *b, const struct entry *x)
 		snprintf(v, sizeof v, "%u", x->habit);
 		line(b, "X-GLASSINE-HABIT", v);
 	}
-	field_ics(b, &x->f, x->kind == E_NOTE && !x->sumtext ? "DESCRIPTION" : "SUMMARY", "", kept(x, K_TEXT + EF_TITLE));
+	field_ics(b, &x->f, NOTELIKE(x) && !x->sumtext ? "DESCRIPTION" : "SUMMARY", "", kept(x, K_TEXT + EF_TITLE));
+	if (x->kind == E_JOURNAL) { /* spec 003 FR-021, FR-022: when it was begun, its event, its heading */
+		time_t at = (time_t)(x->age > 0 ? x->age : 0);
+		struct tm tm;
+		gmtime_r(&at, &tm);
+		strftime(v, sizeof v, "%Y%m%dT%H%M%SZ", &tm);
+		line(b, "CREATED", v);
+		if (x->ev[0]) {
+			line(b, "RELATED-TO;RELTYPE=PARENT", x->ev);
+			if (x->ev_occ) {
+				snprintf(v, sizeof v, "%lld", x->ev_key);
+				line(b, "X-GLASSINE-OCC", v);
+			}
+		}
+		if (x->head[0]) {
+			char *t = esc_text(x->head);
+			line(b, "X-GLASSINE-HEADING", t);
+			free(t);
+		}
+	}
 	if (kept(x, K_REL))
 		lines_out(b, kept(x, K_REL));
 	if (x->kind == E_EVENT) {
@@ -3469,7 +3501,7 @@ bool store_parse_ics(struct store *s, const char *text)
 			}
 			free(att.p), att = (struct buf){ 0 };
 			if (nsum_raw) { /* a journal entry's SUMMARY: its text when it has no DESCRIPTION */
-				if (x->kind == E_NOTE && !x->f.value && !x->f.ns && nsum) {
+				if (NOTELIKE(x) && !x->f.value && !x->f.ns && nsum) {
 					x->f.value = nsum, nsum = NULL;
 					x->sumtext = true;
 					if (!planner)
@@ -3579,7 +3611,24 @@ bool store_parse_ics(struct store *s, const char *text)
 			to = NULL;
 		} else if (!strcmp(name, "X-GLASSINE-HABIT"))
 			to = NULL; /* a mark's habit: its RELATED-TO names it */
-		else if (!strcmp(name, "RELATED-TO")) {
+		else if (!strcmp(name, "RELATED-TO") && x->kind == E_JOURNAL && planner && !x->ev[0]) {
+			snprintf(x->ev, sizeof x->ev, "%s", val); /* an event note's event (spec 003 FR-022) */
+			to = NULL;
+		} else if (!strcmp(name, "X-GLASSINE-OCC") && x->kind == E_JOURNAL) {
+			x->ev_occ = true, x->ev_key = atoll(val);
+			to = NULL;
+		} else if (!strcmp(name, "X-GLASSINE-HEADING") && x->kind == E_JOURNAL) {
+			char *t = unesc_text(val);
+			snprintf(x->head, sizeof x->head, "%s", t ? t : "");
+			free(t);
+			to = NULL;
+		} else if (!strcmp(name, "CREATED") && NOTELIKE(x)) {
+			long long w;
+			if (tz_parse_value(val, &w) >= 1 && !x->age)
+				x->age = w; /* an outside entry's creation time orders it among the day's */
+			if (x->kind == E_JOURNAL)
+				to = NULL;
+		} else if (!strcmp(name, "RELATED-TO")) {
 			snprintf(rel, sizeof rel, "%s", val);
 			to = K ? &K->g[K_REL] : NULL;
 		} else if (!strcmp(name, "SUMMARY") || !strcmp(name, "DESCRIPTION") || !strcmp(name, "LOCATION") ||
@@ -3591,12 +3640,12 @@ bool store_parse_ics(struct store *s, const char *text)
 				sub = !strcmp(name, "SUMMARY") ? EF_TITLE : !strcmp(name, "LOCATION") ? EF_WHERE
 				      : !strcmp(name, "DESCRIPTION")                            ? EF_NOTES
 										: EF_WITH;
-			else if (x->kind == E_NOTE && !strcmp(name, "SUMMARY")) {
+			else if (NOTELIKE(x) && !strcmp(name, "SUMMARY")) {
 				free(nsum), free(nsum_raw);
 				nsum = unesc_text(val), nsum_raw = strdup(raw);
 				free(raw);
 				continue;
-			} else if (strcmp(name, x->kind == E_NOTE ? "DESCRIPTION" : "SUMMARY"))
+			} else if (strcmp(name, NOTELIKE(x) ? "DESCRIPTION" : "SUMMARY"))
 				sub = -1;
 			struct field *f = entry_sub(x, sub);
 			if (f) {
@@ -4116,6 +4165,8 @@ bool store_note(struct store *s, uint32_t id)
 		return true;
 	if (x->kind == E_MARK)
 		return store_save(s);
+	if (x->kind == E_EVENT)
+		jr_follow(s, x, true); /* its notes follow its title (spec 003 FR-018) */
 	mkdirs(s->dir);
 	if (s->pim && x->uid[0]) /* what the change is made to, before the change is noted */
 		orig_keep(s, orig_find(s, x->uid, x->item));
@@ -4195,6 +4246,10 @@ bool store_save_settings(struct store *s)
 	bput(&b, l, strlen(l));
 	for (int i = 0; i < s->nhide; i++) { /* spec 002 FR-004: a calendar hidden here */
 		snprintf(l, sizeof l, "hide %s\n", s->hide[i]);
+		bput(&b, l, strlen(l));
+	}
+	if (s->jcal[0]) {
+		snprintf(l, sizeof l, "journal %s\n", s->jcal);
 		bput(&b, l, strlen(l));
 	}
 	bool ok = write_atomic(s->dir, "settings.conf", b.p);
@@ -4291,6 +4346,8 @@ bool store_load(struct store *s)
 				s->outside_hand = OUT_ITIM;
 			else if (!strncmp(l, "hide ", 5) && l[5])
 				store_cal_show(s, l + 5, false);
+			else if (!strncmp(l, "journal ", 8) && l[8])
+				snprintf(s->jcal, sizeof s->jcal, "%s", l + 8); /* spec 003 FR-024 */
 		}
 		free(t);
 	}
