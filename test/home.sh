@@ -6,13 +6,14 @@
 #   else a clone of GlassineOS/home at $GLASSINE_HOME_REF (default: main) in out/home-src.
 set -eu
 R=$(cd "$(dirname "$0")/.." && pwd)
+SIB=$R/../home # the sibling checkout
 if [ -n "${GLASSINE_HOME_INC:-}" ]; then
     [ -f "$GLASSINE_HOME_INC/glassine-home/module.h" ] || { echo "GLASSINE_HOME_INC=$GLASSINE_HOME_INC: no glassine-home/module.h" >&2; exit 1; }
     echo "$GLASSINE_HOME_INC"
 elif [ -f /usr/include/glassine-home/module.h ]; then
     echo /usr/include
-elif [ -f "$R/../home/include/glassine-home/module.h" ]; then
-    cd "$R/../home/include" && pwd
+elif [ -f "$SIB/include/glassine-home/module.h" ]; then
+    cd "$SIB/include" && pwd
 else
     C=$R/out/home-src
     if [ ! -d "$C/.git" ]; then
