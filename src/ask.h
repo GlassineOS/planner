@@ -193,6 +193,20 @@ uint32_t ask_begin(struct ask *A, struct store *s, uint32_t id, const struct ask
  * AE_INDEX when the index changed (a batch took) */
 enum { AE_NOTE = 1, AE_INDEX = 2 };
 int ask_dispatch(struct ask *A, struct store *s, struct ask_note *note);
+/* a run without a window: the service asks an app that is not running by calling its bus name, which
+ * the bus answers by starting the app from its activation file (search 001 FR-022; data/
+ * org.glassine.Planner.service: glassine-planner --resubmit). The run holds the name, takes the
+ * request, hands the documents over when the device is idle or charging (nothing of the planner's own
+ * touches is there to say so: charging, or env->idle_ms), and is done when the resubmission and its
+ * FinishReread are. ask_serve is one step of it, called in a loop with env->mode 3 (no interval batches). */
+enum { ASK_SERVE_WAIT, ASK_SERVE_DONE, ASK_SERVE_GAVE_UP };
+struct ask_serve {
+	long long t0_ms;   /* when the run began (set by the first step) */
+	bool seen;         /* the request came */
+};
+/* first_ms: how long to wait for the request to come; max_ms: how long the whole run may take (the
+ * service asks again at its next start) */
+int ask_serve(struct ask *A, struct store *s, const struct ask_env *env, struct ask_serve *st, long long first_ms, long long max_ms);
 /* the date of the newest entry the service knows */
 int ask_foot(const struct ask *A);
 /* the latest question's number, the text last asked */

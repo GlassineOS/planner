@@ -234,6 +234,7 @@ renders: $(O)/render
 install: all
 	install -Dm755 $(O)/glassine-planner $(DESTDIR)$(PREFIX)/bin/glassine-planner
 	install -Dm644 data/glassine-planner.desktop $(DESTDIR)$(PREFIX)/share/applications/glassine-planner.desktop
+	sed 's|/usr/bin/|$(PREFIX)/bin/|' data/org.glassine.Planner.service | install -Dm644 /dev/stdin $(DESTDIR)$(PREFIX)/share/dbus-1/services/org.glassine.Planner.service
 	for f in PatrickHand-Regular.ttf PatrickHand-OFL.txt Itim-Regular.ttf Itim-OFL.txt NOTICE.md; do \
 		install -Dm644 data/fonts/$$f $(DESTDIR)$(PREFIX)/share/fonts/glassine-planner/$$f || exit 1; done
 
