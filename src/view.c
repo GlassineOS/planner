@@ -2793,7 +2793,7 @@ static void text_fields(struct ctx *c)
 
 static const char *kind_word(enum ekind k)
 {
-	return k == E_EVENT ? "event" : k == E_TODO ? "to-do" : k == E_NOTE ? "note" : k == E_PRIO ? "priority" : "habit";
+	return k == E_EVENT ? "event" : k == E_TODO ? "to-do" : k == E_NOTE ? "note" : k == E_JOURNAL ? "entry" : k == E_PRIO ? "priority" : "habit";
 }
 
 static UiFont btn_font(const struct look *L); /* planner.css .pl-btn (with the editor's buttons) */

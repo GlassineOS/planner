@@ -873,6 +873,13 @@ static void journal_run(struct ctx *c)
 			c->fixed = false;
 			hits_front(v, mark);
 		}
+		if (v->tm) { /* text mode: the bar above the keyboard (Done, Neaten, Autograph) is first in line */
+			int m3 = v->nh;
+			c->fixed = true;
+			tbar(c);
+			c->fixed = false;
+			hits_front(v, m3);
+		}
 		/* the controls over the page: fixed to the screen, first in line for taps */
 		c->fixed = true;
 		int m2 = v->nh;
@@ -893,6 +900,8 @@ static void journal_run(struct ctx *c)
 	cairo_save(cr);
 	cairo_translate(cr, 0, -v->scroll);
 	journal_page(c);
+	if (v->tm) /* the field being typed in, as an ordinary text field with its caret, over its rows (the other views' text_fields) */
+		text_fields(c);
 	if (v->ov == OV_ENTRY)
 		jr_card(c);
 	if (v->ov == OV_ASK)

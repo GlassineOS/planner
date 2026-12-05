@@ -116,6 +116,21 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 	shot(s, voice, &v, "journal.card"), (*cnt)++;
 	v.jr_ask = true;
 	shot(s, voice, &v, "journal.card.confirm"), (*cnt)++;
+	/* typing into an entry (card: Type; spec 001 FR-012): its text as a text field with the caret, the keyboard up */
+	for (int land = 0; land < 2; land++) {
+		JV(.W = land ? 936 : 702, .H = land ? 662 : 896, .land = land);
+		shot(s, voice, &v, "tmp");
+		const struct vfield *f = view_field_of(&v, last);
+		static char text[160];
+		snprintf(text, sizeof text, "a long walk after dinner. the park smelled of rain.");
+		if (f) {
+			snprintf(v.tm_name, sizeof v.tm_name, "%s", f->name);
+			v.tm = 1, v.tm_text = text, v.tm_cur = 24, v.tm_neaten = true;
+			v.vis_h = v.H - 236;
+			v.scroll = view_scroll_to(&v, f);
+		}
+		shot(s, voice, &v, land ? "journal.type.landscape" : "journal.type"), (*cnt)++;
+	}
 	/* the reply note (spec 003 FR-041; boards journal.ask): the board's own page, a day with one entry and then
 	 * the question, free paper below; the answers are made-up entries on other days */
 	{

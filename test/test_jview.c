@@ -34,6 +34,69 @@ static struct entry *write_entry(struct store *s, int day, long long begun, int 
 	return x;
 }
 
+
+/* a copy of the pixels of the rectangle (x, y, w, h) of what was painted */
+static unsigned char *grab(cairo_surface_t *sf, int x, int y, int w, int h, int *n)
+{
+	cairo_surface_flush(sf);
+	int st = cairo_image_surface_get_stride(sf);
+	unsigned char *d = cairo_image_surface_get_data(sf), *o = malloc((size_t)w * h * 4);
+	for (int j = 0; j < h; j++)
+		memcpy(o + (size_t)j * w * 4, d + (size_t)(y + j) * st + (size_t)x * 4, (size_t)w * 4);
+	*n = w * h * 4;
+	return o;
+}
+
+/* typing into an entry (Type, text mode; spec 001 FR-012): the page shows the field as a text field with its
+ * caret, and what is typed or moved shows in the very next paint; the bar above the keyboard has its targets */
+static void test_typing(struct store *s, const struct look *L, cairo_t *cr, cairo_surface_t *sf, int day)
+{
+	struct view v = { .per = period_of(P_DAY, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
+	view_journal_open(&v, day);
+	view_layout(&v, s, L, cr);
+	const struct vfield *fe = NULL;
+	for (int i = 0; i < v.nf; i++)
+		if (v.f[i].k == F_ENTRY && !fe)
+			fe = &v.f[i];
+	CHECK(fe != NULL);
+	if (!fe)
+		return;
+	int fx = (int)fe->x - 6, fy = (int)fe->y, fw = (int)fe->w + 10, fh = 60;
+	view_paint(&v, s, L, cr);
+	int n0, n1, n2, n3;
+	unsigned char *ink = grab(sf, fx, fy, fw, fh, &n0);
+	/* text mode on this entry: the bar above the keyboard (Done) answers first, the field is a text field */
+	snprintf(v.tm_name, sizeof v.tm_name, "%s", fe->name);
+	v.tm = 1;
+	static char text[64];
+	snprintf(text, sizeof text, "Dentist at nine");
+	v.tm_text = text, v.tm_cur = 7;
+	view_layout(&v, s, L, cr);
+	CHECK(v.nh > 0 && v.hit[0].a == A_TM_DONE && v.hit[0].fixed);
+	CHECK(find(&v, A_TM_NEATEN, -1) && find(&v, A_TM_AUTOGRAPH, -1));
+	view_paint(&v, s, L, cr);
+	unsigned char *a = grab(sf, fx, fy, fw, fh, &n1);
+	CHECK(memcmp(ink, a, n0) != 0); /* the text field is over the ink */
+	/* a key typed: the text and the caret move; the next paint shows both */
+	snprintf(text, sizeof text, "Dentist at nine!");
+	v.tm_cur = (int)strlen(text);
+	view_paint(&v, s, L, cr);
+	unsigned char *b = grab(sf, fx, fy, fw, fh, &n2);
+	CHECK(memcmp(a, b, n1) != 0);
+	/* only the caret moved: the paint differs by it alone, in the field */
+	v.tm_cur = 3;
+	view_paint(&v, s, L, cr);
+	unsigned char *c = grab(sf, fx, fy, fw, fh, &n3);
+	CHECK(memcmp(b, c, n2) != 0);
+	/* out of text mode the ink is back as it was */
+	v.tm = 0, v.tm_name[0] = 0, v.tm_text = NULL;
+	view_layout(&v, s, L, cr);
+	view_paint(&v, s, L, cr);
+	unsigned char *d = grab(sf, fx, fy, fw, fh, &n3);
+	CHECK(memcmp(ink, d, n0) == 0);
+	free(ink), free(a), free(b), free(c), free(d);
+}
+
 int main(void)
 {
 	setenv("GLASSINE_PLANNER_TODAY", "2026-03-11", 1);
@@ -46,6 +109,7 @@ int main(void)
 	cairo_t *cr = cairo_create(sf);
 	struct entry *a = write_entry(&s, day, 1000000, 2), *b = write_entry(&s, day, 1000900, 1);
 	CHECK(a && b);
+	test_typing(&s, &L, cr, sf, day);
 	struct view v = { .per = period_of(P_DAY, day), .today = day, .W = 702, .H = 884, .hidden_kind = -1 };
 	view_journal_open(&v, day);
 	CHECK(v.journal && v.per.kind == P_DAY && v.per.start == day);
