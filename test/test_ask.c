@@ -463,6 +463,57 @@ int main(void)
 		store_free(&s);
 	}
 
+	/* ---- the note lies inside the page and below the asked entry's last line, whatever the entry's place (FR-041) ---- */
+	for (int land = 0; land < 2; land++)
+		for (int fill = 0; fill < 3; fill++) { /* 0: an entry near the top; 1: in the middle; 2: after a page full of entries */
+			struct store s;
+			store_init(&s, NULL);
+			int nfill = fill == 0 ? 0 : fill == 1 ? 4 : 14;
+			for (int i = 0; i < nfill; i++)
+				write_entry(&s, day, "an earlier line of the day, long enough to fill two ruled lines of the page here", 100 + i, 0);
+			struct entry *q = write_entry(&s, day, "when was the dentist last?", 9000, 0);
+			struct entry *res[10];
+			struct ask_hit hit[10];
+			for (int i = 0; i < 10; i++) {
+				char tx[80];
+				snprintf(tx, sizeof tx, "check-up number %d at the dentist", i);
+				res[i] = write_entry(&s, day - 1 - i, tx, 10 + i, 0);
+				hit_of(&hit[i], res[i], 0.9 - i * 0.05);
+			}
+			double W = land ? 936 : 702, H = land ? 662 : 896; /* the page area: the screen less its status bar */
+			cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, (int)W, (int)H);
+			struct view v = { .per = period_of(P_DAY, day), .today = day, .W = W, .H = H, .land = land, .hidden_kind = -1 };
+			view_journal_open(&v, day);
+			for (int more = 0; more < 2; more++) {
+				v.jr_entry = q->id, v.jr_to = q->id;
+				view_ask_begin(&v, q->id, 1 + more);
+				struct ask_note n;
+				memset(&n, 0, sizeof n);
+				n.seq = 1 + more;
+				ask_note_build(&s, hit, 10, &(struct ask_state){ 40, 0, 0, false, true }, q->id, day, &n);
+				if (more)
+					ask_note_more_tap(&n);
+				CHECK(view_ask_show(&v, &n));
+				paint(&v, &s, &L, sf);
+				const struct jrow *row = NULL;
+				for (int i = 0; i < v.njr; i++)
+					if (v.jr[i].id == q->id)
+						row = &v.jr[i];
+				CHECK(row != NULL);
+				if (row) {
+					CHECK(v.note.y >= row->y1); /* below its last line, never over it */
+					CHECK(v.note.y >= v.scroll && v.note.y + v.note.h <= H + v.scroll); /* inside the page */
+					CHECK(v.note.x >= 0 && v.note.x + v.note.w <= W);
+					CHECK(count(&v, A_ASK_RES) >= 1);
+				}
+				if (fill == 0 && !more) /* free paper below: eight, then More (portrait) */
+					CHECK(land || (count(&v, A_ASK_RES) == 8 && find(&v, A_ASK_MORE, -1)));
+				view_ask_close(&v);
+			}
+			cairo_surface_destroy(sf);
+			store_free(&s);
+		}
+
 	/* ---- the card: no Ask without a reading (FR-039) ---- */
 	{
 		struct store s;

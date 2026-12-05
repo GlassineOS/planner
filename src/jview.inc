@@ -622,7 +622,7 @@ static void note_lay(struct ctx *c, struct nlay *g)
 			row = &v->jr[i];
 	for (int pass = 0; pass < 2; pass++) {
 		g->y = (row ? row->y1 : v->H / 3.0) + 6;
-		g->room = (v->H - 40 + v->scroll) - g->y - 14;
+		g->room = (v->H + v->scroll) - g->y - 14; /* the page area below the asked entry (H is the page, the status bar not in it) */
 		if (!row || g->room >= NT_MIN_ROOM || c->paint || pass)
 			break;
 		double was = v->scroll;
