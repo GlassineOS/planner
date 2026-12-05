@@ -524,11 +524,9 @@ static void jr_card(struct ctx *c)
 		bx -= btn_r(c, bx, yy + 10, "Delete entry", 1, A_JR_DEL, 1, v->jr_entry) + 8;
 		btn_r(c, bx, yy + 10, "Keep", 0, A_JR_DEL, 0, v->jr_entry);
 	} else {
-#if PL_JOURNAL_ASK
-		if (reading)
+		if (reading) /* an entry with no reading has no Ask (FR-039) */
 			bx -= btn_r(c, bx, yy + 10, "Ask", 1, A_JR_ASK, 0, v->jr_entry) + 8;
-#endif
-		bx -= btn_r(c, bx, yy + 10, "Type", PL_JOURNAL_ASK ? 0 : 1, A_JR_TYPE, 0, v->jr_entry) + 8;
+		bx -= btn_r(c, bx, yy + 10, "Type", reading ? 0 : 1, A_JR_TYPE, 0, v->jr_entry) + 8;
 		if (!ro) { /* Delete entry, left of the others (the board's pj-left) */
 			double dw = tw(c, &bf, "Delete entry") + 28;
 			double dx = x + 12;
@@ -537,10 +535,304 @@ static void jr_card(struct ctx *c)
 			hit(c, dx, yy + 10, dw, 40, A_JR_DEL, 2, v->jr_entry);
 		}
 	}
-	(void)reading;
 	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
 	/* a tap outside closes it, the question's default being Keep */
 	hit(c, 0, 0, v->W, v->H + v->scroll, A_JR_DEL, 0, v->jr_entry);
+}
+
+
+/* ---- the paper's reply (FR-041 to FR-043; boards journal.ask, .pj-sticky): a sticky note laid on the page at
+ * the right, just below the asked entry, typed, never ink, with no title and no close mark ---- */
+
+#define NT_PAD_X 16.0
+#define NT_TOP 12.0
+#define NT_BOT 10.0
+#define NT_LEAD 30.0
+#define NT_FOOT 33.0
+#define NT_MORE 33.0   /* the More row, its dotted line with it */
+#define NT_MIN_H 118.0 /* lead, More and foot: what is left when nothing fits */
+#define NT_MIN_ROOM 150.0
+
+struct nlay {
+	double x, y, w, h, cw, room, content;
+	int vis;
+	bool more;
+	int lines[ASK_MAX];
+	double rowh[ASK_MAX];
+	int mn, sn;     /* lines of the message and its small print */
+	double msgh;
+};
+
+static ui_col mix(ui_col a, ui_col b, double pa)
+{
+	ui_col o = 0xff000000u;
+	for (int s = 0; s <= 16; s += 8)
+		o |= (ui_col)lround(((a >> s & 255) * pa + (b >> s & 255) * (1 - pa))) << s;
+	return o;
+}
+
+static void jr_day_text(int day, char *o, size_t n)
+{
+	int y, m, d;
+	day_to_ymd(day, &y, &m, &d);
+	snprintf(o, n, "%s %d %.3s", DOW3[day_weekday(day)], d, MON[m - 1]);
+}
+
+static const char *note_small(const struct view *v, const struct ask_note *n, char *buf, size_t bn)
+{
+	if (n->how == AH_MISSING)
+		return "Without it the paper can’t look by meaning.";
+	if (n->how == AH_EMPTY) {
+		static const char *const S[4] = {
+			"The planner hands its entries over once a day; something written today may be found tomorrow.",
+			"The planner hands its entries over when it is idle or charging; something written today may be found later.",
+			"The planner hands its entries over every hour; something written just now may be found within the hour.",
+			"The planner hands its entries over when you ask; they were just handed over, and are being read."
+		};
+		return S[n->index_mode < 0 || n->index_mode > 3 ? 0 : n->index_mode];
+	}
+	if (n->foot_day) {
+		char d[24];
+		jr_day_text(n->foot_day, d, sizeof d);
+		snprintf(buf, bn, "Something written since %s may not be in the index yet.", d);
+	} else
+		snprintf(buf, bn, "Something written just now may not be in the index yet.");
+	return buf;
+}
+
+static const char *note_msg(const struct ask_note *n)
+{
+	return n->how == AH_MISSING ? "The search service isn’t there." : n->how == AH_EMPTY ? "Nothing is in the index yet." : "Nothing related found.";
+}
+
+/* where the note lies and what it shows of its contents. In the layout pass the page may move for room
+ * (the asked entry is never covered): what the scroll was is kept and put back when the note goes */
+static void note_lay(struct ctx *c, struct nlay *g)
+{
+	struct view *v = c->v;
+	const struct look *L = c->L;
+	struct ask_note *n = &v->note;
+	memset(g, 0, sizeof *g);
+	g->w = round((v->land ? 0.5 : 0.66) * v->W);
+	g->x = v->W - 10 - g->w;
+	g->cw = g->w - 2 * NT_PAD_X;
+	const struct jrow *row = NULL;
+	for (int i = 0; i < v->njr; i++)
+		if (v->jr[i].id == n->asked)
+			row = &v->jr[i];
+	for (int pass = 0; pass < 2; pass++) {
+		g->y = (row ? row->y1 : v->H / 3.0) + 6;
+		g->room = (v->H + v->scroll) - g->y - 14; /* the page area below the asked entry (H is the page, the status bar not in it) */
+		if (!row || g->room >= NT_MIN_ROOM || c->paint || pass)
+			break;
+		double was = v->scroll;
+		if (view_jr_scroll(v, v->scroll + (NT_MIN_ROOM - g->room)) && n->scroll0 < 0)
+			n->scroll0 = was;
+	}
+	UiFont tf = typed_font(L, 16), mf = typed_font(L, 17), sf = typed_font(L, 14);
+	if (n->how == AH_RESULTS) {
+		int all = ask_note_shown(n);
+		bool paged = n->shown <= ASK_PAGE, more = ask_note_more(n);
+		double used = NT_TOP + NT_BOT + NT_LEAD + (n->foot_day ? NT_FOOT : 0);
+		int vis = 0;
+		for (int i = 0; i < all; i++) {
+			struct tline tl[8];
+			int k = wrap(c, &tf, n->row[i].text, g->cw, tl, 8);
+			g->lines[i] = k > 2 ? 2 : k;
+			g->rowh[i] = 6 + 18 + 3 + 21 * g->lines[i] + 6 + (i ? 1 : 0);
+			if (paged && i > 0 && used + g->rowh[i] + ((i + 1 < all || more) ? NT_MORE : 0) > g->room)
+				break; /* as many as fit, then More (FR-041) */
+			used += g->rowh[i];
+			vis++;
+		}
+		if (!paged)
+			vis = all;
+		g->vis = vis;
+		g->more = vis < all || more;
+		double rows = 0;
+		for (int i = 0; i < vis; i++)
+			rows += g->rowh[i];
+		g->content = NT_TOP + NT_LEAD + rows + (g->more ? NT_MORE : 0) + (n->foot_day ? NT_FOOT : 0) + NT_BOT;
+	} else {
+		char sb[160];
+		const char *small = note_small(v, n, sb, sizeof sb), *msg = note_msg(n);
+		struct tline tl[8];
+		g->mn = wrap(c, &mf, msg, g->cw, tl, 8);
+		g->sn = wrap(c, &sf, small, g->cw, tl, 8);
+		g->msgh = 4 + 24 * g->mn + 4 + 20 * g->sn + 6;
+		g->content = NT_TOP + g->msgh + 60 + (n->how == AH_NOTHING && n->foot_day ? NT_FOOT : 0) + NT_BOT;
+	}
+	/* the first result is always shown: the note is as tall as that takes, even when the room is short */
+	double floor_h = NT_MIN_H;
+	if (n->how == AH_RESULTS && g->vis > 0)
+		floor_h = fmax(floor_h, NT_TOP + NT_LEAD + g->rowh[0] + NT_MORE + (n->foot_day ? NT_FOOT : 0) + NT_BOT);
+	g->h = fmin(g->content, fmax(g->room, floor_h));
+	v->note_vis = g->vis;
+	v->note_max = fmax(0, g->content - g->h);
+	if (n->scroll > v->note_max)
+		n->scroll = v->note_max;
+	if (n->scroll < 0)
+		n->scroll = 0;
+}
+
+static void note_shape(cairo_t *cr, double x, double y, double w, double h)
+{
+	double r = 2, bl = 14;
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
+	cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
+	cairo_arc(cr, x + bl, y + h - bl, bl, M_PI / 2, M_PI);
+	cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
+	cairo_close_path(cr);
+}
+
+static void note_foot(struct ctx *c, const struct nlay *g, double y)
+{
+	const struct ask_note *n = &c->v->note;
+	if (!n->foot_day)
+		return;
+	const struct look *L = c->L;
+	char d[24], t[64];
+	jr_day_text(n->foot_day, d, sizeof d);
+	snprintf(t, sizeof t, "index up to %s", d);
+	if (c->paint)
+		lk_rule(c->cr, g->x + NT_PAD_X, y + 4, g->cw, 1, L->soft, 1);
+	UiFont ff = typed_font(L, 13);
+	ff.italic = 1;
+	tc(c, &ff, t, g->x + g->w - NT_PAD_X, y + 4 + 1 + 8 + 10, 2, g->cw, L->soft);
+}
+
+/* the note: laid out (its targets) or painted */
+static void ask_note_run(struct ctx *c)
+{
+	struct view *v = c->v;
+	struct ask_note *n = &v->note;
+	const struct look *L = c->L;
+	if (v->ov != OV_ASK || n->how == AH_NONE || n->how == AH_WAIT)
+		return;
+	struct nlay g;
+	note_lay(c, &g);
+	n->x = g.x, n->y = g.y, n->w = g.w, n->h = g.h;
+	v->pop_x = g.x, v->pop_y = g.y, v->pop_w = g.w, v->pop_h = g.h;
+	cairo_t *cr = c->cr;
+	if (c->paint) {
+		ui_col bg = mix(L->shade, L->paper, 0.28), rim = L->voice == V_STATIONERY ? L->ink : L->soft;
+		ui_col off = L->voice == V_STATIONERY ? L->shade : mix(L->shade, L->paper, 0.7);
+		note_shape(cr, g.x + 3, g.y + 4, g.w, g.h);
+		lk_fill(cr, off);
+		note_shape(cr, g.x - 1, g.y - 1, g.w + 2, g.h + 2);
+		lk_fill(cr, rim);
+		note_shape(cr, g.x, g.y, g.w, g.h);
+		lk_fill(cr, bg);
+		cairo_save(cr);
+		note_shape(cr, g.x, g.y, g.w, g.h);
+		cairo_clip(cr);
+		/* the tape: only what is inside the note shows */
+		cairo_rectangle(cr, g.x + g.w / 2 - 43, g.y - 6, 86, 16);
+		lk_fill(cr, mix(mix(L->shade, L->paper, 0.55), bg, 0.9));
+	} else
+		hit(c, g.x, g.y, g.w, g.h, A_NONE, 0, 0); /* a tap on it is a tap on the note: the ink under it can't be changed by mistake */
+	double sc = n->scroll, y = g.y + NT_TOP - sc, x = g.x + NT_PAD_X, rx = g.x + g.w - NT_PAD_X;
+	UiFont tf = typed_font(L, 16), lf = typed_font(L, 15), mon = fam(L->mono, 500, 0, 11.5f);
+	lf.italic = 1;
+	if (c->paint) {
+		cairo_rectangle(cr, g.x, g.y, g.w, g.h);
+		cairo_clip(cr);
+	}
+	if (n->how == AH_RESULTS) {
+		char lead[40];
+		snprintf(lead, sizeof lead, "%s", n->n == 1 ? "One thing is related:" : "Related, closest first:");
+		tc(c, &lf, lead, x, y + 12, 0, g.cw, L->soft);
+		y += NT_LEAD;
+		for (int i = 0; i < g.vis; i++) {
+			const struct ask_row *r = &n->row[i];
+			double top = y;
+			if (i && c->paint)
+				lk_rule(cr, x, y, g.cw, 1, L->soft, 1);
+			y += i ? 1 : 0;
+			char dt[24], m[48];
+			jr_day_text(r->day, dt, sizeof dt);
+			snprintf(m, sizeof m, "%s · %s", r->kind, dt);
+			tc(c, &mon, m, x, y + 6 + 9, 0, g.cw, L->soft);
+			struct tline tl[8];
+			wrap(c, &tf, r->text, g.cw, tl, 8);
+			for (int k = 0; k < g.lines[i]; k++) {
+				char ln[ASK_TEXT + 4];
+				int len = tl[k].n;
+				bool cut = k == 1 && g.lines[i] == 2 && tl[k].s + tl[k].n < (int)strlen(r->text) - 1;
+				snprintf(ln, sizeof ln, "%.*s%s", len, r->text + tl[k].s, cut ? "…" : "");
+				double ly = y + 6 + 18 + 3 + 21 * k + 10.5;
+				double lw = tc(c, &tf, ln, x, ly, 0, g.cw, L->ink);
+				if (r->done && c->paint) {
+					cairo_set_line_width(cr, 1.5);
+					cairo_move_to(cr, x, ly);
+					cairo_line_to(cr, x + fmin(lw, g.cw), ly);
+					col(cr, L->ink);
+					cairo_stroke(cr);
+				}
+			}
+			y += g.rowh[i] - (i ? 1 : 0);
+			if (!c->paint) { /* its target: where it shows */
+				double hy0 = fmax(top, g.y), hy1 = fmin(top + g.rowh[i], g.y + g.h);
+				if (hy1 > hy0)
+					hit(c, g.x, hy0, g.w, hy1 - hy0, A_ASK_RES, 0, r->id);
+			}
+		}
+		if (g.more) {
+			if (c->paint)
+				lk_rule(cr, x, y, g.cw, 1, L->soft, 1);
+			UiFont gf = typed_font(L, 15);
+			gf.weight = 500;
+			double mw = tw(c, &gf, "More");
+			tc(c, &gf, "More", rx - 24, y + 17, 2, 0, L->ink);
+			(void)mw;
+			icon(c, IC_CHEV_R, rx - 9, y + 17, 18, L->ink);
+			if (!c->paint) {
+				double hy0 = fmax(y, g.y), hy1 = fmin(y + NT_MORE, g.y + g.h);
+				if (hy1 > hy0)
+					hit(c, g.x, hy0, g.w, hy1 - hy0, A_ASK_MORE, 0, 0);
+			}
+			y += NT_MORE;
+		}
+	} else {
+		char sb[160];
+		const char *small = note_small(v, n, sb, sizeof sb), *msg = note_msg(n);
+		UiFont mf = typed_font(L, 17), sf = typed_font(L, 14);
+		struct tline tl[8];
+		int k = wrap(c, &mf, msg, g.cw, tl, 8);
+		y += 4;
+		for (int i = 0; i < k; i++) {
+			char ln[200];
+			snprintf(ln, sizeof ln, "%.*s", tl[i].n, msg + tl[i].s);
+			tc(c, &mf, ln, x, y + 12, 0, g.cw, L->ink);
+			y += 24;
+		}
+		y += 4;
+		k = wrap(c, &sf, small, g.cw, tl, 8);
+		for (int i = 0; i < k; i++) {
+			char ln[240];
+			snprintf(ln, sizeof ln, "%.*s", tl[i].n, small + tl[i].s);
+			tc(c, &sf, ln, x, y + 10, 0, g.cw, L->soft);
+			y += 20;
+		}
+		y += 6;
+		/* "Search the words": the planner's own search over the same words (FR-048) */
+		UiFont bf = btn_font(L);
+		double bw = 18 + 8 + tw(c, &bf, "Search the words") + 28, bx = rx - bw, by = y + 8;
+		box(c, bx, by, bw, 48, L->ui_r, L->edge, L->ink, L->paper);
+		icon(c, IC_SEARCH, bx + 14 + 9, by + 24, 18, L->ink);
+		tc(c, &bf, "Search the words", bx + 14 + 18 + 8, by + 24, 0, 0, L->ink);
+		if (!c->paint) {
+			double hy0 = fmax(by, g.y), hy1 = fmin(by + 48, g.y + g.h);
+			if (hy1 > hy0)
+				hit(c, bx, hy0, bw, hy1 - hy0, A_ASK_WORDS, 0, 0);
+		}
+		y += 60;
+	}
+	if (n->how == AH_RESULTS || (n->how == AH_NOTHING))
+		note_foot(c, &g, y);
+	if (c->paint)
+		cairo_restore(cr);
 }
 
 /* the whole journal screen */
@@ -555,6 +847,12 @@ static void journal_run(struct ctx *c)
 		mark = v->nh;
 		if (v->ov == OV_ENTRY) {
 			jr_card(c);
+			hits_front(v, mark);
+		}
+		if (v->ov == OV_ASK) { /* the reply note: its own targets first, then a tap anywhere else only takes it away */
+			ask_note_run(c);
+			if (v->note.how != AH_NONE)
+				hit(c, 0, 0, v->W, v->H + v->scroll, A_ASK_OUT, 0, 0);
 			hits_front(v, mark);
 		}
 		if (v->ov == OV_CARD || v->ov == OV_DELETE || v->ov == OV_SCOPE) { /* an event's card, from a heading or the margin */
@@ -592,6 +890,8 @@ static void journal_run(struct ctx *c)
 	journal_page(c);
 	if (v->ov == OV_ENTRY)
 		jr_card(c);
+	if (v->ov == OV_ASK)
+		ask_note_run(c);
 	cairo_restore(cr);
 	if (v->ov == OV_CARD || v->ov == OV_DELETE)
 		event_card(c);

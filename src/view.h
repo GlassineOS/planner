@@ -8,6 +8,7 @@
 #define PL_VIEW_H
 #include <cairo.h>
 #include <stdbool.h>
+#include "ask.h"
 #include "editor.h"
 #include "grid.h"
 #include "lanes.h"
@@ -27,12 +28,9 @@ double pl_ink_width(double pressure);
  * card that asks which occurrences of a repeating event a change applies to (spec 002 FR-032;
  * boards sync.scope.drag, sync.scope.write, sync.scope.delete) */
 enum overlay { OV_NONE, OV_INFO, OV_MENU, OV_HIDDEN, OV_PICKER, OV_SETTINGS, OV_TITLE, OV_MOVE, OV_CARD, OV_DELETE, OV_PAGE, OV_SCOPE,
-	       OV_ENTRY /* a journal entry's card (spec 003 FR-039; boards journal.write) */ };
-/* Ask on an entry's card (spec 003 FR-040) is the search part's: the card has no such action until
- * it is built, and this is the one switch the later piece turns on */
-#ifndef PL_JOURNAL_ASK
-#define PL_JOURNAL_ASK 0
-#endif
+	       OV_ENTRY, /* a journal entry's card (spec 003 FR-039; boards journal.write) */
+	       OV_ASK    /* the paper's reply note under the entry asked (FR-041; boards journal.ask): waiting for the answer
+			  * (nothing is shown) or laid on the page. The pen and the page's targets are not blocked by it */ };
 /* what the scope card asks about */
 enum { SC_TIME, SC_TEXT, SC_DELETE };
 
@@ -108,6 +106,9 @@ enum act {
 	 * index interval, 2 the reply note's timeout), the place chosen (arg the calendar, -1 On this device) and the
 	 * card that confirms moving the entries (arg 1 Move, 0 Keep them where they are) */
 	A_JR_SET, A_JR_PLACE, A_JR_PLACE_GO,
+	/* the reply note (FR-041 to FR-046): Ask on the card (id: the entry); a result (id: the entry it opens); More; "Search the
+	 * words" (the planner's own search, FR-048); a tap anywhere else (it goes, and does nothing else) */
+	A_ASK_RES, A_ASK_MORE, A_ASK_WORDS, A_ASK_OUT,
 };
 struct vhit {
 	double x, y, w, h;
@@ -278,6 +279,11 @@ struct view {
 	struct jrow jr[V_JROWS];
 	int njr;
 	double jr_new_y, jr_h;
+	/* OV_ASK: the note (FR-041). Not the person's ink, not in the store, in no entry: the page under it is the page
+	 * without it, byte for byte, when it is gone */
+	struct ask_note note;
+	int note_vis;            /* the results laid out now (the rest wait behind More or the note's scroll) */
+	double note_max;         /* how far its contents scroll */
 };
 
 struct hidden_group {
@@ -338,6 +344,23 @@ int view_jr_words(struct store *s, uint32_t id);
 bool view_jr_scroll(struct view *v, double to);
 /* the scroll that brings entry id into view */
 double view_jr_scroll_to(const struct view *v, uint32_t id);
+
+/* ---- the reply note (spec 003 FR-040 to FR-043, FR-046) ---- */
+/* Ask on entry's card: the card goes, the note waits for question seq (nothing is shown until the answer) */
+void view_ask_begin(struct view *v, uint32_t entry, uint32_t seq);
+/* the answer: laid down as the note (false: it is not wanted any more, the person turned the page or
+ * did something else, or asked again) */
+bool view_ask_show(struct view *v, const struct ask_note *n);
+/* the note goes: its page as it was (the scroll it moved for room is put back). true when one was there */
+bool view_ask_close(struct view *v);
+/* "More": the next results */
+void view_ask_more(struct view *v);
+/* the note's contents moved by dy (a finger's drag inside it): true when they moved */
+bool view_ask_scroll(struct view *v, double dy);
+/* a result opened (FR-046): a journal entry or event note on its journal page, an event on its card
+ * (its day), a to-do in its period's view; the note goes. Returns the entry to be shown (a to-do or event the
+ * view has no place for: the hidden list, as a search result's opening rule), else 0. false in *ok: the entry is gone */
+uint32_t view_ask_open(struct view *v, struct store *s, uint32_t id, bool *ok);
 
 bool view_whole_shown(const struct view *v);
 bool view_whole_back(struct view *v);

@@ -11,6 +11,7 @@
 #
 #   make check        the core tests and the offscreen renders (out/renders)
 #   make check-pim    the planner against a running glassine-pim (test/pim.sh starts one, in alpine)
+#   make check-search the planner's search client against a stand-in service on a private bus (test/search.sh)
 
 CC ?= cc
 PKG_CONFIG ?= pkg-config
@@ -21,10 +22,10 @@ PREFIX ?= /usr
 DESTDIR ?=
 
 O := out
-CORE := store ics tz rrule grid tfile editor settle content lanes hold rewrap journal
+CORE := store ics tz rrule grid tfile editor settle content lanes hold rewrap journal ask
 CORE_OBJ := $(CORE:%=$(O)/%.o)
 # the part of the core that doesn't use GlassineOS/ui (test_pim in a container without it)
-BASE := store ics tz rrule settle content lanes hold rewrap journal
+BASE := store ics tz rrule settle content lanes hold rewrap journal ask
 BASE_OBJ := $(BASE:%=$(O)/%.o)
 FLEX_OBJ := $(O)/grid.o $(O)/tfile.o $(O)/editor.o
 SCREEN := look view frame regions
@@ -106,8 +107,12 @@ $(O)/wl.o: src/wl.c src/*.h $(PROTO_H) $(UI_DEP) $(HW_DEP) | $(O)
 $(O)/pim.o: src/pim.c src/pim.h src/store.h | $(O)
 	$(CC) $(CFLAGS) $(PIM_CFLAGS) -c -o $@ $<
 
-$(O)/glassine-planner: $(O)/wl.o $(O)/pim.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
-	$(CC) $(CFLAGS) -I$(O)/proto -o $@ $(O)/wl.o $(O)/pim.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) \
+# the search service's client (ask.h): the bus calls, in a thread of their own
+$(O)/askbus.o: src/askbus.c src/ask.h src/store.h | $(O)
+	$(CC) $(CFLAGS) $(PIM_CFLAGS) -c -o $@ $<
+
+$(O)/glassine-planner: $(O)/wl.o $(O)/pim.o $(O)/askbus.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
+	$(CC) $(CFLAGS) -I$(O)/proto -o $@ $(O)/wl.o $(O)/pim.o $(O)/askbus.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) \
 	    $(SCREEN_LIBS) $(HW_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(PIM_LIBS) $(LDLIBS) $(UI_RPATH)
 
 # the planner as a client of the person's store: needs glassine-pim on the session bus
@@ -177,15 +182,28 @@ $(O)/test_editor: test/test_editor.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) tes
 $(O)/test_outside: test/test_outside.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
+# Ask's note, question, documents and rules (no bus)
+$(O)/test_ask: test/test_ask.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
+
+# the client against the service: absent (part of check), or against a stand-in on a private bus (test/search.sh)
+$(O)/test_askbus: test/test_askbus.c $(O)/askbus.o $(O)/sample.o $(BASE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) $(PIM_CFLAGS) -o $@ $< $(O)/askbus.o $(O)/sample.o $(BASE_OBJ) $(PIM_LIBS) $(LDLIBS)
+
+check-search: $(O)/test_askbus
+	./$(O)/test_askbus bus
+
 $(O)/test_scale: test/test_scale.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
 $(O)/render: test/render.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
+check: $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
 	./$(O)/test_store
 	./$(O)/test_journal
+	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_ask
+	DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus ./$(O)/test_askbus absent
 	./$(O)/test_tz
 	./$(O)/test_rrule
 	./$(O)/test_repeat
@@ -222,4 +240,4 @@ install: all
 clean:
 	rm -rf $(O)
 
-.PHONY: all check check-pim renders install clean
+.PHONY: all check check-pim check-search renders install clean

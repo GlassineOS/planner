@@ -116,6 +116,70 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 	shot(s, voice, &v, "journal.card"), (*cnt)++;
 	v.jr_ask = true;
 	shot(s, voice, &v, "journal.card.confirm"), (*cnt)++;
+	/* the reply note (spec 003 FR-041; boards journal.ask): the board's own page, a day with one entry and then
+	 * the question, free paper below; the answers are made-up entries on other days */
+	{
+		int dq = today - 20;
+		struct entry *e1 = jr_add(s, dq, NULL);
+		jr_write(e1, "light on the kitchen wall again. made soup for the week and had the radio on low.", base - 20 * 86400 + 7 * 3600 + 48 * 60);
+		struct entry *qe = jr_add(s, dq, NULL);
+		jr_write(qe, "when was the dentist last?", base - 20 * 86400 + 21 * 3600 + 32 * 60);
+		struct entry *r[10];
+		r[0] = jr_add(s, today - 2, ev);
+		jr_write(r[0], "she said the left side needs more care. a softer brush head, and floss every evening.", base - 2 * 86400 + 15 * 3600);
+		r[1] = ev;
+		r[2] = jr_add(s, today - 9, NULL);
+		jr_write(r[2], "toothache again. called for an appointment, they could see me on the ninth.", base - 9 * 86400 + 10 * 3600);
+		r[3] = store_add(s, E_TODO, (struct period){ P_DAY, today - 3 });
+		field_set_value(&r[3]->f, "buy a softer toothbrush", NULL, 0);
+		r[3]->done = true;
+		r[4] = jr_add(s, today - 5, NULL);
+		jr_write(r[4], "too many sweets at the party. my teeth hurt, remember to ask about it.", base - 5 * 86400 + 20 * 3600);
+		for (int i = 5; i < 10; i++) {
+			char tx[96];
+			snprintf(tx, sizeof tx, "check-up number %d at the dentist, nothing found", i);
+			r[i] = jr_add(s, today - 10 - i, NULL);
+			jr_write(r[i], tx, base - (10 + i) * 86400LL + 9 * 3600);
+		}
+		struct ask_hit h[10];
+		for (int i = 0; i < 10; i++) {
+			ask_key(r[i], h[i].key);
+			h[i].score = 0.9 - i * 0.05;
+		}
+		struct ask_state st = { 40, 0, 0, false, true };
+		struct ask_state none = { 0, 0, 0, false, true };
+		const char *names[] = { "ask", "ask.one", "ask.more", "ask.none", "ask.empty", "ask.missing" };
+		for (int k = 0; k < 12; k++) { /* portrait, then landscape */
+			v = (struct view){ .per = period_of(P_DAY, dq), .today = today, .W = k < 6 ? 702 : 936, .H = k < 6 ? 896 : 662,
+					   .land = k >= 6, .hidden_kind = -1 };
+			view_journal_open(&v, dq);
+			v.jr_entry = qe->id, v.jr_to = qe->id;
+			view_ask_begin(&v, qe->id, 1);
+			struct ask_note n;
+			memset(&n, 0, sizeof n);
+			n.seq = 1;
+			int kk = k % 6;
+			if (kk == 0)
+				ask_note_build(s, h, 5, &st, qe->id, today - 1, &n);
+			else if (kk == 1)
+				ask_note_build(s, h, 1, &st, qe->id, today - 1, &n);
+			else if (kk == 2)
+				ask_note_build(s, h, 10, &st, qe->id, today - 1, &n);
+			else if (kk == 3)
+				ask_note_build(s, h, 0, &st, qe->id, today - 1, &n);
+			else if (kk == 4)
+				ask_note_build(s, NULL, 0, &none, qe->id, today - 1, &n);
+			else {
+				n.how = AH_MISSING;
+				n.asked = qe->id;
+				strcpy(n.question, "x");
+			}
+			view_ask_show(&v, &n);
+			char nm[64];
+			snprintf(nm, sizeof nm, "journal.%s%s", names[kk], k < 6 ? "" : ".landscape");
+			shot(s, voice, &v, nm), (*cnt)++;
+		}
+	}
 	JV();
 	v.jr_events = true;
 	shot(s, voice, &v, "journal.margin"), (*cnt)++;
@@ -672,7 +736,7 @@ int main(int argc, char **argv)
 						v.sc_kind = SC_TIME;
 						v.drag = tc->id, v.drag_s0 = tc->start, v.drag_e0 = tc->end;
 						tc->start += 60, tc->end += 60;
-					} else if (k == 2) {
+					} else if (k % 6 == 2) {
 						v.sc_kind = SC_TEXT;
 						const struct pl_word *w = tc->f.nw ? &tc->f.w[tc->f.nw - 1] : NULL;
 						sample_ink(&tc->f, "room 3", w ? w->box[0] + w->box[2] + 5 : 60, 20, 78);
