@@ -189,6 +189,13 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 	JV();
 	v.jr_for = ev->id, v.jr_to_new = true;
 	shot(s, voice, &v, "journal.addnote"), (*cnt)++;
+	/* the event's notes as the boards have them: this day's two (14:55 and 16:10), in the order begun; the
+	 * reply note's sample entry of another day isn't one of them */
+	for (int i = 0; i < s->n; i++)
+		if (s->e[i]->kind == E_JOURNAL && s->e[i]->ev[0] && s->e[i]->per.start != today)
+			jr_link(s, s->e[i], NULL);
+	x = jr_add(s, today, ev);
+	jr_write(x, "asked about the x-ray from May. they will post a copy, bring it to the next check.", base + 16 * 3600 + 10 * 60);
 	/* the day, week and month with their marks, the event's card and page with the notes */
 	struct view w = { .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1 };
 	shot(s, voice, &w, "journal.marks.day"), (*cnt)++;

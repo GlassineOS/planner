@@ -232,6 +232,37 @@ int main(void)
 	view_layout(&vd, &s2, &L, cr);
 	CHECK(find(&vd, A_JR_NOTE, -1) && find(&vd, A_EV_NOTE, -1));
 	CHECK(find(&vd, A_JR_NOTE, -1)->y + 48 <= find(&vd, A_EV_NOTE, -1)->y + 8);
+	/* the notes are listed in the order begun, whatever order they were added in: a note begun
+	 * later but added first still stands below the earlier one */
+	{
+		struct entry *pre[8];
+		long long top = 0;
+		for (int i = 0, k = jr_notes(&s2, evn, pre, 8); i < k; i++)
+			top = pre[i]->age > top ? pre[i]->age : top;
+		struct entry *late = jr_add(&s2, day, evn);
+		field_set_value(&late->f, "late", NULL, 0);
+		late->age = top + 2000;
+		struct entry *early = jr_add(&s2, day, evn);
+		field_set_value(&early->f, "early", NULL, 0);
+		early->age = top + 1000;
+		struct entry *nl[8];
+		int nn = jr_notes(&s2, evn, nl, 8);
+		CHECK(nn >= 3);
+		for (int i = 1; i < nn; i++)
+			CHECK(nl[i - 1]->age <= nl[i]->age);
+		CHECK(nl[nn - 1] == late && nl[nn - 2] == early);
+		view_layout(&vd, &s2, &L, cr);
+		double py = -1;
+		int cnt = 0;
+		for (int i = 0; i < vd.nh; i++)
+			if (vd.hit[i].a == A_JR_NOTE) {
+				CHECK(vd.hit[i].y > py);
+				py = vd.hit[i].y, cnt++;
+			}
+		CHECK_INT(cnt, nn);
+		store_delete(&s2, late->id);
+		store_delete(&s2, early->id);
+	}
 	/* one Notes row: the event's notes stand below the typed notes' field, in the same row, and
 	 * Add note below them; nothing else is between (no row of its own) */
 	for (int i = 0; i < vd.nf; i++)
