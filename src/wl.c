@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -27,6 +28,7 @@
 #include "frame.h"
 #include "hold.h"
 #include "content.h"
+#include "place.h"
 #include "settle.h"
 #include "trace.h"
 #include "regions.h"
@@ -1173,6 +1175,41 @@ static void choose_period(struct period p)
 	P.v.per = p;
 	P.v.ov = OV_NONE;
 	relayout_later();
+}
+
+/* the place a widget of Home asked for (spec 004 FR-030): a day or a period, or an entry by the opening rule
+ * of a search result (an entry that is gone, or an occurrence of a series: its day) */
+static void place_apply(const struct place *pl)
+{
+	struct view *v = &P.v;
+	if (pl->kind == PLACE_NONE)
+		return;
+	v->search = false;
+	struct entry *e = pl->kind == PLACE_ENTRY ? place_entry(&P.s, pl) : NULL;
+	bool ok = false;
+	uint32_t f = e ? view_ask_open(v, &P.s, e->id, &ok) : 0;
+	if (e && ok) {
+		if (f)
+			P.find = f;
+		P.ask_end_ms = 0;
+		relayout_later();
+		return;
+	}
+	view_journal_close(v);
+	choose_period(pl->per);
+}
+
+/* a place was written for the running planner (inotify on its folder): taken once */
+static void place_take(void)
+{
+	char p[1100];
+	if (!place_path(p, sizeof p))
+		return;
+	struct place pl = place_read(p);
+	if (pl.kind == PLACE_NONE)
+		return;
+	unlink(p);
+	place_apply(&pl);
 }
 
 /* ---- the template editor (FR-045, FR-049): it only arranges, it is given no store to write ---- */
@@ -2938,6 +2975,13 @@ static void watch_voice(void)
 			*strrchr(f, '/') = 0;
 			inotify_add_watch(P.ino, f, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
 		}
+	/* a place a widget of Home asks the planner to open (spec 004): its file is written whole and renamed */
+	char pp[1100];
+	if (place_path(pp, sizeof pp) && strrchr(pp, '/')) {
+		*strrchr(pp, '/') = 0;
+		mkdir(pp, 0700);
+		inotify_add_watch(P.ino, pp, IN_CLOSE_WRITE | IN_MOVED_TO);
+	}
 	/* the device's time zone (spec 002 FR-040): /etc/localtime is replaced when it changes */
 	inotify_add_watch(P.ino, "/etc", IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE);
 }
@@ -3039,6 +3083,14 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++)
 		if (!strcmp(argv[i], "--resubmit"))
 			return resubmit_main();
+	/* the planner runs once (shell 001 FR-049); a place named on the command line (spec 004 FR-031) is the one file
+	 * the system hands an app: the running planner is given it, a new one starts there */
+	const char *placefile = NULL;
+	for (int i = 1; i < argc; i++)
+		if (argv[i][0] == '/')
+			placefile = argv[i];
+	if (!place_single(placefile))
+		return 0;
 	char dir[PATH_MAX];
 	data_dir(dir, sizeof dir);
 	store_init(&P.s, dir);
@@ -3059,6 +3111,13 @@ int main(int argc, char **argv)
 	P.v.today = day_today();
 	P.v.per = period_of(P_DAY, P.v.today);
 	P.v.hidden_kind = -1;
+	if (placefile) {
+		struct place pl = place_read(placefile);
+		char std[1100];
+		if (pl.kind != PLACE_NONE && place_path(std, sizeof std) && !strcmp(placefile, std))
+			unlink(std);
+		place_apply(&pl);
+	}
 
 	P.dpy = wl_display_connect(NULL);
 	if (!P.dpy) {
@@ -3243,6 +3302,7 @@ int main(int argc, char **argv)
 			while (read(P.ino, buf, sizeof buf) > 0)
 				;
 			reload_voice();
+			place_take();
 			if (store_tz_check(&P.s)) /* another zone: zoned events at their new local times */
 				relayout_later();
 		}

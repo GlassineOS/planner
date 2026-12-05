@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# This week: a widget of the planner for Home (planner spec 004), a module (module.so, drawn natively with the planner's
+# own drawing). The manifest is data, as a script widget's. Sizes are the card's, in design px: the body's least
+# and preferred heights (spec 004 FR-005) with Home's card chrome (62) added.
+name = "This week"
+icon = "view_week"
+description = "The seven days of the week and what is on them"
+min_width = 262
+preferred_width = 430
+min_height = 272
+preferred_height = 454
+order = 41
+reads = ["~/.local/share/glassine-planner/"]
+refresh = { on_change = true, every = "15m" }
