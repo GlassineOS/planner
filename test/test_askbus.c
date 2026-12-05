@@ -744,6 +744,69 @@ int main(int argc, char **argv)
 		gone();
 	}
 
+	/* ---- an index that holds nothing is due at once; "up to date" needs something to be up to date with (FR-047) ---- */
+	{
+		ss_reset();
+		fresh();
+		int calls = 0;
+		hand_over(0, &calls); /* no documents yet (nothing written, nothing recognised) */
+		CHECK_INT(calls, 0);
+		CHECK_INT(ask_last(A), 0); /* nothing was brought up to date */
+		/* the index file as an old build left it: a pass done, no document in it */
+		ask_close(A);
+		char ip[128];
+		snprintf(ip, sizeof ip, "%s/ask.idx", dir);
+		FILE *f = fopen(ip, "w");
+		CHECK(f != NULL);
+		if (f) {
+			fprintf(f, "ask-idx 1\nlast %lld\n", clock_s);
+			fclose(f);
+		}
+		A = ask_open(&S);
+		fill(4, day);
+		clock_s += 61; /* "once a day", but the index is empty: at once */
+		hand_over(0, &calls);
+		CHECK_INT(calls, 1);
+		CHECK_INT((int)SS.docs->len, 4);
+		CHECK(ask_last(A) > 0);
+		gone();
+
+		/* only when I ask: never by itself, even when empty */
+		ss_reset();
+		fresh();
+		fill(4, day);
+		hand_over(3, &calls);
+		CHECK_INT(calls, 0);
+		gone();
+
+		/* the service holds no documents though the index lists some: start over, due at once */
+		ss_reset();
+		fresh();
+		fill(5, day);
+		hand_over(0, &calls);
+		CHECK_INT(calls, 1);
+		struct entry *q = write_entry(day, "which hinges did I buy?", 100, 0);
+		CHECK(q != NULL);
+		hand_over(0, &calls); /* the question's own entry is new */
+		g_mutex_lock(&SS.lock);
+		g_ptr_array_set_size(SS.docs, 0); /* the collection made anew */
+		SS.fake_read = 0;
+		g_mutex_unlock(&SS.lock);
+		struct ask_env e = env(0, false, 0, false);
+		got_note = false;
+		ask_begin(A, &S, q->id, &e);
+		pump(3000, true, false);
+		CHECK_INT(ask_last(A), 0);
+		CHECK_INT(ask_foot(A), 0);
+		SS.fake_read = -1;
+		clock_s += 61;
+		int before = SS.nsubmit;
+		hand_over(0, &calls);
+		CHECK(calls > before);
+		CHECK_INT((int)SS.docs->len, 6);
+		gone();
+	}
+
 	/* ---- the service asks for a resubmission (FR-047, search 001 FR-022) ---- */
 	{
 		ss_reset();

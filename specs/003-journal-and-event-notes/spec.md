@@ -400,7 +400,8 @@ nothing is kept; it is changed only in the day view.
 - **FR-047**: **Index updates.** Changes to the planner's data reach the service in batches,
   never while the person writes (the pen down or paused, 001 FR-046) and never for a
   single stroke. How often is a setting: daily by default, on idle or charging, hourly or
-  only when the person asks; there is no deadline, and an entry written today may be
+  only when the person asks; an index that holds no documents is due at once (not when the person
+  asks only), and a pass the service did not take never counts as done; there is no deadline, and an entry written today may be
   found tomorrow. When the service asks for a resubmission (search 001 FR-022), the planner
   hands over its documents when the device is idle or charging. The reply note says when the
   index was last brought up to date, in its foot, as the date of the newest entry it knows.
