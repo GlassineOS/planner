@@ -1,0 +1,7 @@
+# D-Bus activation of the planner's client name, for the search service (search 001 FR-022):
+# when the service asks the planner to hand its documents over again (a new model, or the service
+# restarted with documents unread) and the planner is not running, the bus starts this headless run,
+# which answers the request and ends. The name is the app id (ASK_APP_ID in src/ask.h).
+[D-BUS Service]
+Name=org.glassine.Planner
+Exec=/usr/bin/glassine-planner --resubmit

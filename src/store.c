@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <dirent.h>
 #include <signal.h>
 #include <sys/file.h>
@@ -4411,6 +4412,61 @@ static bool exc_own(struct store *s, struct entry *m)
 	return !same;
 }
 
+/* what search lists for entry m, a hit: a series once, as its next occurrence from today, else its last
+ * (spec 002 FR-037); an exception on its own only when its text differs from its series'. NULL: none */
+static struct entry *search_pick(struct store *s, struct entry *m)
+{
+	if (is_series(m)) {
+		/* (an occurrence whose exception has text of its own is listed as that
+		 * exception, below: the series by another one) */
+		static long long k[4096];
+		long long today = day_today() * 86400LL;
+		if (!by_day(m) && ev_moment(s, m))
+			today = tz_to_utc(s->devz, today);
+		struct entry *o = NULL;
+		int nk = store_occurrences(s, m, today, LLONG_MAX / 4, k, 64);
+		for (int j = 0; j < nk && !o; j++) {
+			struct entry *e = exception_at(s, m, k[j]);
+			o = !e ? ph_get(s, m, k[j]) : exc_own(s, e) ? NULL : e;
+		}
+		if (!o) {
+			nk = store_occurrences(s, m, LLONG_MIN / 4, today - 1, k, 4096);
+			for (int j = nk - 1; j >= 0 && !o; j--) {
+				struct entry *e = exception_at(s, m, k[j]);
+				o = !e ? ph_get(s, m, k[j]) : exc_own(s, e) ? NULL : e;
+			}
+		}
+		return o;
+	}
+	if (m->has_rid && !exc_own(s, m))
+		return NULL;
+	return m;
+}
+
+/* the text search looks in: an entry's reading, or an event's title, where, notes and with together
+ * (freed by the caller when *own is set) */
+static const char *search_text(const struct entry *x, char **own)
+{
+	const char *v = x->f.value;
+	*own = NULL;
+	if (x->kind == E_EVENT && (x->xf[0].value || x->xf[1].value || x->xf[2].value)) {
+		size_t len = 4;
+		for (int j = 0; j < EF_N; j++) {
+			const struct field *f = j ? &x->xf[j - 1] : &x->f;
+			len += f->value ? strlen(f->value) + 1 : 0;
+		}
+		if ((*own = calloc(1, len))) {
+			for (int j = 0; j < EF_N; j++) {
+				const struct field *f = j ? &x->xf[j - 1] : &x->f;
+				if (f->value)
+					strcat(strcat(*own, f->value), " ");
+			}
+			v = *own;
+		}
+	}
+	return v;
+}
+
 int store_search(struct store *s, const char *q, struct entry **out, int max)
 {
 	int n = 0;
@@ -4419,23 +4475,8 @@ int store_search(struct store *s, const char *q, struct entry **out, int max)
 		if (!store_shown(s, x))
 			continue;
 		/* an event's page counts too: its words found in its title, where, notes or with */
-		char *all_ = NULL;
-		const char *v = x->f.value;
-		if (x->kind == E_EVENT && (x->xf[0].value || x->xf[1].value || x->xf[2].value)) {
-			size_t len = 4;
-			for (int j = 0; j < EF_N; j++) {
-				const struct field *f = j ? &x->xf[j - 1] : &x->f;
-				len += f->value ? strlen(f->value) + 1 : 0;
-			}
-			if ((all_ = calloc(1, len))) {
-				for (int j = 0; j < EF_N; j++) {
-					const struct field *f = j ? &x->xf[j - 1] : &x->f;
-					if (f->value)
-						strcat(strcat(all_, f->value), " ");
-				}
-				v = all_;
-			}
-		}
+		char *all_;
+		const char *v = search_text(x, &all_);
 		if (!v || !*q) {
 			free(all_);
 			continue;
@@ -4455,36 +4496,95 @@ int store_search(struct store *s, const char *q, struct entry **out, int max)
 		free(all_);
 		if (!all)
 			continue;
-		struct entry *m = s->e[i];
-		if (is_series(m)) {
-			/* a series once, as its next occurrence from today, else its last (spec 002 FR-037) */
-			/* (an occurrence whose exception has text of its own is listed as that
-			 * exception, below: the series by another one) */
-			static long long k[4096];
-			long long today = day_today() * 86400LL;
-			if (!by_day(m) && ev_moment(s, m))
-				today = tz_to_utc(s->devz, today);
-			struct entry *o = NULL;
-			int nk = store_occurrences(s, m, today, LLONG_MAX / 4, k, 64);
-			for (int j = 0; j < nk && !o; j++) {
-				struct entry *e = exception_at(s, m, k[j]);
-				o = !e ? ph_get(s, m, k[j]) : exc_own(s, e) ? NULL : e;
-			}
-			if (!o) {
-				nk = store_occurrences(s, m, LLONG_MIN / 4, today - 1, k, 4096);
-				for (int j = nk - 1; j >= 0 && !o; j--) {
-					struct entry *e = exception_at(s, m, k[j]);
-					o = !e ? ph_get(s, m, k[j]) : exc_own(s, e) ? NULL : e;
-				}
-			}
-			if (o)
-				out[n++] = o;
-			continue;
-		}
-		if (m->has_rid && !exc_own(s, m))
-			continue; /* an exception on its own only when its text differs from its series' */
-		out[n++] = m;
+		struct entry *o = search_pick(s, s->e[i]);
+		if (o)
+			out[n++] = o;
 	}
+	return n;
+}
+
+/* ---- search by any word (the keyword fallback of Ask, spec 003 FR-048) ---- */
+
+/* the words a long question is searched by: its distinct words of three letters or more that are not among
+ * the most common ones (a question is full of them: they would match every entry). Letters: ASCII
+ * letters and digits and every byte of a UTF-8 sequence */
+static const char *const COMMON[] = {
+	"the", "and", "for", "are", "was", "were", "has", "had", "have", "that", "this", "with", "from", "what", "when",
+	"where", "which", "who", "whom", "why", "how", "did", "does", "not", "but", "you", "your", "its", "can", "could", "would",
+	"should", "will", "about", "last", "been", "there", "their", "them", "then", "than", "into", "out", "any", "all", "some",
+	"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "und", "oder", "aber", "ist", "sind",
+	"war", "waren", "hat", "hatte", "habe", "haben", "nicht", "mit", "von", "vom", "zum", "zur", "fuer", "für", "auf", "aus",
+	"bei", "nach", "wann", "wie", "was", "wer", "wo", "warum", "wurde", "wurden", "mir", "mich", "ich", "wir", "sie", "auch",
+	"noch", "nur", "dass", "letzte", "letzten", "letztes", "zuletzt",
+};
+
+static bool common_word(const char *w, size_t len)
+{
+	for (size_t i = 0; i < sizeof COMMON / sizeof *COMMON; i++)
+		if (strlen(COMMON[i]) == len && !strncasecmp(COMMON[i], w, len))
+			return true;
+	return false;
+}
+
+#define ANY_WORDS 32
+static int any_words(const char *q, const char *w[ANY_WORDS], size_t len[ANY_WORDS])
+{
+	int n = 0;
+	while (*q && n < ANY_WORDS) {
+		while (*q && !(isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80))
+			q++;
+		const char *b = q;
+		int chars = 0;
+		while (*q && (isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80)) {
+			if (((unsigned char)*q & 0xC0) != 0x80)
+				chars++;
+			q++;
+		}
+		size_t l = (size_t)(q - b);
+		if (chars < 3 || common_word(b, l))
+			continue;
+		bool seen = false;
+		for (int i = 0; i < n && !seen; i++)
+			seen = len[i] == l && !strncasecmp(w[i], b, l);
+		if (!seen)
+			w[n] = b, len[n++] = l;
+	}
+	return n;
+}
+
+int store_search_any(struct store *s, const char *q, struct entry **out, int max)
+{
+	const char *w[ANY_WORDS];
+	size_t wl[ANY_WORDS];
+	int nw = any_words(q, w, wl), n = 0;
+	if (!nw || max <= 0)
+		return 0;
+	/* the matches in order of listing (the newest first), each with the number of words it has; the
+	 * best first, the newest first among equals: an insertion into out, kept sorted */
+	int *score = calloc(max, sizeof *score);
+	if (!score)
+		return 0;
+	for (int i = s->n - 1; i >= 0; i--) {
+		const struct entry *x = s->e[i];
+		if (!store_shown(s, x))
+			continue;
+		char *own;
+		const char *v = search_text(x, &own);
+		int sc = 0;
+		for (int j = 0; v && j < nw; j++)
+			sc += contains_ci(v, w[j], wl[j]);
+		free(own);
+		if (!sc || (n == max && sc <= score[n - 1]))
+			continue;
+		struct entry *o = search_pick(s, s->e[i]);
+		if (!o)
+			continue;
+		int at = n < max ? n++ : n - 1; /* a full list drops its last */
+		while (at > 0 && score[at - 1] < sc)
+			out[at] = out[at - 1], score[at] = score[at - 1], at--;
+		out[at] = o, score[at] = sc;
+	}
+	free(score);
 	return n;
 }
 

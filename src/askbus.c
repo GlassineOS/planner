@@ -685,6 +685,22 @@ int ask_dispatch(struct ask *A, struct store *s, struct ask_note *note)
 	return ev;
 }
 
+int ask_serve(struct ask *A, struct store *s, const struct ask_env *env, struct ask_serve *st, long long first_ms, long long max_ms)
+{
+	if (!st->t0_ms)
+		st->t0_ms = env->now_ms;
+	ask_dispatch(A, s, NULL);
+	ask_tick(A, s, env);
+	if (A->resub || A->finish || A->busy)
+		st->seen = true;
+	else if (st->seen)
+		return ASK_SERVE_DONE;
+	long long run = env->now_ms - st->t0_ms;
+	if (run >= max_ms || (!st->seen && run >= first_ms))
+		return ASK_SERVE_GAVE_UP;
+	return ASK_SERVE_WAIT;
+}
+
 int ask_foot(const struct ask *A)
 {
 	return ask_idx_newest((struct ask_idx *)&A->idx);

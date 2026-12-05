@@ -417,16 +417,61 @@ int main(void)
 		store_init(&s3, NULL);
 		struct view vs = { .per = period_of(P_DAY, day), .today = day, .W = 702, .H = 896, .hidden_kind = -1, .ov = OV_SETTINGS };
 		bool paper = false, place = false, sync = false, idx = false, rep = false;
+		int pg_paper = -1, pg_neat = -1;
+		double y_paper = 0, y_neat = 0;
 		for (int pg = 0; pg < 3; pg++) {
 			vs.set_page = pg;
 			view_layout(&vs, &s3, &L, cr);
 			paper = paper || find(&vs, A_JR_PAPER, -1);
 			place = place || find(&vs, A_SET_SHEET, 3);
-			sync = sync || find(&vs, A_JR_SET, 0);
-			idx = idx || find(&vs, A_JR_SET, 1);
+			sync = sync || find(&vs, A_SET_SHEET, 4) || find(&vs, A_JR_SET, 0);
+			idx = idx || find(&vs, A_SET_SHEET, 5);
 			rep = rep || find(&vs, A_JR_SET, 2);
+			const struct vhit *hp = find(&vs, A_JR_PAPER, -1), *hn = find(&vs, A_SET_NEATEN, -1);
+			if (hp && pg_paper < 0)
+				pg_paper = pg, y_paper = hp->y;
+			if (hn && pg_neat < 0)
+				pg_neat = pg, y_neat = hn->y;
 		}
 		CHECK(paper && place && !sync && idx && rep); /* the sync interval is dimmed while the journal is on this device */
+		/* the board's order (journal.settings): the Journal rows, then Ink in every field */
+		CHECK(pg_paper >= 0 && pg_neat >= 0 && (pg_paper < pg_neat || (pg_paper == pg_neat && y_paper < y_neat)));
+		/* the intervals are sheets of their own, not rows that go round (boards set-sync, set-index) */
+		vs.set_sheet = 5, vs.set_page = 0;
+		view_layout(&vs, &s3, &L, cr);
+		for (int val = 0; val < 4; val++) {
+			bool got = false;
+			for (int i = 0; i < vs.nh; i++)
+				got = got || (vs.hit[i].a == A_JR_PICK && vs.hit[i].arg == 1 && vs.hit[i].id == (uint32_t)val);
+			CHECK(got);
+		}
+		CHECK(!find(&vs, A_JR_PICK, 0));
+		vs.idx_foot = day - 1;
+		view_paint(&vs, &s3, &L, cr);
+		vs.set_sheet = 4;
+		view_layout(&vs, &s3, &L, cr);
+		for (int val = 0; val < 3; val++) {
+			bool got = false;
+			for (int i = 0; i < vs.nh; i++)
+				got = got || (vs.hit[i].a == A_JR_PICK && vs.hit[i].arg == 0 && vs.hit[i].id == (uint32_t)val);
+			CHECK(got);
+		}
+		view_paint(&vs, &s3, &L, cr);
+		/* with an account as the place the sync row opens its sheet */
+		{
+			struct pl_cal acc = { "/dav/j/", "cloud.example.org", "cloud.example.org", CK_EVENT | CK_TODO | CK_JOURNAL, false, false, false, "a" };
+			store_cal_set(&s3, &acc);
+			jr_cal_choose(&s3, acc.href);
+			CHECK_STR(jr_cal(&s3), acc.href);
+			vs.set_sheet = 0;
+			bool opens = false;
+			for (int pg = 0; pg < 3; pg++) {
+				vs.set_page = pg;
+				view_layout(&vs, &s3, &L, cr);
+				opens = opens || find(&vs, A_SET_SHEET, 4);
+			}
+			CHECK(opens);
+		}
 		vs.set_sheet = 3, vs.set_page = 0;
 		view_layout(&vs, &s3, &L, cr);
 		view_paint(&vs, &s3, &L, cr);

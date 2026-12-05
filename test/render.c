@@ -245,8 +245,16 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 	}
 	w = (struct view){ .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1, .ov = OV_SETTINGS, .set_page = 1 };
 	shot(s, voice, &w, "journal.settings"), (*cnt)++;
+	w.set_page = 0; /* the Journal rows come before Ink in every field (board journal.settings) */
+	shot(s, voice, &w, "journal.settings.first"), (*cnt)++;
 	w.set_sheet = 3, w.set_page = 0;
 	shot(s, voice, &w, "journal.settings.place"), (*cnt)++;
+	w.set_sheet = 4; /* the intervals' sheets (boards journal.settings set-sync, set-index) */
+	jr_cal_choose(s, "/me/cloud/"); /* the sync interval is of an account */
+	shot(s, voice, &w, "journal.settings.sync"), (*cnt)++;
+	jr_cal_choose(s, NULL);
+	w.set_sheet = 5, w.idx_foot = today - 1;
+	shot(s, voice, &w, "journal.settings.index"), (*cnt)++;
 	/* a slot note of the day (001 FR-022, FR-025a) above the entries, read-only */
 	x = store_add(s, E_NOTE, d);
 	snprintf(x->slot, sizeof x->slot, "morning");

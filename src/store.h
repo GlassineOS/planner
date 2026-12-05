@@ -500,5 +500,9 @@ void store_also(const struct entry *x, char *o, size_t n);
 /* search (FR-050): entries whose current text (an event's: its title and its page's fields)
  * contains every word of q, newest first */
 int store_search(struct store *s, const char *q, struct entry **out, int max);
+/* the keyword fallback of Ask (spec 003 FR-048): entries that have ANY of the question's distinct words of
+ * three letters or more that are not common ones (the, and, der, ...), the one with most of them first,
+ * the newest first among equals. At most max */
+int store_search_any(struct store *s, const char *q, struct entry **out, int max);
 
 #endif

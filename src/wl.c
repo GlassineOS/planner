@@ -775,6 +775,7 @@ static void layout(void)
 	double t0 = pl_trace ? pl_tr_now() : 0;
 	pl_tr_text_ms = 0, pl_tr_text_n = 0;
 	P.v.today = day_today();
+	P.v.idx_foot = P.ask ? ask_foot(P.ask) : 0;
 	P.v.W = P.W, P.v.H = P.lay_h ? P.lay_h : P.H;
 	/* measured at the output's scale, as paint_page draws: else a wrapped text is taller
 	 * or shorter when painted, and a dialog's buttons are painted off their targets */
@@ -1115,6 +1116,7 @@ static void type_text_(const char *in, int before, int after, bool bytes)
 	if (P.v.search) {
 		P.v.q = P.q;
 		P.v.q_cur = cur;
+		P.v.q_any = false; /* what the person types is a plain search (001 FR-050) */
 		layout(); /* the results' targets */
 	} else {
 		P.tm_cur = cur;
@@ -1465,6 +1467,14 @@ static void tap_(double x, double y, bool finger)
 		store_save_settings(&P.s);
 		relayout_later();
 		break;
+	case A_JR_PICK: /* a choice on an interval sheet */
+		if (h->arg == 0 && h->id < 3)
+			P.s.jr_sync = (int)h->id;
+		else if (h->arg == 1 && h->id < 4)
+			P.s.jr_index = (int)h->id;
+		store_save_settings(&P.s);
+		relayout_later();
+		break;
 	case A_JR_PLACE: /* the place chosen: moving what is there waits for the card (FR-024) */
 		if (h->arg >= 0 && h->arg < P.s.ncal && (P.s.cals[h->arg].local ? jr_cal_takes(&P.s.cals[h->arg]) : jr_offer(&P.s.cals[h->arg])) &&
 		    strcmp(jr_cal(&P.s), P.s.cals[h->arg].href)) {
@@ -1563,6 +1573,7 @@ static void tap_(double x, double y, bool finger)
 		v->search = true;
 		v->q = P.q;
 		v->q_cur = (int)strlen(P.q);
+		v->q_any = true; /* a long question rarely has every word in one entry: any word, the best first */
 		ti_state();
 		relayout_later();
 		break;
@@ -2895,16 +2906,68 @@ static void reload_voice(void)
 		relayout_later();
 }
 
+/* glassine-planner --resubmit: started by the bus when the search service asks the planner, which is not
+ * running, to hand its documents over again (search 001 FR-022; data/org.glassine.Planner.service). No
+ * window, no Wayland: the store is read, the name is held (ask_open), the documents go when the device is
+ * charging (or idle: $GLASSINE_PLANNER_IDLE_MS says how long it has been, 0 when nothing says), and
+ * the process ends when the resubmission and its FinishReread are done, when no request came within a
+ * minute, or after a quarter of an hour (the service asks again at its next start) */
+static int resubmit_main(void)
+{
+	char dir[PATH_MAX];
+	data_dir(dir, sizeof dir);
+	store_init(&P.s, dir);
+	P.pim = pim_open(&P.s, dir);
+	store_load(&P.s);
+	P.ask = ask_open(&P.s);
+	if (!P.ask) {
+		store_free(&P.s);
+		return 1;
+	}
+	struct sigaction sa = { .sa_handler = on_signal };
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	long long t0 = now_ms();
+	/* the person's store first: its entries are what is handed over */
+	while (P.pim && !pim_ready(P.pim) && now_ms() - t0 < 30000 && !stop) {
+		struct pollfd pf = { pim_fd(P.pim), POLLIN, 0 };
+		poll(&pf, 1, 500);
+		pim_dispatch(P.pim);
+	}
+	if (P.pim)
+		pim_dispatch(P.pim);
+	const char *ims = getenv("GLASSINE_PLANNER_IDLE_MS");
+	const char *fs = getenv("GLASSINE_PLANNER_SERVE_FIRST_MS"), *ms = getenv("GLASSINE_PLANNER_SERVE_MAX_MS");
+	struct ask_serve st = { 0 };
+	int r;
+	do {
+		struct pollfd pf = { ask_fd(P.ask), POLLIN, 0 };
+		poll(&pf, 1, 1000);
+		struct ask_env env;
+		long long now = now_ms();
+		env = (struct ask_env){ .now_ms = now, .now_s = (long long)time(NULL), .writing = false,
+				       .idle_ms = ims ? atoll(ims) : 0, .charging = ask_charging(), .mode = 3 };
+		r = ask_serve(P.ask, &P.s, &env, &st, fs ? atoll(fs) : 60000, ms ? atoll(ms) : 900000);
+	} while (r == ASK_SERVE_WAIT && !stop);
+	pim_close(P.pim);
+	ask_close(P.ask);
+	store_free(&P.s);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	pl_trace = getenv("GLASSINE_PLANNER_TRACE") && *getenv("GLASSINE_PLANNER_TRACE") == '1';
 	P.unsaid = getenv("GLASSINE_PLANNER_CONTENT") && !strcmp(getenv("GLASSINE_PLANNER_CONTENT"), "off");
 	for (int i = 1; i < argc; i++)
 		if (!strcmp(argv[i], "--help")) {
-			printf("usage: glassine-planner\n  the pen-first planner; its entries are kept in "
+			printf("usage: glassine-planner [--resubmit]\n  --resubmit: no window; hands the documents over to the search service when it asks (D-Bus activation)\n  the pen-first planner; its entries are kept in "
 			       "$XDG_DATA_HOME/glassine-planner (GLASSINE_PLANNER_DATA overrides)\n");
 			return 0;
 		}
+	for (int i = 1; i < argc; i++)
+		if (!strcmp(argv[i], "--resubmit"))
+			return resubmit_main();
 	char dir[PATH_MAX];
 	data_dir(dir, sizeof dir);
 	store_init(&P.s, dir);
