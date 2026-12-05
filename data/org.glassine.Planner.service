@@ -2,6 +2,8 @@
 # when the service asks the planner to hand its documents over again (a new model, or the service
 # restarted with documents unread) and the planner is not running, the bus starts this headless run,
 # which answers the request and ends. The name is the app id (ASK_APP_ID in src/ask.h).
+# The run is started as that app, through the system's launch helper where there is one
+# (GlassineOS/docs decision 0019): the service answers only a caller the system knows by this id.
 [D-BUS Service]
 Name=org.glassine.Planner
-Exec=/usr/bin/glassine-planner --resubmit
+Exec=/bin/sh -c 'if [ -x /usr/bin/glassine-app-run ]; then exec /usr/bin/glassine-app-run org.glassine.Planner /usr/bin/glassine-planner --resubmit; fi; exec /usr/bin/glassine-planner --resubmit'

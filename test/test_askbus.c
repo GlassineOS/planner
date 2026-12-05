@@ -479,7 +479,7 @@ int main(int argc, char **argv)
 		/* the activation file the service's call needs when the planner is not running (search 001 FR-022) */
 		{
 			FILE *f = fopen("data/org.glassine.Planner.service", "r");
-			char ln[256], name[128] = "", exec[256] = "";
+			char ln[512], name[128] = "", exec[512] = "";
 			CHECK(f != NULL);
 			while (f && fgets(ln, sizeof ln, f)) {
 				ln[strcspn(ln, "\n")] = 0;
@@ -492,6 +492,11 @@ int main(int argc, char **argv)
 				fclose(f);
 			CHECK_STR(name, ASK_APP_ID); /* the name the service calls */
 			CHECK(strstr(exec, "glassine-planner --resubmit") != NULL);
+			/* as the app: through the launch helper under the same id, and without it all the same */
+			CHECK(strstr(exec, "glassine-app-run " ASK_APP_ID " /usr/bin/glassine-planner --resubmit") != NULL);
+			CHECK(strstr(exec, "fi; exec /usr/bin/glassine-planner --resubmit") != NULL);
+			/* the desktop entry is named after the app id: the launcher starts the planner under it */
+			CHECK(access("data/" ASK_APP_ID ".desktop", R_OK) == 0);
 		}
 		return t_done("askbus");
 	}
