@@ -4484,6 +4484,73 @@ void view_paint(struct view *v, struct store *s, const struct look *L, cairo_t *
 	run(v, s, L, cr, 1);
 }
 
+/* the geometry of a layout: where its fields, targets and events are and how many the page leaves out */
+static unsigned long long geom_hash(const struct view *v)
+{
+	unsigned long long h = 1469598103934665603ULL;
+#define MIXG(x) (h = (h ^ (unsigned long long)(x)) * 1099511628211ULL)
+#define MIXD(x) MIXG((long long)llround((x) * 64))
+	MIXG(v->nf), MIXG(v->nh), MIXG(v->nev), MIXG(v->hidden_count), MIXG(v->nfold), MIXG(v->nrule), MIXG(v->folded), MIXG(v->land);
+	MIXD(v->page_y), MIXD(v->now_y);
+	for (int i = 0; i < v->nf; i++) {
+		const struct vfield *f = &v->f[i];
+		MIXG(f->k), MIXG(f->entry), MIXG(f->sub), MIXG(f->layer), MIXD(f->x), MIXD(f->y), MIXD(f->w), MIXD(f->h);
+	}
+	for (int i = 0; i < v->nh; i++) {
+		const struct vhit *t = &v->hit[i];
+		MIXG(t->a), MIXG(t->arg), MIXG(t->id), MIXG(t->fixed), MIXD(t->x), MIXD(t->y), MIXD(t->w), MIXD(t->h);
+	}
+	for (int i = 0; i < v->nev; i++)
+		MIXG(v->ev[i].id), MIXD(v->ev[i].y), MIXD(v->ev[i].h), MIXD(v->ev[i].tx), MIXD(v->ev[i].tw), MIXD(v->ev[i].th), MIXG(v->ev[i].cut);
+	for (int i = 0; i < v->nfold; i++)
+		MIXD(v->fold[i].x), MIXD(v->fold[i].y), MIXD(v->fold[i].w), MIXD(v->fold[i].h);
+#undef MIXD
+#undef MIXG
+	return h;
+}
+
+void view_snap(const struct view *v, struct vshot *s)
+{
+	s->plain = !v->tm && !v->search && !v->ed;
+	s->ov = v->ov, s->per = v->per, s->t = v->t, s->scroll = v->scroll;
+	s->pop[0] = v->pop_x, s->pop[1] = v->pop_y, s->pop[2] = v->pop_w, s->pop[3] = v->pop_h;
+	s->geom = geom_hash(v);
+}
+
+/* the overlays that lie over the page: only their rectangle (and the bar, which shows them) differs */
+static bool over_page(enum overlay o)
+{
+	return o == OV_NONE || o == OV_INFO || o == OV_MENU;
+}
+
+int view_damage(const struct vshot *b, const struct view *v, uint32_t tick, struct vrect *r, int max)
+{
+	if (max < 2 || !b->plain || v->tm || v->search || v->ed || b->per.kind != v->per.kind || b->per.start != v->per.start ||
+	    b->t != v->t || b->scroll != 0 || v->scroll != 0)
+		return 0;
+	if (b->ov != v->ov && over_page(b->ov) && over_page(v->ov)) { /* a popover or card opened or closed */
+		int n = 0;
+		r[n++] = (struct vrect){ 0, 0, v->W, view_bar_h() + 8 };
+		if (b->ov != OV_NONE)
+			r[n++] = (struct vrect){ b->pop[0] - 40, b->pop[1] - 40, b->pop[2] + 80, b->pop[3] + 80 };
+		if (v->ov != OV_NONE && max > n)
+			r[n++] = (struct vrect){ v->pop_x - 40, v->pop_y - 40, v->pop_w + 80, v->pop_h + 80 };
+		return n;
+	}
+	if (tick && b->ov == OV_NONE && v->ov == OV_NONE && b->geom == geom_hash(v)) { /* a to-do ticked: its row, laid out as before */
+		for (int i = 0; i < v->nh; i++)
+			if (v->hit[i].a == A_TICK && v->hit[i].id == tick && !v->hit[i].fixed) {
+				double y0 = v->hit[i].y, y1 = y0 + v->hit[i].h; /* the row: its box and its text, wrapped or not */
+				for (int j = 0; j < v->nf; j++)
+					if (v->f[j].entry == tick && v->f[j].y < y1 + 40 && v->f[j].y + v->f[j].h > y0 - 40)
+						y0 = fmin(y0, v->f[j].y), y1 = fmax(y1, v->f[j].y + v->f[j].h);
+				r[0] = (struct vrect){ 0, y0 - v->scroll - 6, v->W, y1 - y0 + 12 };
+				return 1;
+			}
+	}
+	return 0;
+}
+
 const struct vhit *view_hit(const struct view *v, double x, double y)
 {
 	for (int i = 0; i < v->nh; i++) {
