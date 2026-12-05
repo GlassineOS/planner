@@ -514,6 +514,55 @@ int main(void)
 			store_free(&s);
 		}
 
+	/* ---- turned, the board's page (journal.ask.landscape, ask-more): an entry of one line, the question below it, the
+	 * note's room from there to the page's foot; five results of that board's heights fit, then More. The room is
+	 * what the page leaves below the asked entry, so a page with more above it shows fewer: as many as fit, then More ---- */
+	for (int above = 0; above < 3; above++) {
+		struct store s;
+		store_init(&s, NULL);
+		for (int i = 0; i < above; i++)
+			write_entry(&s, day, "an earlier line of the day", 100 + i, 0);
+		struct entry *q = write_entry(&s, day, "when was the dentist last?", 9000, 0);
+		struct entry *res[8];
+		struct ask_hit hit[8];
+		static const char *const T[8] = {
+			"on dentist check - she said the left side needs more care. a softer brush head, and floss every evening.",
+			"dentist check - 08:30-09:00", "toothache again. called for an appointment, they could see me on the ninth.",
+			"buy a softer toothbrush", "too many sweets at the party. my teeth hurt, remember to ask about it.",
+			"a sixth thing", "a seventh thing", "an eighth thing"
+		};
+		for (int i = 0; i < 8; i++) {
+			res[i] = write_entry(&s, day - 1 - i, T[i], 10 + i, 0);
+			hit_of(&hit[i], res[i], 0.9 - i * 0.05);
+		}
+		cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 936, 662);
+		struct view v = { .per = period_of(P_DAY, day), .today = day, .W = 936, .H = 662, .land = true, .hidden_kind = -1 };
+		view_journal_open(&v, day);
+		v.jr_entry = q->id, v.jr_to = q->id;
+		view_ask_begin(&v, q->id, 1);
+		struct ask_note n;
+		memset(&n, 0, sizeof n);
+		n.seq = 1;
+		ask_note_build(&s, hit, 8, &(struct ask_state){ 40, 0, 0, false, true }, q->id, day, &n);
+		CHECK(view_ask_show(&v, &n));
+		paint(&v, &s, &L, sf);
+		const struct jrow *row = NULL;
+		for (int i = 0; i < v.njr; i++)
+			if (v.jr[i].id == q->id)
+				row = &v.jr[i];
+		CHECK(row != NULL);
+		if (row) {
+			double room = v.H + v.scroll - (row->y1 + 6) - 14;
+			CHECK(v.note.h <= room + 0.5 || v.note_vis == 1);
+			if (above <= 1) /* the board's page: one earlier line at most */
+				CHECK(v.note_vis >= 5 && count(&v, A_ASK_RES) == v.note_vis && (v.note_vis == 8 || find(&v, A_ASK_MORE, -1)));
+			if (above == 1) /* the board's page exactly: five, then More */
+				CHECK_INT(v.note_vis, 5);
+		}
+		cairo_surface_destroy(sf);
+		store_free(&s);
+	}
+
 	/* ---- the card: no Ask without a reading (FR-039) ---- */
 	{
 		struct store s;

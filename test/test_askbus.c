@@ -476,6 +476,23 @@ int main(int argc, char **argv)
 		CHECK(got_note && NOTE.how == AH_MISSING);
 		gone();
 		unsetenv("GLASSINE_PLANNER_SEARCH");
+		/* the activation file the service's call needs when the planner is not running (search 001 FR-022) */
+		{
+			FILE *f = fopen("data/org.glassine.Planner.service", "r");
+			char ln[256], name[128] = "", exec[256] = "";
+			CHECK(f != NULL);
+			while (f && fgets(ln, sizeof ln, f)) {
+				ln[strcspn(ln, "\n")] = 0;
+				if (!strncmp(ln, "Name=", 5))
+					snprintf(name, sizeof name, "%s", ln + 5);
+				if (!strncmp(ln, "Exec=", 5))
+					snprintf(exec, sizeof exec, "%s", ln + 5);
+			}
+			if (f)
+				fclose(f);
+			CHECK_STR(name, ASK_APP_ID); /* the name the service calls */
+			CHECK(strstr(exec, "glassine-planner --resubmit") != NULL);
+		}
 		return t_done("askbus");
 	}
 
@@ -773,6 +790,52 @@ int main(int argc, char **argv)
 		pump(5000, false, true);
 		CHECK_INT(SS.nsubmit, 3);
 		CHECK_INT(SS.reread_submits, 1);
+		gone();
+	}
+
+	/* ---- not running when the service asks: the activated run (glassine-planner --resubmit, ask_serve) ---- */
+	{
+		ss_reset();
+		fresh();
+		fill(6, day);
+		struct ask_serve sv = { 0 };
+		struct ask_env e = env(3, false, 0, false);
+		CHECK_INT(ask_serve(A, &S, &e, &sv, 60000, 60000), ASK_SERVE_WAIT); /* no request yet */
+		g_usleep(300000);
+		ss_resubmit(ASK_COLLECTION, "model"); /* the bus would have started the run for this call */
+		int r = ASK_SERVE_WAIT, steps = 0;
+		/* not charging, nothing says idle: it waits, and hands nothing over */
+		for (; steps < 15 && r == ASK_SERVE_WAIT; steps++) {
+			g_usleep(40000);
+			e = env(3, false, 0, false);
+			r = ask_serve(A, &S, &e, &sv, 60000, 60000);
+		}
+		CHECK_INT(r, ASK_SERVE_WAIT);
+		CHECK(sv.seen);
+		CHECK_INT(SS.nsubmit, 0);
+		/* charging: the documents go, with the reread, and it is done once FinishReread has taken */
+		for (steps = 0; steps < 200 && r == ASK_SERVE_WAIT; steps++) {
+			g_usleep(40000);
+			clock_s += 2;
+			e = env(3, false, 0, true);
+			r = ask_serve(A, &S, &e, &sv, 60000, 60000);
+		}
+		CHECK_INT(r, ASK_SERVE_DONE);
+		CHECK_INT(SS.nsubmit, 1);
+		CHECK_INT(SS.reread_submits, 1);
+		CHECK_INT(SS.chunk[0], 6);
+		CHECK(SS.nfinish >= 1);
+		gone();
+		/* no request: it gives up (the bus started it for nothing) */
+		ss_reset();
+		fresh();
+		struct ask_serve s2 = { 0 };
+		e = env(3, false, 0, true);
+		CHECK_INT(ask_serve(A, &S, &e, &s2, 100, 60000), ASK_SERVE_WAIT);
+		g_usleep(150000);
+		e = env(3, false, 0, true);
+		CHECK_INT(ask_serve(A, &S, &e, &s2, 100, 60000), ASK_SERVE_GAVE_UP);
+		CHECK_INT(SS.nsubmit, 0);
 		gone();
 	}
 

@@ -93,6 +93,37 @@ int main(void)
 	k = store_search(&r, "team call", e, 64);
 	CHECK_INT(k, 3);
 
+	/* the keyword fallback of Ask (spec 003 FR-048): any distinct word that isn't a common or short one, the
+	 * entry with most of them first, the newest first among equals, at most max */
+	{
+		static const char *const T[] = {
+			"quokka zebrafinch marmoset", "zebrafinch only", "marmoset and quokka", "nothing of it",
+			"quokka marmoset", "ZEBRAFINCH quokka marmoset visit"
+		};
+		struct entry *n[6];
+		for (int i = 0; i < 6; i++) {
+			n[i] = store_add(&r, E_NOTE, period_of(P_DAY, d + 20 + i));
+			field_set_value(&n[i]->f, T[i], NULL, 0);
+		}
+		/* a long question: the common and the short words count for nothing; punctuation is no part of a word */
+		const char *q = "When was it that I saw the quokka, the zebrafinch and a marmoset? Do I do it?";
+		CHECK_INT(store_search(&r, q, e, 64), 0); /* the plain search wants every word: nothing */
+		k = store_search_any(&r, q, e, 64);
+		CHECK_INT(k, 5);
+		CHECK(k == 5 && e[0] == n[5]); /* three words, case folded */
+		CHECK(k == 5 && e[1] == n[0]); /* three, older */
+		CHECK(k == 5 && e[2] == n[4] && e[3] == n[2]); /* two, the newest first */
+		CHECK(k == 5 && e[4] == n[1]);
+		k = store_search_any(&r, q, e, 3); /* the cap keeps the best */
+		CHECK_INT(k, 3);
+		CHECK(k == 3 && e[0] == n[5] && e[1] == n[0] && e[2] == n[4]);
+		CHECK_INT(store_search_any(&r, "the and was it do I", e, 64), 0); /* nothing but common and short words */
+		CHECK_INT(store_search_any(&r, "", e, 64), 0);
+		CHECK_INT(store_search_any(&r, "quokka quokka QUOKKA", e, 64), 4); /* a word once */
+		for (int i = 0; i < 6; i++)
+			store_delete(&r, n[i]->id);
+	}
+
 	/* deleting, and the mark of a habit */
 	struct entry *x = store_add(&r, E_NOTE, period_of(P_DAY, d));
 	uint32_t id = x->id;
