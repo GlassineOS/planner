@@ -5023,14 +5023,13 @@ static void pg_step(struct ctx *c, const char *t, double x, double y, int arg)
 	hit(c, x, y, 40, 40, A_PG_TIME, arg, c->v->title);
 }
 
-/* the page's Journal row: the event's notes, each a line of its ink and the time begun, a tap opens it,
- * Add note below (spec 003 FR-014; board journal.event) */
-static double pg_journal(struct ctx *c, struct entry *e, double kx, double vx, double vw, double y)
+/* the rest of the page's one Notes row, below the typed notes: the event's handwritten notes, each a
+ * line of its ink and the time begun, a tap opens it, Add note below (spec 003 FR-014; board journal.event) */
+static double pg_journal(struct ctx *c, struct entry *e, double vx, double vw, double y)
 {
 	const struct look *L = c->L;
 	struct entry *nl[32];
 	int nn = jr_notes(c->s, e, nl, 32);
-	pg_key(c, "Journal", kx, y + 6 + 16 + (nn ? 4 : 0));
 	double yy = y + 6;
 	UiFont mf = fam(L->mono, 500, 0, 12.5f);
 	for (int i = 0; i < nn; i++) {
@@ -5277,8 +5276,8 @@ static void event_page(struct ctx *c)
 	y += 6 + 36 + 12;
 	pg_key(c, "Notes", kx, y + 6 + 16);
 	pg_field(c, e, EF_NOTES, vx, y + 6, vw, 4, 36);
-	y += 6 + 4 * 36 + 12;
-	y = pg_journal(c, e, kx, vx, vw, y); /* its notes (spec 003 FR-014; board journal.event) */
+	y += 6 + 4 * 36;
+	y = pg_journal(c, e, vx, vw, y + 4); /* the same row goes on with the event's notes (spec 003 FR-014; board journal.event) */
 	pg_key(c, "With", kx, y + 6 + 16);
 	pg_field(c, e, EF_WITH, vx, y + 6, vw, 2, 36);
 	y += 6 + 2 * 36 + 12;

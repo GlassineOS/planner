@@ -118,9 +118,22 @@ int main(void)
 	struct entry *ev = store_add(&s, E_EVENT, (struct period){ P_DAY, day });
 	ev->start = 9 * 60, ev->end = 10 * 60;
 	field_set_value(&ev->f, "Standup", NULL, 0);
+	/* the margin is reserved only while the events are shown (FR-012): hidden, an entry's lines have
+	 * the full width; shown, they are narrower by the margin, and the margin holds the events */
+	view_layout(&v, &s, &L, cr);
+	double wide = 0, edge = 0;
+	for (int i = 0; i < v.nf; i++)
+		if (v.f[i].k == F_ENTRY) {
+			wide = v.f[i].w;
+			edge = v.f[i].x + v.f[i].w;
+		}
+	CHECK(wide > 0 && edge >= 702 - 6 - 8 && !find(&v, A_JR_EV, -1));
 	v.jr_events = true;
 	view_layout(&v, &s, &L, cr);
 	CHECK(find(&v, A_JR_EV, -1));
+	for (int i = 0; i < v.nf; i++)
+		if (v.f[i].k == F_ENTRY)
+			CHECK(wide - v.f[i].w == 168 && v.f[i].x + v.f[i].w <= find(&v, A_JR_EV, -1)->x);
 	view_paint(&v, &s, &L, cr);
 	v.jr_events = false;
 	/* a strike through an entry, from before its first word to past its last, is found */
@@ -219,6 +232,15 @@ int main(void)
 	view_layout(&vd, &s2, &L, cr);
 	CHECK(find(&vd, A_JR_NOTE, -1) && find(&vd, A_EV_NOTE, -1));
 	CHECK(find(&vd, A_JR_NOTE, -1)->y + 48 <= find(&vd, A_EV_NOTE, -1)->y + 8);
+	/* one Notes row: the event's notes stand below the typed notes' field, in the same row, and
+	 * Add note below them; nothing else is between (no row of its own) */
+	for (int i = 0; i < vd.nf; i++)
+		if (vd.f[i].k == F_ENTRY && vd.f[i].sub == EF_NOTES) {
+			double nb = vd.f[i].y + vd.f[i].h, jn = find(&vd, A_JR_NOTE, -1)->y;
+			CHECK(jn >= nb && jn - nb < 24);
+			CHECK(find(&vd, A_JR_NOTE, -1)->x == vd.f[i].x);
+		} else if (vd.f[i].k == F_ENTRY && vd.f[i].sub == EF_WITH)
+			CHECK(vd.f[i].y >= find(&vd, A_EV_NOTE, -1)->y + 48);
 	view_paint(&vd, &s2, &L, cr);
 	vd.ov = OV_NONE;
 	view_layout(&vj, &s2, &L, cr);

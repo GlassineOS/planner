@@ -24,8 +24,10 @@ struct jgeom {
 
 static struct jgeom jr_geom(const struct view *v)
 {
-	double rm = v->land ? 190 : 168;
-	if (v->W - JR_TX - rm - 6 < 240)
+	/* the margin for the day's events is reserved only while they are shown (FR-012); hidden, the
+	 * writing area has the full width */
+	double rm = !v->jr_events ? 0 : v->land ? 190 : 168;
+	if (v->jr_events && v->W - JR_TX - rm - 6 < 240)
 		rm = fmax(60, v->W - JR_TX - 6 - 240);
 	struct jgeom g = { JR_TX, v->W - JR_TX - rm - 6, 0, 0 };
 	g.mx = g.tx + g.tw + 12;
