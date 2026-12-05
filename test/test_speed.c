@@ -264,6 +264,58 @@ static void test_lookups(void)
 	store_free(&s);
 }
 
+/* ---- the same picture, with the caches and without them ---- */
+static cairo_surface_t *shot(struct store *s, struct view *v, const struct look *L, bool off, int *nf, int *nh, double *geo)
+{
+	pl_caches_off = off;
+	cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 702 * 2, 884 * 2);
+	cairo_t *cr = cairo_create(sf);
+	cairo_scale(cr, 2, 2);
+	view_layout(v, s, L, cr);
+	view_paint(v, s, L, cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(sf);
+	*nf = v->nf, *nh = v->nh;
+	double g = 0;
+	for (int i = 0; i < v->nf; i++)
+		g = g * 1.0000001 + v->f[i].x + 3 * v->f[i].y + 5 * v->f[i].w + 7 * v->f[i].h + v->f[i].entry;
+	for (int i = 0; i < v->nh; i++)
+		g = g * 1.0000001 + v->hit[i].x + 3 * v->hit[i].y + 5 * v->hit[i].w + 7 * v->hit[i].h + v->hit[i].arg;
+	*geo = g;
+	pl_caches_off = false;
+	return sf;
+}
+
+static void test_same_picture(void)
+{
+	struct store s;
+	store_init(&s, NULL);
+	sample_fill(&s);
+	CHECK(store_parse_ics(&s, OUTSIDE_DAY11));
+	synth_fill(&s, 400, 5);
+	struct look L;
+	look_init(&L, "white");
+	int today = day_today();
+	static const enum pkind KIND[] = { P_DAY, P_WEEK, P_MONTH };
+	for (int i = 0; i < 3; i++) {
+		struct view v = { .per = period_of(KIND[i], today), .today = today, .W = 702, .H = 884, .hidden_kind = -1 };
+		int nf1, nh1, nf2, nh2;
+		double g1, g2;
+		cairo_surface_t *a = shot(&s, &v, &L, false, &nf1, &nh1, &g1);
+		cairo_surface_t *a2 = shot(&s, &v, &L, false, &nf1, &nh1, &g1); /* (again: from the caches) */
+		cairo_surface_t *b = shot(&s, &v, &L, true, &nf2, &nh2, &g2);
+		size_t n = (size_t)cairo_image_surface_get_stride(a) * cairo_image_surface_get_height(a);
+		CHECK(nf1 > 0 && nh1 > 0);
+		CHECK_INT(nf1, nf2);
+		CHECK_INT(nh1, nh2);
+		CHECK(g1 == g2);
+		CHECK(!memcmp(cairo_image_surface_get_data(a), cairo_image_surface_get_data(b), n));
+		CHECK(!memcmp(cairo_image_surface_get_data(a2), cairo_image_surface_get_data(b), n));
+		cairo_surface_destroy(a), cairo_surface_destroy(a2), cairo_surface_destroy(b);
+	}
+	store_free(&s);
+}
+
 /* ---- a layout of a store of thousands of entries stays inside a bound of CPU time ----
  * The bounds are generous (a slow CI machine, a different libc): a layout takes about a tenth of them, and took
  * more than twice the warm bound when every outside field was measured again on every layout */
@@ -325,6 +377,7 @@ int main(void)
 	setenv("GLASSINE_PLANNER_NOW", "860", 1);
 	test_outside_cache();
 	test_lookups();
+	test_same_picture();
 	test_perf();
 	return t_done("speed");
 }

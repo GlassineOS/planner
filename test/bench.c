@@ -64,13 +64,19 @@ static void act(const char *name, struct frame *fr, void (*from)(void), void (*g
 		view_layout(&V, &S, &L, mcr);
 		double t1 = pl_tr_now();
 		if (r == reps - 1)
+			sprintf(parts + strlen(parts), "");
+		if (r == reps - 1)
 			sprintf(parts, "    layout parts: outside words %.1f (%d measured, %d kept), events %.1f (%d), lists %.1f (%d), hidden %.1f",
 				pl_tr_out_ms, pl_tr_out_n, pl_tr_out_kept, pl_tr_ev_ms, pl_tr_ev_n, pl_tr_list_ms, pl_tr_list_n, pl_tr_hid_ms);
 		pl_tr_text_ms = 0, pl_tr_text_n = 0, pl_tr_ink_ms = 0, pl_tr_ink_n = 0;
+		pl_tr_ev_ms = pl_tr_list_ms = 0, pl_tr_ev_n = pl_tr_list_n = 0;
 		runs_n = frame_update(fr, bw, bh, NULL, paint, NULL, runs, 128, &box);
 		double t2 = pl_tr_now();
 		lay[r] = t1 - t0, pnt[r] = pl_tr_paint_ms, txt[r] = pl_tr_text_ms, ink[r] = pl_tr_ink_ms, dif[r] = pl_tr_diff_ms;
 		all[r] = t2 - t0;
+		if (r == reps - 1)
+			sprintf(parts + strlen(parts), "; paint queries: events %.1f (%d), lists %.1f (%d)", pl_tr_ev_ms, pl_tr_ev_n, pl_tr_list_ms,
+				pl_tr_list_n);
 	}
 	double cold = all[0], cold_ink = ink[0];
 	printf("%-26s total %6.1f  layout %6.1f  paint %6.1f (text %6.1f, %4d; ink %5.1f, %3d)  diff %5.1f  runs %3d box %dx%d"
