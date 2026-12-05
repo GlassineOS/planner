@@ -310,6 +310,12 @@ int ask_idx_newest(struct ask_idx *x)
 	return m;
 }
 
+void ask_idx_clear(struct ask_idx *x)
+{
+	x->n = 0;
+	x->last = 0;
+}
+
 void ask_idx_free(struct ask_idx *x)
 {
 	free(x->e);

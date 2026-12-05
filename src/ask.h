@@ -73,6 +73,8 @@ struct ask_idx {
 bool ask_idx_load(struct ask_idx *x, const char *dir);
 bool ask_idx_save(struct ask_idx *x);
 void ask_idx_free(struct ask_idx *x);
+/* forget everything handed over (and when): the next pass hands over all */
+void ask_idx_clear(struct ask_idx *x);
 const struct ask_ix *ask_idx_find(struct ask_idx *x, const char *key);
 void ask_idx_put(struct ask_idx *x, const char *key, uint64_t hash, int day);
 void ask_idx_del(struct ask_idx *x, const char *key);

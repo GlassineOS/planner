@@ -81,6 +81,7 @@ struct ask {
 	long long finish_at;
 	int finish_tries;
 	long long unavail_until;
+	long long empty_try_s;     /* when an empty index last looked for documents to hand over */
 	long long now_s;           /* the planner's clock at its last tick (what a batch that came back is dated) */
 	int retry_s;               /* FinishReread tried again after this many seconds (30; $GLASSINE_PLANNER_ASK_RETRY_S) */
 };
@@ -546,14 +547,21 @@ void ask_tick(struct ask *A, struct store *s, const struct ask_env *env)
 	}
 	if (A->resub && ask_resub_ok(env->idle_ms, env->charging)) {
 		A->resub = false;
-		if (!send_plan(A, s, true, A->resub_model)) {
+		if (!send_plan(A, s, true, A->resub_model) && A->idx.n > 0) {
 			A->idx.last = env->now_s;
 			ask_idx_save(&A->idx);
 		}
 		return;
 	}
-	if (ask_due(env->mode, A->idx.last, env->now_s, env->idle_ms, env->charging)) {
-		if (!send_plan(A, s, false, false)) { /* nothing changed: the index is as up to date as it was */
+	/* an index holding nothing is due at once, whatever the interval (not "only when I ask"): the
+	 * first documents do not wait a day. Looked for at most once a minute */
+	bool empty = env->mode != 3 && A->idx.n == 0 && env->now_s - A->empty_try_s >= 60;
+	if (empty || ask_due(env->mode, A->idx.last, env->now_s, env->idle_ms, env->charging)) {
+		if (empty)
+			A->empty_try_s = env->now_s;
+		/* nothing changed: the index is as up to date as it was. An empty index with nothing to
+		 * hand over is not "up to date": it keeps looking */
+		if (!send_plan(A, s, false, false) && A->idx.n > 0) {
 			A->idx.last = env->now_s;
 			ask_idx_save(&A->idx);
 		}
@@ -666,6 +674,12 @@ int ask_dispatch(struct ask *A, struct store *s, struct ask_note *note)
 				if (r->status == ST_OK) {
 					note->seq = seq;
 					ask_note_build(s, r->hit, r->nhit, &r->st, A->asked, ask_idx_newest(&A->idx), note);
+					if (r->st.read == 0 && r->st.waiting == 0 && A->idx.n > 0) {
+						/* the service holds no documents though we think it has them (collection
+						 * made anew, service reinstalled): start over, due at once */
+						ask_idx_clear(&A->idx);
+						ask_idx_save(&A->idx);
+					}
 					if (r->st.resub || r->st.lost > 0) { /* the service says what it needs (FR-047) */
 						A->resub = true;
 						A->resub_model = r->st.resub;
