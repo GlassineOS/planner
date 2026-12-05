@@ -313,6 +313,9 @@ struct store {
 	/* the journal calendar (spec 003 FR-024): the href the person chose ("": on this device, the
 	 * store's local calendar that takes journal entries, else the planner's own file) */
 	bool jr_blank;      /* the journal's paper: blank, else lined (spec 003 FR-004) */
+	int jr_sync;        /* how often the journal syncs: 0 daily (default), 1 hourly, 2 on request (FR-027) */
+	int jr_index;       /* how often the index is brought up to date: 0 daily (default), 1 on idle or charging, 2 hourly, 3 on request (FR-047); kept for the search part */
+	int jr_reply;       /* the reply note's timeout: 0 30 s (default), 1 15 s, 2 60 s (FR-043e); kept for the search part */
 	char jcal[PL_HREF];
 };
 

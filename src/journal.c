@@ -19,6 +19,11 @@ static bool takes(const struct pl_cal *c)
 	return c && !c->ro && (c->kinds & CK_JOURNAL);
 }
 
+bool jr_cal_takes(const struct pl_cal *c)
+{
+	return takes(c);
+}
+
 const char *jr_cal(const struct store *s)
 {
 	if (s->jcal[0] && takes(store_cal(s, s->jcal)))

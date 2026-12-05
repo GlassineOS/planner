@@ -803,6 +803,7 @@ static void title_of(const struct view *v, char *main, size_t nm, char *sub, siz
 }
 
 static UiFont btn_font(const struct look *L);
+static double btn_r(struct ctx *c, double x, double y, const char *label, int style, enum act a, int arg, uint32_t id);
 
 static void bar(struct ctx *c)
 {
@@ -2913,6 +2914,47 @@ static const int DEF_KIND[3] = { CK_EVENT, CK_TODO, CK_JOURNAL };
 
 /* the rows of the settings sheet v->set_sheet: 0 the planner's settings (board cog.settings,
  * sync.defaults), 1 Outside entries (sync.hand.settings), 2 New entries go to (sync.defaults) */
+/* the journal's setting names (FR-050): the choices each goes round */
+static const char *const JR_SYNC[3] = { "once a day", "hourly", "only when I ask" };
+static const char *const JR_INDEX[4] = { "daily", "on idle or charging", "hourly", "only when I ask" };
+static const char *const JR_REPLY[3] = { "30 seconds", "15 seconds", "60 seconds" };
+
+/* the card that confirms moving the journal to another place (FR-024): how many entries and
+ * notes go, Move, Keep them where they are */
+static void jr_place_card(struct ctx *c)
+{
+	const struct look *L = c->L;
+	struct view *v = c->v;
+	if (!v->jr_move)
+		return;
+	const struct pl_cal *to = v->jr_move >= 2 && v->jr_move - 2 < c->s->ncal ? &c->s->cals[v->jr_move - 2] : NULL;
+	char name[96] = "this device";
+	const char *href = "";
+	if (to)
+		snprintf(name, sizeof name, "%s", to->name), href = to->href;
+	int n = jr_cal_pending(c->s, href);
+	double w = fmin(v->W - 32, 420), h = 170, x = (v->W - w) / 2, y = (v->H - h) / 2;
+	pop_frame(c, x, y, w, h);
+	char q[200];
+	if (n == 1)
+		snprintf(q, sizeof q, "Move 1 entry or note to %s?", name);
+	else
+		snprintf(q, sizeof q, "Move %d entries and notes to %s?", n, name);
+	UiFont hf = fpx(L->h1, 19);
+	UiFont lf = fam(L->text, 400, 0, 14);
+	double th;
+	ui_text_w(&c->g, &hf, q, &th);
+	if (c->paint)
+		ui_text_wrap(&c->g, &hf, q, x + 20, y + 18, w - 40, 2, 1.25, L->ink);
+	if (c->paint)
+		ui_text_wrap(&c->g, &lf, "Their ink goes with them.", x + 20, y + 78, w - 40, 1, 1.3, L->soft);
+	double bx = x + w - 16, by = y + h - 56;
+	bx -= btn_r(c, bx, by, "Move", 1, A_JR_PLACE_GO, 1, 0) + 8;
+	btn_r(c, bx, by, "Keep", 0, A_JR_PLACE_GO, 0, 0);
+	hit(c, x, y, w, h, A_NONE, 0, 0);
+	hit(c, 0, 0, v->W, v->H, A_JR_PLACE_GO, 0, 0); /* a tap outside keeps them */
+}
+
 static int settings_rows(struct ctx *c, struct srow *r, int max)
 {
 	const struct store *s = c->s;
@@ -2948,6 +2990,25 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 				x->why = "Another hand needs the handwriting generator, which isn’t installed.";
 			else
 				x->a = A_SET_FACE, x->arg = ch;
+		}
+		return n;
+	}
+	if (v->set_sheet == 3) { /* spec 003 FR-024: the journal calendar's place */
+		const char *cur = jr_cal(s);
+		for (int i = 0; i < s->ncal; i++) {
+			const struct pl_cal *cl = &s->cals[i];
+			if (cl->ro || !(x = ROW()))
+				continue;
+			bool ok = jr_cal_takes(cl);
+			x->head = n == 1 ? "Keep the journal" : "";
+			snprintf(x->t, sizeof x->t, "%s", cl->local ? "On this device" : cl->name);
+			cal_sub(cl, x->sub, sizeof x->sub);
+			x->rad = !ok ? 2 : !strcmp(cur, cl->href);
+			x->soft = !ok;
+			if (!ok)
+				x->why = "This account’s calendar server doesn’t take journal entries.";
+			else
+				x->a = A_JR_PLACE, x->arg = i;
 		}
 		return n;
 	}
@@ -3045,6 +3106,43 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 		snprintf(x->t, sizeof x->t, "One field’s own choice wins");
 		snprintf(x->sub, sizeof x->sub, "set it in that field’s text mode");
 	}
+	/* spec 003 FR-050: the journal's section */
+	static char jplace[100], jsync[40], jindex[40], jreply[40];
+	if ((x = ROW())) {
+		x->head = "Journal";
+		snprintf(x->t, sizeof x->t, "Lined paper");
+		snprintf(x->sub, sizeof x->sub, "ruling is part of the page, never of the ink");
+		x->rad = !s->jr_blank, x->a = A_JR_PAPER, x->arg = 0;
+	}
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "Blank paper");
+		x->rad = s->jr_blank, x->a = A_JR_PAPER, x->arg = 1;
+	}
+	if ((x = ROW())) {
+		const struct pl_cal *jc = store_cal(s, jr_cal(s));
+		snprintf(x->t, sizeof x->t, "Journal calendar");
+		snprintf(jplace, sizeof jplace, "%s", !jc || jc->local ? "On this device" : jc->name);
+		snprintf(x->sub, sizeof x->sub, "%s", jplace);
+		x->end = "›", x->a = A_SET_SHEET, x->arg = 3;
+	}
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "Sync the journal");
+		snprintf(x->sub, sizeof x->sub, "the planner never waits for it");
+		snprintf(jsync, sizeof jsync, "%s", JR_SYNC[s->jr_sync % 3]);
+		x->end = jsync, x->a = A_JR_SET, x->arg = 0;
+	}
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "Update the index");
+		snprintf(x->sub, sizeof x->sub, "never while you write");
+		snprintf(jindex, sizeof jindex, "%s", JR_INDEX[s->jr_index % 4]);
+		x->end = jindex, x->a = A_JR_SET, x->arg = 1;
+	}
+	if ((x = ROW())) {
+		snprintf(x->t, sizeof x->t, "A reply note stays");
+		snprintf(x->sub, sizeof x->sub, "before it closes by itself");
+		snprintf(jreply, sizeof jreply, "%s", JR_REPLY[s->jr_reply % 3]);
+		x->end = jreply, x->a = A_JR_SET, x->arg = 2;
+	}
 	/* the agenda's hours: of this template's first agenda */
 	static char hend[16];
 	char hours[64] = "";
@@ -3124,15 +3222,19 @@ static void settings(struct ctx *c)
 		} else
 			lk_rule(c->cr, 0, y, W, 1.5, L->ink, 0);
 	}
-	static const char *const TITLE[3] = { "Planner settings", "Outside entries", "New entries go to" };
-	static const char *const LEAD[3] = {
+	static const char *const TITLE[4] = { "Planner settings", "Outside entries", "New entries go to", "Journal calendar" };
+	static const char *const LEAD[4] = {
 		"Ink is always kept as written; these change only how it is shown.",
 		"How the words of entries you didn’t write here are shown: events and to-dos from your phone or a shared calendar. "
 		"The same for every calendar; your own ink and words never change.",
 		"The calendar an entry you write here goes to, by its kind. Only calendars that take that kind are listed; "
 		"read-only ones never are. Moving one entry: its page’s Calendar row.",
+		"Where journal entries and event notes are kept: on this device, never synced, or in one of your accounts. "
+		"Changing it moves what is there, with its ink.",
 	};
-	int sheet = v->set_sheet >= 0 && v->set_sheet < 3 ? v->set_sheet : 0;
+	int sheet = v->set_sheet >= 0 && v->set_sheet < 4 ? v->set_sheet : 0;
+	if (!c->paint)
+		jr_place_card(c); /* its targets first: it lies on top */
 	UiFont h2 = fpx(L->h1, 21), bf = btn_font(L), pf = fam(L->mono, 400, 0, 13);
 	double bw = tw(c, &bf, "Close") + 28, bx = W - 16 - bw;
 	box(c, bx, y + 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
@@ -3284,6 +3386,8 @@ static void settings(struct ctx *c)
 	}
 	free(r), free(hgt), free(hh), free(ry), free(page), free(colm);
 	hit(c, 0, y, W, sh, A_NONE, 0, 0); /* the sheet takes its taps: after its own targets */
+	if (c->paint)
+		jr_place_card(c);
 }
 
 /* ---- a cut title, whole (FR-018): a card over its block ---- */

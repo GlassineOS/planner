@@ -21,6 +21,8 @@ void jr_cal_choose(struct store *s, const char *href);
 /* how many of the journal's entries and notes are not in calendar href, and moving them all
  * there (with their ink) with the choice. false: href takes no journal entries or is read-only */
 int jr_cal_pending(const struct store *s, const char *href);
+/* whether calendar c can be the journal's place: takes journal entries and isn't read-only */
+bool jr_cal_takes(const struct pl_cal *c);
 bool jr_cal_move(struct store *s, const char *href);
 
 /* ---- a date's page ---- */

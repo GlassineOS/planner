@@ -1384,6 +1384,37 @@ static void tap_(double x, double y, bool finger)
 		store_save_settings(&P.s);
 		relayout_later();
 		break;
+	case A_JR_SET: /* a journal setting goes round its choices (FR-050) */
+		if (h->arg == 0)
+			P.s.jr_sync = (P.s.jr_sync + 1) % 3;
+		else if (h->arg == 1)
+			P.s.jr_index = (P.s.jr_index + 1) % 4;
+		else
+			P.s.jr_reply = (P.s.jr_reply + 1) % 3;
+		store_save_settings(&P.s);
+		relayout_later();
+		break;
+	case A_JR_PLACE: /* the place chosen: moving what is there waits for the card (FR-024) */
+		if (h->arg >= 0 && h->arg < P.s.ncal && jr_cal_takes(&P.s.cals[h->arg]) &&
+		    strcmp(jr_cal(&P.s), P.s.cals[h->arg].href)) {
+			if (jr_cal_pending(&P.s, P.s.cals[h->arg].href) > 0)
+				v->jr_move = 2 + h->arg;
+			else { /* nothing there to move */
+				jr_cal_move(&P.s, P.s.cals[h->arg].href);
+				store_save_settings(&P.s);
+			}
+		}
+		relayout_later();
+		break;
+	case A_JR_PLACE_GO:
+		if (h->arg == 1 && v->jr_move >= 2 && v->jr_move - 2 < P.s.ncal) {
+			jr_cal_move(&P.s, P.s.cals[v->jr_move - 2].href);
+			store_save_settings(&P.s);
+			save();
+		}
+		v->jr_move = 0;
+		relayout_later();
+		break;
 	case A_JR_NEW: { /* the empty paper after the last entry: the pen goes on from there (FR-005) */
 		v->jr_ctl = v->jr_list = false;
 		view_jr_scroll(v, v->jr_new_y - 120);

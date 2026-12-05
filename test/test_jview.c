@@ -240,5 +240,34 @@ int main(void)
 	CHECK(find(&vd, A_DEL_NOTES, 1) && find(&vd, A_DEL_NOTES, 2) && find(&vd, A_DEL_KEEP, -1) && !find(&vd, A_DEL_YES, -1));
 	view_paint(&vd, &s2, &L, cr);
 	store_free(&s2);
+
+	/* ---- the settings' Journal section (FR-050, FR-024) ---- */
+	{
+		struct store s3;
+		store_init(&s3, NULL);
+		struct view vs = { .per = period_of(P_DAY, day), .today = day, .W = 702, .H = 896, .hidden_kind = -1, .ov = OV_SETTINGS };
+		bool paper = false, place = false, sync = false, idx = false, rep = false;
+		for (int pg = 0; pg < 3; pg++) {
+			vs.set_page = pg;
+			view_layout(&vs, &s3, &L, cr);
+			paper = paper || (find(&vs, A_JR_PAPER, 0) && find(&vs, A_JR_PAPER, 1));
+			place = place || find(&vs, A_SET_SHEET, 3);
+			sync = sync || find(&vs, A_JR_SET, 0);
+			idx = idx || find(&vs, A_JR_SET, 1);
+			rep = rep || find(&vs, A_JR_SET, 2);
+		}
+		CHECK(paper && place && sync && idx && rep);
+		vs.set_sheet = 3, vs.set_page = 0;
+		view_layout(&vs, &s3, &L, cr);
+		view_paint(&vs, &s3, &L, cr);
+		/* the choices are stored */
+		s3.jr_sync = 2, s3.jr_index = 3, s3.jr_reply = 1, s3.jr_blank = true;
+		view_layout(&vs, &s3, &L, cr);
+		vs.jr_move = 1;
+		view_layout(&vs, &s3, &L, cr);
+		CHECK(find(&vs, A_JR_PLACE_GO, 1) && find(&vs, A_JR_PLACE_GO, 0));
+		view_paint(&vs, &s3, &L, cr);
+		store_free(&s3);
+	}
 	return t_done("jview");
 }
