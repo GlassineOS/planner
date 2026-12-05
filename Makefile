@@ -23,10 +23,10 @@ PREFIX ?= /usr
 DESTDIR ?=
 
 O := out
-CORE := store ics tz rrule grid tfile editor settle content lanes hold rewrap journal ask
+CORE := store ics tz rrule grid tfile editor settle content lanes hold rewrap journal ask place
 CORE_OBJ := $(CORE:%=$(O)/%.o)
 # the part of the core that doesn't use GlassineOS/ui (test_pim in a container without it)
-BASE := store ics tz rrule settle content lanes hold rewrap journal ask
+BASE := store ics tz rrule settle content lanes hold rewrap journal ask place
 BASE_OBJ := $(BASE:%=$(O)/%.o)
 FLEX_OBJ := $(O)/grid.o $(O)/tfile.o $(O)/editor.o
 SCREEN := look view frame regions
@@ -232,6 +232,7 @@ check: $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/tes
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 1.6
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 2 150
+	$(MAKE) check-home
 
 # bench: what a view change costs (test/bench.c); not part of check
 $(O)/synth.o: test/synth.c test/synth.h src/store.h | $(O)
@@ -254,3 +255,62 @@ clean:
 	rm -rf $(O)
 
 .PHONY: all check check-pim check-search check-speed renders install clean
+
+# ---- the planner's widgets for Home (spec 004): modules/<id>/widget.toml + module.so, one source built four times ----
+# glassine-home/module.h (Home's module interface, glassine-home-dev): test/home.sh finds it ($GLASSINE_HOME_INC,
+# installed, ../home, else a clone of GlassineOS/home in out/home-src). The planner's objects are built again for the
+# modules (PIC).
+#   make home-modules   the four modules in out/modules (a tree as Home's module folder: module/<id>/)
+#   make check-home     the widgets' data, drawing, taps and wakes (also part of check)
+HOME_INC = $(shell sh test/home.sh)
+HW_IDS := planner-today planner-week planner-todos planner-month
+HW_KINDS := planner-today:HW_TODAY planner-week:HW_WEEK planner-todos:HW_TODO planner-month:HW_MONTH
+PICFLAGS := -fPIC -fvisibility=hidden
+PIC_BASE := $(BASE:%=$(O)/pic/%.o)
+PIC_FLEX := $(FLEX_OBJ:$(O)/%.o=$(O)/pic/%.o)
+PIC_SCREEN := $(SCREEN:%=$(O)/pic/%.o)
+PIC_OBJ := $(PIC_BASE) $(PIC_FLEX) $(PIC_SCREEN) $(O)/pic/hdata.o $(O)/pic/hdraw.o
+GLIB_CFLAGS = $(shell $(PKG_CONFIG) --cflags glib-2.0)
+GLIB_LIBS = $(shell $(PKG_CONFIG) --libs glib-2.0)
+
+$(O)/pic:
+	mkdir -p $@
+
+$(PIC_BASE): $(O)/pic/%.o: src/%.c src/*.h | $(O)/pic
+	$(CC) $(CFLAGS) $(PICFLAGS) -c -o $@ $<
+
+$(PIC_FLEX) $(PIC_SCREEN) $(O)/pic/hdraw.o: $(O)/pic/%.o: src/%.c src/*.h src/jview.inc $(UI_DEP) | $(O)/pic
+	$(CC) $(CFLAGS) $(PICFLAGS) $(SCREEN_CFLAGS) -c -o $@ $<
+
+$(O)/pic/hdata.o: src/hdata.c src/*.h | $(O)/pic
+	$(CC) $(CFLAGS) $(PICFLAGS) $(GLIB_CFLAGS) -c -o $@ $<
+
+define HWMOD
+$(O)/modules/module/$(1)/module.so: src/hmod.c src/hdraw.h src/hdata.h $(PIC_OBJ) modules/$(1)/widget.toml $(UI_DEP) | $(O)/pic
+	mkdir -p $(O)/modules/module/$(1)
+	cp modules/$(1)/widget.* $(O)/modules/module/$(1)/
+	$(CC) $(CFLAGS) $(PICFLAGS) -shared -Wl,-z,defs -DHW_KIND=$(2) -I$(HOME_INC) $(SCREEN_CFLAGS) $(GLIB_CFLAGS) \
+	    -o $$@ src/hmod.c $(PIC_OBJ) $(SCREEN_LIBS) $(GLIB_LIBS) $(LDLIBS) $(UI_RPATH)
+endef
+$(foreach m,$(HW_KINDS),$(eval $(call HWMOD,$(word 1,$(subst :, ,$(m))),$(word 2,$(subst :, ,$(m))))))
+
+HW_SO := $(HW_IDS:%=$(O)/modules/module/%/module.so)
+home-modules: $(HW_SO)
+
+# Home's system module folder: owned by root, writable by no one else (home spec 001 FR-061)
+install-home: $(HW_SO)
+	for i in $(HW_IDS); do \
+		install -Dm755 $(O)/modules/module/$$i/module.so $(DESTDIR)$(PREFIX)/lib/glassine-home/modules/module/$$i/module.so || exit 1; \
+		for f in modules/$$i/widget.*; do install -Dm644 $$f $(DESTDIR)$(PREFIX)/lib/glassine-home/modules/module/$$i/$$(basename $$f) || exit 1; done; \
+	done
+install: install-home
+
+# the widgets: data, drawing, taps, wakes (test/test_home.c loads the built modules the way Home does, with a stand-in Home)
+$(O)/test_home: test/test_home.c test/t.h $(O)/sample.o $(PIC_OBJ) $(HW_SO) | $(O)
+	$(CC) $(CFLAGS) -I$(HOME_INC) $(SCREEN_CFLAGS) $(GLIB_CFLAGS) -DMODDIR='"$(CURDIR)/$(O)/modules"' -o $@ test/test_home.c $(O)/sample.o \
+	    $(PIC_OBJ) $(SCREEN_LIBS) $(GLIB_LIBS) -ldl $(LDLIBS) $(UI_RPATH)
+
+check-home: $(O)/test_home
+	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_home
+
+.PHONY: home-modules install-home check-home

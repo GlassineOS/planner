@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Today: a widget of the planner for Home (planner spec 004), a module (module.so, drawn natively with the planner's
+# own drawing). The manifest is data, as a script widget's. Sizes are the card's, in design px: the body's least
+# and preferred heights (spec 004 FR-005) with Home's card chrome (62) added.
+name = "Today"
+icon = "calendar_today"
+description = "What is planned today, in your own hand"
+min_width = 210
+preferred_width = 340
+min_height = 162
+preferred_height = 260
+order = 40
+reads = ["~/.local/share/glassine-planner/"]
+refresh = { on_change = true, every = "15m" }

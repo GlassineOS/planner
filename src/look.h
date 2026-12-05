@@ -5,6 +5,7 @@
 #ifndef PL_LOOK_H
 #define PL_LOOK_H
 #include <cairo.h>
+#include <stdbool.h>
 #include <glassine-ui.h>
 #include <glassine-ui-flex.h>
 
@@ -46,6 +47,8 @@ void lk_stroke_box(cairo_t *cr, double x, double y, double w, double h, double r
 void lk_rule(cairo_t *cr, double x, double y, double w, double lw, ui_col c, int dash);
 /* a filled box at whole device pixels (a bracket's line) */
 void lk_bar(cairo_t *cr, double x, double y, double w, double h, ui_col c);
+/* a to-do's box of the voice (rounded, square or round), size px at x, y; with a check when done */
+void lk_tick(cairo_t *cr, const struct look *L, double x, double y, double size, bool done, bool soft);
 /* the design's line icons (24-unit SVG path data), px square at x, y, stroke 1.6 */
 void lk_icon(cairo_t *cr, const char *path, double x, double y, double px, ui_col c, double sw);
 extern const char *const IC_CHEV_L, *const IC_CHEV_R, *const IC_COG, *const IC_INFO, *const IC_HIDDEN,
