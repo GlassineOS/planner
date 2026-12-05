@@ -6,6 +6,9 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Pinned to the ui branch with the gap-drag arranging (glassine-ui 1.7, GLASSINE_UI_FLEX_API 2); drop this line once the ui PR is merged.
+      GLASSINE_UI_REF: main
     steps:
       - uses: actions/checkout@v7
       # GlassineOS/ui (the voices and the drawing) and GlassineOS/handwriting (the pen
@@ -14,7 +17,7 @@ jobs:
       # kept as an artifact, never committed.
       - name: make check on Alpine
         run: |
-          docker run --rm -v "$PWD":/src -w /src alpine:3.24 sh -euc '
+          docker run --rm -e GLASSINE_UI_REF -v "$PWD":/src -w /src alpine:3.24 sh -euc '
             apk add -q build-base pkgconf linux-headers git curl cairo-dev pango-dev librsvg-dev glib-dev \
               font-dejavu font-eb-garamond wayland-dev wayland-protocols libxkbcommon-dev fontconfig python3 tzdata
             make check HW_DIR=$(sh test/hw.sh)'

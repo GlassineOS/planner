@@ -75,7 +75,7 @@ static bool dark_at(cairo_surface_t *sf, double x, double y)
 }
 
 /* The drag by hand through the editor (GlassineOS/ui's ui_flex_press, _motion, _release): a widget
- * dropped onto another's edge, a widget's edge dragged for weight, a short drag only a tap; and
+ * dropped onto another's edge, the gap between two widgets dragged for weight, a short drag only a tap; and
  * the library's look is the planner's own in each voice. */
 static void by_hand(struct store *s)
 {
@@ -129,20 +129,43 @@ static void by_hand(struct store *s)
 	struct tnode *p = editor_parent(e.t->root, notes, NULL), *pa = editor_parent(e.t->root, (struct tnode *)ag->n, NULL);
 	CHECK(p && p == pa); /* beside the agenda in one column, below it */
 	view_layout(&v, s, &L, cr);
-	/* its lower right corner dragged right by 130: two weight steps */
+	/* the gap between the agenda's column and the column beside it, with nothing selected: a drag of 90 px to the right
+	 * moves the split (the weights of exactly those two, their sum kept); the layout and the tree hold until it lets go.
+	 * (The gap between the agenda and the notes below it can't move: the notes already have all they need.) */
+	e.a.sel = NULL;
 	for (int i = 0; i < v.g.n; i++)
-		if (v.g.p[i].n == notes)
-			no = &v.g.p[i];
-	double w0 = notes->w > 0 ? notes->w : 1;
-	CHECK_INT(editor_press(&e, &v.g, ox + no->x + no->w - 4, oy + no->y + 20, ox, oy), 2);
-	CHECK_INT(editor_release(&e, &v.g, ox + no->x + no->w - 4 + 130, oy + no->y + 20, ox, oy), UI_FLEX_R_APPLIED | UI_FLEX_R_ACTED);
-	CHECK(notes->w == w0 + 2);
-	/* a drag that runs no action (an edge under a step) leaves the notice of the last one */
+		if (v.g.p[i].n->wg == W_AGENDA)
+			ag = &v.g.p[i];
+	const struct placed *beside = NULL;
+	for (int i = 0; i < v.g.n; i++)
+		if (v.g.p[i].x > ag->x + ag->w && v.g.p[i].y < ag->y + ag->h && (!beside || v.g.p[i].x < beside->x))
+			beside = &v.g.p[i];
+	CHECK(beside);
+	double gx = (ag->x + ag->w + beside->x) / 2, gy = ag->y + 60, aw0 = ag->w;
+	const struct tnode *tn0 = ag->n;
+	double w0[3] = { 0 };
+	struct tnode *par = editor_parent(e.t->root, (struct tnode *)tn0, NULL);
+	CHECK(par);
+	for (int i = 0; par && i < par->nc && i < 3; i++)
+		w0[i] = par->c[i]->w;
+	CHECK_INT(editor_press(&e, &v.g, ox + gx, oy + gy, ox, oy), UI_FLEX_DRAG_GAP);
+	CHECK(editor_motion(&e, &v.g, ox + gx + 90, oy + gy, ox, oy) && e.a.gap.shown);
+	for (int i = 0; par && i < par->nc && i < 3; i++)
+		CHECK(par->c[i]->w == w0[i]); /* nothing in the tree changes while the finger is down */
+	strcpy(e.notice, "stale");
+	CHECK_INT(editor_release(&e, &v.g, ox + gx + 90, oy + gy, ox, oy), UI_FLEX_R_APPLIED | UI_FLEX_R_ACTED);
+	CHECK(e.a.dirty && !e.notice[0]);
+	view_layout(&v, s, &L, cr);
+	for (int i = 0; i < v.g.n; i++)
+		if (v.g.p[i].n == tn0)
+			CHECK(v.g.p[i].w > aw0);
+	/* a drag that runs no action (a gap under the slop, or a tap) leaves the notice of the last one */
+	view_layout(&v, s, &L, cr);
 	strcpy(e.notice, "kept");
-	editor_press(&e, &v.g, ox + no->x + no->w - 4, oy + no->y + 20, ox, oy);
-	CHECK_INT(editor_release(&e, &v.g, ox + no->x + no->w - 4 + 25, oy + no->y + 20, ox, oy), UI_FLEX_R_APPLIED);
+	editor_press(&e, &v.g, ox + gx, oy + gy, ox, oy);
+	CHECK_INT(editor_release(&e, &v.g, ox + gx, oy + gy + 5, ox, oy), UI_FLEX_R_NONE);
 	CHECK_STR(e.notice, "kept");
-	/* outside the selection nothing is dragged */
+	/* outside every gap and the selection nothing is dragged */
 	CHECK_INT(editor_press(&e, &v.g, 2, 2, ox, oy), 0);
 	CHECK_INT(editor_release(&e, &v.g, 2, 2, ox, oy), UI_FLEX_R_NONE);
 	editor_close(&e);
@@ -297,17 +320,17 @@ int main(void)
 		CHECK(def && u >= 1 && e.uses == u && e.is_default);
 		CHECK(!find(&v, A_ED, ED_RESTORE)); /* shipped and never edited: nothing to go back to */
 	}
-	/* select the agenda: its tag has a target for every action */
+	/* select the agenda: its tag has the settings control (the only one: a weight changes by dragging a gap, a widget moves by a drag) */
 	select_kind(&e, &v, W_AGENDA, 0);
 	view_layout(&v, &s, &L, cr);
 	CHECK(e.a.sel && ED_SEL(&e)->wg == W_AGENDA);
-	CHECK(find(&v, A_ED, ED_BEFORE) && find(&v, A_ED, ED_AFTER) && find(&v, A_ED, ED_LESS) && find(&v, A_ED, ED_MORE) &&
-	      find(&v, A_ED, ED_SETTINGS));
-	const struct vhit *h = find(&v, A_ED, ED_MORE);
+	CHECK(find(&v, A_ED, ED_SETTINGS));
+	const struct vhit *h = find(&v, A_ED, ED_SETTINGS);
 	CHECK(view_hit(&v, h->x + h->w / 2, h->y + h->h / 2) == h); /* the tag lies over the widget's own target */
-	/* weight, hours, settings sheet */
-	CHECK_INT(editor_act(&e, ED_MORE, 0, NULL), ER_CHANGED);
-	CHECK(ED_SEL(&e)->w == 4 && e.a.dirty);
+	/* leftover space, hours, settings sheet (it has no weight row: a weight is set by a gap) */
+	bool grow0 = ED_SEL(&e)->grow;
+	CHECK_INT(editor_act(&e, ED_GROW, 0, NULL), ER_CHANGED);
+	CHECK(ED_SEL(&e)->grow != grow0 && e.a.dirty);
 	CHECK_INT(editor_act(&e, ED_FROM, -1, NULL), ER_CHANGED);
 	CHECK_INT(ED_SEL(&e)->from, 6);
 	CHECK_INT(editor_act(&e, ED_TO, -20, NULL), ER_NONE); /* at least two hours */
@@ -344,15 +367,11 @@ int main(void)
 		e.a.drop_target = ag->n;
 		e.a.drop_side = 3;
 		view_layout(&v, &s, &L, cr);
-		CHECK(!find(&v, A_ED, ED_MORE)); /* the tag gives way to the marker */
+		CHECK(!find(&v, A_ED, ED_SETTINGS)); /* the tag gives way to the marker */
 		view_paint(&v, &s, &L, cr);
 		e.a.drop_target = NULL;
 		e.a.drop_side = -1;
 		view_layout(&v, &s, &L, cr);
-		/* an edge dragged: a weight step per 60 px, along the longer axis */
-		CHECK_INT(editor_edge_steps(130, 10), 2);
-		CHECK_INT(editor_edge_steps(5, -70), -1);
-		CHECK_INT(editor_edge_steps(20, 20), 0);
 	}
 	CHECK_INT(editor_act(&e, ED_DROP, 3, NULL), ER_CHANGED);
 	view_layout(&v, &s, &L, cr);
@@ -432,13 +451,14 @@ int main(void)
 	CHECK(access(tp, F_OK) != 0);
 
 	/* ---- an edit saved: the shipped template is replaced wherever it is used ---- */
+	bool grow_before = orig->root->c[0]->c[0]->grow;
 	editor_open_edit(&e, orig);
 	e.data = &s;
 	editor_act(&e, ED_EDIT_ALL, 0, NULL);
 	v.ed = &e;
 	view_layout(&v, &s, &L, cr);
 	select_kind(&e, &v, W_AGENDA, 0);
-	editor_act(&e, ED_MORE, 0, NULL);
+	editor_act(&e, ED_GROW, 0, NULL);
 	view_layout(&v, &s, &L, cr);
 	CHECK_INT(editor_act(&e, ED_SAVE, 0, dir), ER_SAVED);
 	editor_close(&e);
@@ -450,7 +470,7 @@ int main(void)
 	CHECK(v.t == ed1);
 	/* read back from the file */
 	tmpl_user_load(dir);
-	CHECK(tmpl_find("day-lists") && tmpl_find("day-lists")->root->c[0]->c[0]->w == 4);
+	CHECK(tmpl_find("day-lists") && tmpl_find("day-lists")->root->c[0]->c[0]->grow != grow_before);
 
 	/* ---- back to the shipped version: asks, then the person's file goes ---- */
 	editor_open_edit(&e, tmpl_find("day-lists"));

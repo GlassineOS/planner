@@ -18,13 +18,9 @@
 #include "tfile.h"
 
 /* the operations the library does itself or draws a control for have its numbers; the
- * planner's own follow */
+ * planner's own follow (a weight changes only by dragging a gap, a widget moves only by a drag) */
 enum ed_op {
 	ED_SELECT = UI_FLEX_SELECT, /* arg: the widget's index in the laid-out grid (the view passes the node) */
-	ED_BEFORE = UI_FLEX_BEFORE, /* the selected widget before the one ahead of it */
-	ED_AFTER = UI_FLEX_AFTER,
-	ED_LESS = UI_FLEX_LESS,     /* weight */
-	ED_MORE = UI_FLEX_MORE,
 	ED_SETTINGS = UI_FLEX_SETTINGS, /* the selected widget's settings sheet */
 	ED_REMOVE = UI_FLEX_REMOVE,
 	ED_ADD = UI_FLEX_ADD,       /* the list of widgets */
@@ -92,10 +88,9 @@ void editor_ink_value(struct editor *e, int which, const char *text, const uint3
 int editor_drop_at(const struct grid *g, const struct tnode *sel, double x, double y, const struct tnode **target);
 /* the library's grid of the planner's (the same placements) */
 void editor_flex_grid(const struct grid *g, UiFlexGrid *out);
-/* a widget's edge dragged by dx, dy: weight steps (60 px each) */
-#define editor_edge_steps ui_flex_edge_steps
-/* the drag by hand on the laid-out grid (ui_flex_press, _motion, _release); the grid is at
- * ox, oy on the screen. A release that applies a drag has done an action: the notice goes. */
+/* the drag by hand on the laid-out grid (ui_flex_press, _motion, _release): a widget onto another's
+ * edge, or the gap between two neighbours as their weights, with or without a selection; the grid is
+ * at ox, oy on the screen. A release that applies a drag has done an action: the notice goes. */
 int editor_press(struct editor *e, const struct grid *g, double x, double y, double ox, double oy);
 int editor_motion(struct editor *e, const struct grid *g, double x, double y, double ox, double oy);
 int editor_release(struct editor *e, const struct grid *g, double x, double y, double ox, double oy);

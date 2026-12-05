@@ -90,7 +90,7 @@ it came from.
 **Given** the card of an event, **When** the person taps "Add note", **Then** an event note
 page opens, headed by the event's title (the person's ink) and date, with paper to write on.
 **When** the person writes there, closes it and later adds another, **Then** the event
-holds two notes, listed on its card in the order they were begun, each as a line of its ink
+holds two notes, listed in the Notes row of its page in the order they were begun, each as a line of its ink
 and the time it was begun; a tap on one opens it. **When** the event is moved to another
 day, **Then** its notes go with it.
 
@@ -158,7 +158,7 @@ nothing is kept; it is changed only in the day view.
   date and the day's slot notes set apart (FR-025a): nothing else. The person's template choices (001 FR-030) don't apply to it: there are
   no widgets and no templates for the journal.
 - **FR-003**: **Controls.** The journal view's controls are hidden while the page is shown
-  and while the person writes. A tap with a finger on the area reserved for it shows
+  and while the person writes. The controls lie over the page and take no room from it: showing them moves nothing. A tap with a finger on the area reserved for it shows
   them; they hide again by themselves after a short time without touch, when the pen is put
   down on the page, or on a tap outside them. Showing or hiding them redraws only the area
   they cover and never moves ink (001 FR-046, FR-047). The controls are: previous day, next
@@ -182,8 +182,8 @@ nothing is kept; it is changed only in the day view.
   that card. The journal adds no other writing behaviour of its own.
 - **FR-007**: Nothing moves while the person writes (001 FR-046). An entry grows only after
   the pause, in one refresh of the area it gains. Ink is anchored to its field and is never
-  scaled (001 FR-047). When the width of the page changes (orientation, controls hidden or
-  shown at the edge), ink is rewrapped by its words onto the lines of the new width, each
+  scaled (001 FR-047). When the width of the page changes (orientation, or the margin for the day's events
+  shown or hidden, FR-012), ink is rewrapped by its words onto the lines of the new width, each
   word's ink as written, exactly as titles are in 001 scenario 1.
 - **FR-008**: **Many entries per date.** A journal page shows the entries of its date in the
   order they were begun. Writing continues the entry whose field the pen goes down in. A new
@@ -204,7 +204,9 @@ nothing is kept; it is changed only in the day view.
 - **FR-012**: **The day's events in the margin.** On request ("Show the day's events" in the
   controls) the journal page shows that date's events faintly in its margin, one line each
   in time order, their titles as the person's ink in the lighter shade the planner uses for
-  what is not being written (001 FR-060), without changing where any entry's ink is.
+  what is not being written (001 FR-060), The margin is reserved only while they are shown: the page is then narrower by it and
+  the entries' ink is rewrapped by its words (FR-007); while they are hidden the writing
+  area has the page's full width.
   A tap on one opens its card. They are gone when the person writes again, turns the page or
   taps the control again; whether they show is not kept.
 
@@ -215,8 +217,11 @@ nothing is kept; it is changed only in the day view.
   the date appears (a month view's day included) and doesn't change a template; it is the
   planner's own small drawing, never a widget. A tap on the mark opens that date's journal
   page; the header bar's navigation returns to the view the person came from.
-- **FR-014**: **Event cards.** An event's card (001 FR-018) has "Add note" and lists the
-  event's notes (FR-019). From a note, the card is one tap away.
+- **FR-014**: **Event cards and pages.** An event's card (001 FR-018) has "Add note" and says
+  how many notes the event has (FR-019). The event's page has one "Notes" row: the typed
+  notes of the calendar entry (its description) first, then the event's handwritten notes
+  (FR-016) in the order begun, each as a line of its ink and the time begun, with "Add note"
+  in the same row. From a note, the card is one tap away.
 - **FR-015**: **Room for drawings.** A journal page can hold, between and around writing
   fields, areas that are writing regions with reading off (handwriting spec 005, the same as
   the planner's drawn event blocks): the person's ink in them is kept as ink and never read
