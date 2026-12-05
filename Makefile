@@ -225,8 +225,11 @@ check: $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/tes
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 2 150
 
 # bench: what a view change costs (test/bench.c); not part of check
-$(O)/bench: test/bench.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
-	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
+$(O)/synth.o: test/synth.c test/synth.h src/store.h | $(O)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(O)/bench: test/bench.c $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
 renders: $(O)/render
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render

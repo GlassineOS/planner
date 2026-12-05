@@ -12,6 +12,10 @@ extern int pl_trace;
 /* summed while tracing: text measured / drawn, ink drawn (ms, calls) */
 extern double pl_tr_text_ms, pl_tr_ink_ms;
 extern int pl_tr_text_n, pl_tr_ink_n;
+/* the layout's parts, summed while tracing: the outside words measured (ms, fields measured, fields kept),
+ * the store's events and lists (ms, calls), the hidden count (ms) */
+extern double pl_tr_out_ms, pl_tr_ev_ms, pl_tr_list_ms, pl_tr_hid_ms;
+extern int pl_tr_out_n, pl_tr_out_kept, pl_tr_ev_n, pl_tr_list_n;
 /* the last frame_update: painting, comparing (ms) */
 extern double pl_tr_paint_ms, pl_tr_diff_ms;
 

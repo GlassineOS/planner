@@ -777,6 +777,8 @@ static void layout(void)
 {
 	double t0 = pl_trace ? pl_tr_now() : 0;
 	pl_tr_text_ms = 0, pl_tr_text_n = 0;
+	pl_tr_out_ms = pl_tr_ev_ms = pl_tr_list_ms = pl_tr_hid_ms = 0;
+	pl_tr_out_n = pl_tr_out_kept = pl_tr_ev_n = pl_tr_list_n = 0;
 	P.v.today = day_today();
 	P.v.idx_foot = P.ask ? ask_foot(P.ask) : 0;
 	P.v.W = P.W, P.v.H = P.lay_h ? P.lay_h : P.H;
@@ -785,8 +787,9 @@ static void layout(void)
 	view_layout_at(&P.v, &P.s, &P.L, scale_now());
 	double t1 = pl_trace ? pl_tr_now() : 0;
 	sync_regions();
-	PL_TR("layout %.1f ms (text %.1f ms, %d), regions %.1f ms, %d fields", t1 - t0, pl_tr_text_ms, pl_tr_text_n,
-	      pl_tr_now() - t1, P.v.nf);
+	PL_TR("layout %.1f ms (text %.1f ms, %d; outside words %.1f ms, %d measured, %d kept; events %.1f ms, %d; lists %.1f ms, %d; hidden %.1f ms), regions %.1f ms, %d fields",
+	      t1 - t0, pl_tr_text_ms, pl_tr_text_n, pl_tr_out_ms, pl_tr_out_n, pl_tr_out_kept, pl_tr_ev_ms, pl_tr_ev_n, pl_tr_list_ms,
+	      pl_tr_list_n, pl_tr_hid_ms, pl_tr_now() - t1, P.v.nf);
 }
 
 /* device pixels per design pixel: the surface's preferred fractional scale, else the

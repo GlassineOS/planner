@@ -18,6 +18,8 @@
 int pl_trace;
 double pl_tr_text_ms, pl_tr_ink_ms, pl_tr_paint_ms, pl_tr_diff_ms;
 int pl_tr_text_n, pl_tr_ink_n;
+double pl_tr_out_ms, pl_tr_ev_ms, pl_tr_list_ms, pl_tr_hid_ms;
+int pl_tr_out_n, pl_tr_out_kept, pl_tr_ev_n, pl_tr_list_n;
 
 #define PAD V_PAD       /* the page's inset */
 #define BAR V_BAR       /* the header bar */
@@ -77,6 +79,26 @@ static UiFont fam(const char *family, int w, int it, float px)
 
 #define TR_IN() double tr0_ = pl_trace ? pl_tr_now() : 0
 #define TR_OUT(ms, n) (pl_trace ? ((ms) += pl_tr_now() - tr0_, (n)++) : 0)
+
+/* the store's lists, timed for the trace (the layout asks them again and again) */
+static int tr_store_events(struct store *s, int day, struct entry **out, int max)
+{
+	TR_IN();
+	int n = store_events(s, day, out, max);
+	TR_OUT(pl_tr_ev_ms, pl_tr_ev_n);
+	return n;
+}
+
+static int tr_store_list(struct store *s, enum ekind k, struct period p, const char *slot, struct entry **out, int max)
+{
+	TR_IN();
+	int n = store_list(s, k, p, slot, out, max);
+	TR_OUT(pl_tr_list_ms, pl_tr_list_n);
+	return n;
+}
+
+#define store_events tr_store_events
+#define store_list tr_store_list
 
 static double tw(struct ctx *c, const UiFont *f, const char *s)
 {
@@ -504,6 +526,7 @@ static void outside_layout(struct ctx *c)
 			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
 			if (!f || !f->nout || !f->value || !outside_only(f))
 				continue;
+			pl_tr_out_n++;
 			struct pl_word w[MAXE];
 			int n = 0;
 			double x = 0, h = 0;
@@ -4180,7 +4203,10 @@ static void run_(struct ctx *c_)
 	cairo_t *cr = c.cr;
 	int paint = c.paint;
 	if (!paint) {
+		double tr_o = pl_trace ? pl_tr_now() : 0;
 		outside_layout(&c);
+		if (pl_trace)
+			pl_tr_out_ms += pl_tr_now() - tr_o;
 		v->nf = 0;
 		v->nh = 0;
 		int how = 3;
@@ -4193,7 +4219,10 @@ static void run_(struct ctx *c_)
 			how = 3;
 		}
 		v->how = how;
+		double tr_h = pl_trace ? pl_tr_now() : 0;
 		v->hidden_count = v->journal ? 0 : count_hidden(s, v->t, v->per); /* the journal has no hidden entries */
+		if (pl_trace)
+			pl_tr_hid_ms += pl_tr_now() - tr_h;
 		v->land = v->W > v->H;
 	}
 	if (v->ed && v->ed->t) {
