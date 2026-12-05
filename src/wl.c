@@ -81,6 +81,8 @@ static struct {
 	int W, H;          /* logical: design pixels */
 	bool configured, running, dirty;
 	struct settle st; /* the relayout asked for, and when it runs (FR-046) */
+	bool in_tap; /* a tap is being handled: its end decides about the relayout asked */
+	uint32_t tick; /* the to-do a tap ticked (view_damage) */
 	struct content said; /* what the next commit is said to be (FR-062) */
 	uint32_t ink_ver; /* the ink protocol's version bound */
 	bool unsaid; /* GLASSINE_PLANNER_CONTENT=off: nothing is said (to compare on a device) */
@@ -780,6 +782,10 @@ static void layout_(const char *why, int line)
 {
 	static double last_ms;
 	double t0 = pl_trace ? pl_tr_now() : 0;
+	/* this layout shows what was asked before it: the relayout waiting for the pause is answered (not in a tap: its
+	 * end decides, and not while writing) */
+	if (!P.in_tap)
+		settle_laid(&P.st, P.pen_down || P.v.wr);
 	pl_tr_text_ms = 0, pl_tr_text_n = 0;
 	pl_tr_out_ms = pl_tr_ev_ms = pl_tr_list_ms = pl_tr_hid_ms = 0;
 	pl_tr_out_n = pl_tr_out_kept = pl_tr_ev_n = pl_tr_list_n = 0;
@@ -974,7 +980,7 @@ static bool field_ro(const struct vfield *f)
 	return f && f->k == F_ENTRY && f->entry && store_read_only(&P.s, store_get(&P.s, f->entry));
 }
 
-static void tm_focus(const struct vfield *f)
+static void tm_focus(const struct vfield *f, bool lay)
 {
 	if (field_ro(f))
 		f = NULL;
@@ -991,7 +997,8 @@ static void tm_focus(const struct vfield *f)
 		double sc = view_scroll_to(&P.v, f);
 		if (sc != P.v.scroll) {
 			P.v.scroll = sc;
-			layout(); /* the regions follow the page's move; nothing is laid out again */
+			if (lay)
+				layout(); /* the regions follow the page's move; nothing is laid out again */
 		}
 	}
 	P.v.tm_text = P.tm_buf;
@@ -1014,7 +1021,7 @@ static void tm_open(const struct vfield *f)
 			ghw_region_set_mode(rg->r, GHW_MODE_TEXT);
 	} else if (P.pen)
 		ghw_pen_set_mode(P.pen, GHW_MODE_TEXT);
-	tm_focus(f);
+	tm_focus(f, false); /* (the layout below shows the page's move too) */
 	layout(); /* the bar's targets; every field stays where it is */
 }
 
@@ -1353,7 +1360,7 @@ static void tap_(double x, double y, bool finger)
 			return;
 		}
 		if (v->tm == 2 && f)
-			tm_focus(f);
+			tm_focus(f, true);
 		else if (!(v->tm == 1 && f && !strcmp(f->name, v->tm_name)))
 			tm_close();
 		return;
@@ -1948,6 +1955,7 @@ static void tap_(double x, double y, bool finger)
 	case A_TICK:
 		if ((e = store_get(&P.s, h->id)) && !store_read_only(&P.s, e)) {
 			e->done = !e->done;
+			P.tick = h->id;
 			save();
 			relayout_later();
 		}
@@ -1990,11 +1998,6 @@ static void tap_(double x, double y, bool finger)
  * asks for one too (it then lays out everything) */
 #define JR_CTL_MS 20000 /* the journal's controls hide themselves after this idle time */
 
-static bool pop_ov(enum overlay o)
-{
-	return o == OV_NONE || o == OV_INFO || o == OV_MENU;
-}
-
 /* an entry's time or date changed (P.jd): the picker's rectangle (old and new), or the entries a moved one passes and the card
  * that closes (FR-039a), repainted alone. The caller has laid out */
 static void jd_repaint(const struct view *v)
@@ -2024,17 +2027,19 @@ static void tap(double x, double y, bool finger)
 	view_pen_pause(&P.v);     /* a tap: no title is being written on (FR-018) */
 	/* what is shown before: a popover opened or closed over the same page repaints only
 	 * its rectangle and the bar (FR-061), not the whole page */
-	enum overlay ov0 = v->ov;
 	struct period per0 = v->per;
-	const struct tmpl *t0 = v->t;
 	bool plain0 = !v->tm && !v->search && !v->ed && !P.dirty;
-	double px = v->pop_x, py = v->pop_y, pw = v->pop_w, ph = v->pop_h;
+	struct vshot sh0;
+	view_snap(v, &sh0);
+	P.tick = 0;
 	bool held = P.st.held;
 	bool drawn0 = P.dirty || P.part.w > 0;
 	double scroll0 = v->scroll;
 	P.jr_hide_ms = 0; /* a tap: the controls' timeout starts again */
 	P.jd.kind = 0;
+	P.in_tap = true;
 	tap_(x, y, finger);
+	P.in_tap = false;
 	if (settle_tap_end(&P.st) && P.configured && !P.refused) {
 		settle_done(&P.st);
 		layout();
@@ -2042,14 +2047,14 @@ static void tap(double x, double y, bool finger)
 		if (P.jd.kind && plain0 && !held && v->journal && v->scroll == scroll0 && v->per.kind == per0.kind && v->per.start == per0.start &&
 		    !v->tm && !v->search && !v->ed)
 			jd_repaint(v); /* an entry's time or date: one refresh of what it changed, not the page */
-		if (plain0 && !held && ov0 != v->ov && pop_ov(ov0) && pop_ov(v->ov) && v->per.kind == per0.kind &&
-		    v->per.start == per0.start && v->t == t0 && !v->tm && !v->search && !v->ed && v->scroll == 0) {
+		struct vrect dm[3];
+		int nd;
+		/* a popover or a to-do's tick changes a known part of the page: only that is repainted (view_damage),
+		 * the whole page when the cause is not one it knows */
+		if (!P.jd.kind && plain0 && !held && (nd = view_damage(&sh0, v, P.tick, dm, 3)) > 0) {
 			P.dirty = false;
-			repaint(0, 0, P.W, V_BAR + 8);
-			if (ov0 != OV_NONE)
-				repaint(px - 8, py - 8, pw + 16, ph + 16);
-			if (v->ov != OV_NONE)
-				repaint(v->pop_x - 8, v->pop_y - 8, v->pop_w + 16, v->pop_h + 16);
+			for (int i = 0; i < nd; i++)
+				repaint(dm[i].x, dm[i].y, dm[i].w, dm[i].h);
 		}
 	}
 	/* the tap's answer is a new picture, complete: a page for the panel (FR-062) */

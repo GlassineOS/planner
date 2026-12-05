@@ -516,6 +516,9 @@ void store_init(struct store *s, const char *dir)
 }
 
 static void occ_memo_free(struct store *s);
+static void uidx_free(struct store *s);
+static void uidx_dirty(struct store *s);
+static void uidx_dirty_orig(struct store *s);
 
 void store_free(struct store *s)
 {
@@ -536,6 +539,7 @@ void store_free(struct store *s)
 	free(s->ph);
 	free(s->phx);
 	occ_memo_free(s);
+	uidx_free(s);
 	free(s->cals);
 	free(s->hide);
 	for (int i = 0; i < s->norig; i++)
@@ -565,6 +569,163 @@ static struct entry *store_put(struct store *s)
 	x->id = s->next_id++;
 	s->e[s->n++] = x;
 	return x;
+}
+
+/* ---- the entries by uid and by the object they are in ----
+ * A sync takes in every object of a calendar, one after the other; each take needs the entries of one uid
+ * and of one object, which a walk over all entries finds in time that grows with the store (the whole sync
+ * with its square). Two hashes find them: kept up for entries added at the end (the common change) and built
+ * again after anything that removes an entry or changes a uid; an object set from outside says so
+ * (store_item_set). An answer is the entries in the store's order, as the walk gives them, and the walk is
+ * what runs with the caches off (a test compares both). */
+struct hslot {
+	unsigned h;
+	void *e; /* an entry; an object's text record (its place + 1) */
+};
+struct hidx {
+	struct hslot *t;
+	unsigned cap, used;
+};
+struct uidx {
+	struct hidx uid, item;
+	int built; /* s->e[0 .. built) are in (an entry with no uid yet ends it: it is not named) */
+	struct hidx orig; /* the objects' texts (s->orig) by their object, or by uid for the ones with none */
+	int obuilt;
+	bool dirty, odirty, bad; /* bad: out of memory, the walk answers */
+};
+
+static unsigned str_hash(const char *p)
+{
+	unsigned long long h = 1469598103934665603ULL;
+	for (; *p; p++)
+		h = (h ^ (unsigned char)*p) * 1099511628211ULL;
+	return (unsigned)(h >> 24);
+}
+
+static bool hidx_add(struct hidx *ix, unsigned h, void *e)
+{
+	if (ix->used * 2 >= ix->cap) {
+		unsigned nc = ix->cap ? ix->cap * 2 : 256;
+		struct hslot *nt = calloc(nc, sizeof *nt);
+		if (!nt)
+			return false;
+		for (unsigned i = 0; i < ix->cap; i++)
+			if (ix->t[i].e) {
+				unsigned j = ix->t[i].h & (nc - 1);
+				while (nt[j].e)
+					j = (j + 1) & (nc - 1);
+				nt[j] = ix->t[i];
+			}
+		free(ix->t);
+		ix->t = nt, ix->cap = nc;
+	}
+	unsigned j = h & (ix->cap - 1);
+	while (ix->t[j].e)
+		j = (j + 1) & (ix->cap - 1);
+	ix->t[j] = (struct hslot){ h, e };
+	ix->used++;
+	return true;
+}
+
+static void uidx_free(struct store *s)
+{
+	if (s->ux) {
+		free(s->ux->uid.t);
+		free(s->ux->item.t);
+		free(s->ux->orig.t);
+	}
+	free(s->ux);
+	s->ux = NULL;
+}
+
+static void uidx_dirty(struct store *s)
+{
+	if (s->ux)
+		s->ux->dirty = true;
+}
+
+static void uidx_dirty_orig(struct store *s)
+{
+	if (s->ux)
+		s->ux->odirty = true;
+}
+
+void store_item_set(struct store *s, struct entry *x, const char *item)
+{
+	snprintf(x->item, sizeof x->item, "%s", item);
+	uidx_dirty(s);
+}
+
+/* the index, caught up with the entries added since; NULL: the walk */
+static struct uidx *uidx_get(struct store *s)
+{
+	if (pl_caches_off)
+		return NULL;
+	struct uidx *u = s->ux;
+	if (!u && !(u = s->ux = calloc(1, sizeof *u)))
+		return NULL;
+	if (u->dirty || u->bad) {
+		free(u->uid.t);
+		free(u->item.t);
+		free(u->orig.t);
+		*u = (struct uidx){ 0 };
+	}
+	for (; u->built < s->n && s->e[u->built]->uid[0]; u->built++) {
+		struct entry *x = s->e[u->built];
+		if (!hidx_add(&u->uid, str_hash(x->uid), x) || (x->item[0] && !hidx_add(&u->item, str_hash(x->item), x)))
+			u->bad = true;
+	}
+	return u->bad ? NULL : u;
+}
+
+/* the entries whose uid (or item) is key, in the store's order: ux_begin, then ux_next until NULL.
+ * Nothing may add or remove entries between */
+struct uxit {
+	struct store *s;
+	struct uidx *u;
+	const char *key;
+	bool by_item;
+	unsigned h, j;
+	int i;
+	bool tab; /* the last one came from the hash */
+};
+
+static void ux_begin(struct uxit *it, struct store *s, const char *key, bool by_item)
+{
+	it->s = s, it->key = key, it->by_item = by_item;
+	it->u = uidx_get(s);
+	it->h = str_hash(key);
+	it->j = 0;
+	it->i = 0;
+	it->tab = false;
+	if (it->u) {
+		struct hidx *ix = by_item ? &it->u->item : &it->u->uid;
+		it->j = ix->cap ? it->h & (ix->cap - 1) : 0;
+		it->i = it->u->built;
+	}
+}
+
+static struct entry *ux_next(struct uxit *it)
+{
+	struct store *s = it->s;
+	if (it->u) {
+		struct hidx *ix = it->by_item ? &it->u->item : &it->u->uid;
+		while (ix->cap && ix->t[it->j].e) {
+			struct hslot *sl = &ix->t[it->j];
+			it->j = (it->j + 1) & (ix->cap - 1);
+			if (sl->h == it->h && !strcmp(it->by_item ? ((struct entry *)sl->e)->item : ((struct entry *)sl->e)->uid, it->key)) {
+				it->tab = true;
+				return sl->e;
+			}
+		}
+	}
+	it->tab = false;
+	while (it->i < s->n) { /* all of them (no index), or the ones added with no uid yet */
+		struct entry *x = s->e[it->i++];
+		if (!strcmp(it->by_item ? x->item : x->uid, it->key))
+			return x;
+	}
+	return NULL;
 }
 
 /* ---- calendars (spec 002 FR-001 to FR-004, FR-020) ---- */
@@ -831,6 +992,7 @@ void store_delete(struct store *s, uint32_t id)
 				d[s->ndel].has_rid = false;
 				d[s->ndel++].rid = 0;
 			}
+			uidx_dirty(s);
 			entry_fields_free(s->e[i]);
 			free(s->e[i]);
 			memmove(&s->e[i], &s->e[i + 1], (s->n - i - 1) * sizeof *s->e);
@@ -3182,6 +3344,7 @@ static void entry_remove(struct store *s, struct entry *x)
 	for (int i = 0; i < s->n; i++)
 		if (s->e[i] == x) {
 			del_key(s, x);
+			uidx_dirty(s);
 			entry_fields_free(x);
 			free(x);
 			memmove(&s->e[i], &s->e[i + 1], (s->n - i - 1) * sizeof *s->e);
@@ -3264,6 +3427,7 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 		entry_fields_given(t);
 		t->id = nid;
 		new_uid(t);
+		uidx_dirty(s);
 		t->item[0] = 0; /* a calendar object of its own */
 		t->rule = m->rule ? strdup(m->rule) : NULL;
 		rule_until(s, t, &t->rule, sh, dd);
@@ -3328,6 +3492,7 @@ uint32_t store_scope_change(struct store *s, uint32_t id, int scope)
 			del_key(s, e);
 			snprintf(e->uid, sizeof e->uid, "%s", t->uid);
 			e->item[0] = 0; /* in the new series' object */
+			uidx_dirty(s);
 		}
 		if (timed && !own_time) {
 			if (e->allday)
@@ -4096,9 +4261,11 @@ static void mkdirs(const char *dir)
  * share a uid */
 static struct entry *by_key(struct store *s, const char *uid, bool has_rid, long long rid)
 {
-	for (int i = 0; i < s->n; i++)
-		if (s->e[i]->has_rid == has_rid && (!has_rid || s->e[i]->rid == rid) && !strcmp(s->e[i]->uid, uid))
-			return s->e[i];
+	struct uxit it;
+	ux_begin(&it, s, uid, false);
+	for (struct entry *c; (c = ux_next(&it));)
+		if (c->has_rid == has_rid && (!has_rid || c->rid == rid))
+			return c;
 	return NULL;
 }
 
@@ -4812,6 +4979,20 @@ int store_search_any(struct store *s, const char *q, struct entry **out, int max
 
 /* ---- the person's store (pim client) ---- */
 
+/* the habit a mark names, found by uid */
+static void mark_link(struct store *s, struct entry *m)
+{
+	if (m->kind != E_MARK || m->habit || !m->rel[0])
+		return;
+	struct uxit it;
+	ux_begin(&it, s, m->rel, false);
+	for (struct entry *h; (h = ux_next(&it));)
+		if (h->kind == E_HABIT) {
+			m->habit = h->id;
+			return;
+		}
+}
+
 static void marks_link(struct store *s)
 {
 	for (int i = 0; i < s->n; i++) {
@@ -4846,10 +5027,11 @@ static char *item_render(struct store *s, const char *uid, const char *item, boo
 	struct buf body = { 0 };
 	bput(&body, "", 0);
 	bool any = false;
-	for (int pass = 0; pass < 2; pass++) /* the series first, then its exceptions */
-		for (int i = 0; i < s->n; i++) {
-			struct entry *x = s->e[i];
-			if (strcmp(x->uid, uid) || strcmp(x->item, item) || x->has_rid != (pass == 1))
+	for (int pass = 0; pass < 2; pass++) { /* the series first, then its exceptions */
+		struct uxit it;
+		ux_begin(&it, s, uid, false);
+		for (struct entry *x; (x = ux_next(&it));) {
+			if (strcmp(x->item, item) || x->has_rid != (pass == 1))
 				continue;
 			any = true;
 			ev_sync(s, x);
@@ -4883,6 +5065,7 @@ static char *item_render(struct store *s, const char *uid, const char *item, boo
 				bput(&body, m.p, m.n);
 			free(m.p), free(t.p);
 		}
+	}
 	if (!any) {
 		free(body.p);
 		return NULL;
@@ -4924,11 +5107,42 @@ char *store_item_ics(struct store *s, const char *uid, const char *item)
 
 /* ---- the objects' own texts (ics.h) ---- */
 
-static struct pl_orig *orig_find(const struct store *s, const char *uid, const char *item)
+static bool orig_is(const struct pl_orig *o, const char *uid, const char *item)
 {
-	for (int i = 0; i < s->norig; i++)
-		if (!strcmp(s->orig[i].item, item) && (item[0] || !strcmp(s->orig[i].uid, uid)))
-			return &s->orig[i];
+	return !strcmp(o->item, item) && (item[0] || !strcmp(o->uid, uid));
+}
+
+static struct pl_orig *orig_find(const struct store *s_, const char *uid, const char *item)
+{
+	struct store *s = (struct store *)s_; /* (the index is a cache) */
+	struct uidx *u = uidx_get(s);
+	if (!u) {
+	walk:
+		for (int i = 0; i < s->norig; i++)
+			if (orig_is(&s->orig[i], uid, item))
+				return &s->orig[i];
+		return NULL;
+	}
+	if (u->odirty) {
+		free(u->orig.t);
+		u->orig = (struct hidx){ 0 };
+		u->obuilt = 0, u->odirty = false;
+	}
+	for (; u->obuilt < s->norig; u->obuilt++) {
+		const struct pl_orig *o = &s->orig[u->obuilt];
+		if (!hidx_add(&u->orig, str_hash(o->item[0] ? o->item : o->uid), (void *)(uintptr_t)(u->obuilt + 1))) {
+			u->bad = true;
+			goto walk; /* (the next call builds the index again) */
+		}
+	}
+	unsigned h = str_hash(item[0] ? item : uid);
+	struct hidx *ix = &u->orig;
+	for (unsigned j = ix->cap ? h & (ix->cap - 1) : 0; ix->cap && ix->t[j].e; j = (j + 1) & (ix->cap - 1))
+		if (ix->t[j].h == h) {
+			struct pl_orig *o = &s->orig[(uintptr_t)ix->t[j].e - 1];
+			if (orig_is(o, uid, item))
+				return o;
+		}
 	return NULL;
 }
 
@@ -4954,6 +5168,7 @@ static void orig_drop(struct store *s, struct pl_orig *o)
 		return;
 	free(o->text), free(o->base), free(o->next);
 	*o = s->orig[--s->norig];
+	uidx_dirty_orig(s);
 }
 
 static void str_set(char **p, const char *v)
@@ -4991,6 +5206,7 @@ void store_orig_move(struct store *s, const char *uid, const char *from, const c
 	snprintf(u, sizeof u, "%s", o->uid);
 	struct pl_orig m = *o;
 	*o = s->orig[--s->norig];
+	uidx_dirty_orig(s);
 	orig_drop(s, orig_find(s, u, to)); /* (one left from before) */
 	struct pl_orig *n = orig_put(s, u, to);
 	if (!n) {
@@ -5045,11 +5261,11 @@ void store_item_sent(struct store *s, const char *item, const char *text)
 
 static struct entry *by_key_item(struct store *s, const struct entry *x, const char *item)
 {
-	for (int i = 0; i < s->n; i++) {
-		struct entry *c = s->e[i];
-		if (c->has_rid == x->has_rid && (!x->has_rid || c->rid == x->rid) && !strcmp(c->uid, x->uid) && !strcmp(c->item, item))
+	struct uxit it;
+	ux_begin(&it, s, x->uid, false);
+	for (struct entry *c; (c = ux_next(&it));)
+		if (c->has_rid == x->has_rid && (!x->has_rid || c->rid == x->rid) && !strcmp(c->item, item))
 			return c;
-	}
 	return NULL;
 }
 
@@ -5083,6 +5299,29 @@ static void orig_attach(struct store *s, const char *uid, const char *item, cons
 		free(base);
 }
 
+/* the view's outside-words layout of old still holds for nw, the same field as it comes back from the store:
+ * the same text and spans, no ink, and the words where they were (within what the file's 1/64 px keeps), or
+ * none given (another app's object does not carry them: the old ones go on to it) */
+static bool layout_holds(const struct field *old, const struct field *nw)
+{
+	if (!old->ol_sig || old->ol_gen != old->gen || !old->nout || old->ns || old->nneat || nw->ns || nw->nneat)
+		return false;
+	if (!old->value || !nw->value || strcmp(old->value, nw->value) || old->nout != nw->nout || (nw->nw && old->nw != nw->nw))
+		return false;
+	for (int i = 0; i < old->nout; i++)
+		if (old->out[i].start != nw->out[i].start || old->out[i].len != nw->out[i].len)
+			return false;
+	for (int i = 0; nw->nw && i < old->nw; i++) {
+		const struct pl_word *a = &old->w[i], *b = &nw->w[i];
+		if (a->start != b->start || a->len != b->len || a->set != b->set || a->nks || b->nks || a->npath || b->npath)
+			return false;
+		for (int j = 0; j < 4; j++)
+			if (fabsf(a->box[j] - b->box[j]) > 0.02f)
+				return false;
+	}
+	return true;
+}
+
 /* orig: text is the store's version */
 static bool take_item(struct store *s, const char *coll, const char *href, const char *text, char *uid, size_t n, bool orig)
 {
@@ -5102,45 +5341,104 @@ static bool take_item(struct store *s, const char *coll, const char *href, const
 		return false;
 	}
 	zones_take(s, &o);
-	bool *mine = calloc(s->n + o.n + 1, sizeof *mine); /* which of s's entries it holds now */
+	struct entry **mine = calloc(o.n + 1, sizeof *mine); /* the store's entries it holds now */
+	int nmine = 0;
+	bool habits = false;
 	for (int i = 0; i < o.n; i++) {
 		struct entry *x = o.e[i], *y = NULL;
+		bool pass1 = false, tab = false;
 		/* the one of this object (the same UID in another calendar is another entry), else
 		 * one made here and not sent yet */
-		for (int pass = 0; pass < 2 && !y; pass++)
-			for (int j = 0; j < s->n && !y; j++) {
-				struct entry *c = s->e[j];
-				if (c->has_rid == x->has_rid && (!x->has_rid || c->rid == x->rid) && !strcmp(c->uid, x->uid) &&
-				    (pass ? !c->item[0] : !strcmp(c->item, href)))
-					y = c;
-			}
+		for (int pass = 0; pass < 2 && !y; pass++) {
+			struct uxit it;
+			ux_begin(&it, s, x->uid, false);
+			for (struct entry *c; !y && (c = ux_next(&it));)
+				if (c->has_rid == x->has_rid && (!x->has_rid || c->rid == x->rid) && (pass ? !c->item[0] : !strcmp(c->item, href)))
+					y = c, pass1 = pass, tab = it.tab;
+		}
 		if (!y && !(y = store_put(s)))
 			break;
 		if (uid && n && !*uid)
 			snprintf(uid, n, "%s", x->uid);
 		uint32_t id = y->id;
 		ph_drop(s, id, false); /* its occurrences as they are now (ones changed here stay) */
+		unsigned long long lsig[EF_N] = { 0 }; /* the view's layout of fields that came back the same stays */
+		struct pl_word *lw[EF_N] = { 0 };
+		int lnw[EF_N] = { 0 };
+		for (int sub = 0; sub < EF_N; sub++) {
+			struct field *of = entry_sub(y, sub), *nf = entry_sub(x, sub);
+			if (of && nf && layout_holds(of, nf)) {
+				lsig[sub] = of->ol_sig;
+				if (!nf->nw) /* its words go on to the new field */
+					lw[sub] = of->w, lnw[sub] = of->nw, of->w = NULL, of->nw = 0;
+			}
+		}
 		entry_fields_free(y);
 		*y = *x;
+		for (int sub = 0; sub < EF_N; sub++)
+			if (lsig[sub]) {
+				struct field *nf = entry_sub(y, sub);
+				if (lw[sub])
+					nf->w = lw[sub], nf->nw = lnw[sub];
+				nf->ol_sig = lsig[sub], nf->ol_gen = nf->gen;
+			}
 		y->id = id;
 		y->habit = 0;
 		snprintf(y->cal, sizeof y->cal, "%s", coll);
 		snprintf(y->item, sizeof y->item, "%s", href);
+		if (pass1 && tab && href[0] && s->ux && !s->ux->dirty && !hidx_add(&s->ux->item, str_hash(href), y))
+			s->ux->bad = true; /* (it was in the hash with no object: now it has one) */
 		entry_fields_given(x);
-		for (int j = 0; mine && j < s->n; j++)
-			if (s->e[j] == y)
-				mine[j] = true;
+		habits = habits || y->kind == E_HABIT;
+		if (mine)
+			mine[nmine++] = y;
 	}
 	/* what it held before and doesn't now (an exception removed elsewhere) */
-	for (int j = s->n - 1; mine && j >= 0; j--)
-		if (!mine[j] && !strcmp(s->e[j]->item, href)) {
-			ph_drop(s, s->e[j]->id, true);
-			entry_remove(s, s->e[j]);
+	if (mine) {
+		int ng = 0, gcap = 0;
+		struct entry **gone = NULL;
+		if (href[0]) {
+			struct uxit it;
+			ux_begin(&it, s, href, true);
+			for (struct entry *c; (c = ux_next(&it));) {
+				bool m = false;
+				for (int j = 0; j < nmine && !m; j++)
+					m = mine[j] == c;
+				if (m)
+					continue;
+				if (ng == gcap) {
+					struct entry **g = realloc(gone, (gcap = gcap ? gcap * 2 : 8) * sizeof *g);
+					if (!g)
+						break;
+					gone = g;
+				}
+				gone[ng++] = c;
+			}
+		} else { /* (no object to name: the entries with none, as before) */
+			for (int j = s->n - 1; j >= 0; j--) {
+				bool m = false;
+				for (int k = 0; k < nmine && !m; k++)
+					m = mine[k] == s->e[j];
+				if (!m && !s->e[j]->item[0]) {
+					ph_drop(s, s->e[j]->id, true);
+					entry_remove(s, s->e[j]);
+				}
+			}
 		}
+		for (int j = ng - 1; j >= 0; j--) {
+			ph_drop(s, gone[j]->id, true);
+			entry_remove(s, gone[j]);
+		}
+		free(gone);
+	}
 	bool any = o.n > 0;
-	free(mine);
 	store_free(&o);
-	marks_link(s);
+	if (habits || !mine) /* a habit taken may name marks held already */
+		marks_link(s);
+	else
+		for (int j = 0; j < nmine; j++)
+			mark_link(s, mine[j]);
+	free(mine);
 	if (orig) {
 		struct pl_orig *g = orig_put(s, first, href);
 		char *base = g ? item_render(s, first, href, true) : NULL;

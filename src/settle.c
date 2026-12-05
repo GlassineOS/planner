@@ -15,6 +15,12 @@ bool settle_tap_end(struct settle *s)
 	return now;
 }
 
+void settle_laid(struct settle *s, bool writing)
+{
+	if (!writing)
+		s->asked = s->held = false;
+}
+
 bool settle_due(struct settle *s, bool pen_down, long long now, long long pen_up, long long pause)
 {
 	if (!s->asked || pen_down || now - pen_up < pause)

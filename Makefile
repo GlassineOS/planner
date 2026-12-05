@@ -207,7 +207,10 @@ $(O)/test_scale: test/test_scale.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/
 $(O)/render: test/render.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_speed $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
+$(O)/test_damage: test/test_damage.c $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
+
+check: $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_speed $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
 	./$(O)/test_store
 	./$(O)/test_journal
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_ask
@@ -228,6 +231,7 @@ check: $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/tes
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_editor
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_scale
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_speed
+	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_damage
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_outside
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 1.6

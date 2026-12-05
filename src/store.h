@@ -256,6 +256,7 @@ struct pl_orig {
 };
 
 struct occ_memo;
+struct uidx; /* the entries by uid and by the object they are in (store.c) */
 struct store {
 	struct entry **e;
 	int n, cap;
@@ -302,6 +303,7 @@ struct store {
 	/* the occurrence keys store_occurrences made, by the series and the range asked (a direct-mapped memo,
 	 * each valid for the series as its sig says): a views' layout asks for the same ones again and again */
 	struct occ_memo *occ;
+	struct uidx *ux;
 	/* the store's calendars (none without it), the default for events, to-dos and journal
 	 * entries (pim 001 FR-011), and the calendars the person hid here (settings.conf) */
 	struct pl_cal *cals;
@@ -349,6 +351,8 @@ extern bool pl_caches_off;
  * exceptions; a mark naming its habit) and the time zones they name, as one VCALENDAR; NULL:
  * no entry is in it */
 char *store_item_ics(struct store *s, const char *uid, const char *item);
+/* x is now in the object item (set from outside the store: its lookups by object are kept right) */
+void store_item_set(struct store *s, struct entry *x, const char *item);
 /* calendar object href of calendar coll as the store has it now: its entries replace what the
  * planner had of it (by UID and RECURRENCE-ID, so open pages and regions keep them); its uid
  * into uid. false: nothing in it */

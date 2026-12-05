@@ -88,6 +88,30 @@ static void test_outside_cache(void)
 	CHECK(pl_tr_out_n >= 1);
 	lay_at(&s, &v, &L, 2);
 	CHECK_INT(pl_tr_out_n, 0);
+
+	/* the same object taken in again (a sync that changed nothing here): its words stay, nothing measured */
+	x = by_text(&s, "team call");
+	CHECK(x && x->f.nw == 2);
+	float box1[2][4];
+	for (int i = 0; x && i < 2; i++)
+		memcpy(box1[i], x->f.w[i].box, sizeof box1[i]);
+	CHECK(store_take_item(&s, "", "/x/1.ics", OUTSIDE_DAY11, uid, sizeof uid));
+	x = by_text(&s, "team call");
+	CHECK(x && x->f.nw == 2 && x->f.w[1].box[0] == box1[1][0] && x->f.w[0].box[2] == box1[0][2]);
+	lay_at(&s, &v, &L, 2);
+	CHECK_INT(pl_tr_out_n, 0);
+	/* only the entry another app changed is measured; the other of the object keeps its layout */
+	char *chg = strdup(OUTSIDE_DAY11);
+	char *at = chg ? strstr(chg, "SUMMARY:team call") : NULL;
+	CHECK(at != NULL);
+	if (at)
+		memcpy(at + 8, "team lunch", 10);
+	CHECK(store_take_item(&s, "", "/x/1.ics", chg, uid, sizeof uid));
+	free(chg);
+	lay_at(&s, &v, &L, 2);
+	CHECK_INT(pl_tr_out_n, 1);
+	lay_at(&s, &v, &L, 2);
+	CHECK_INT(pl_tr_out_n, 0);
 	store_free(&s);
 }
 
@@ -320,7 +344,8 @@ static void test_same_picture(void)
  * The bounds are generous (a slow CI machine, a different libc): a layout takes about a tenth of them, and took
  * more than twice the warm bound when every outside field was measured again on every layout */
 #define WARM_MS 100.0
-#define COLD_MS 3000.0
+#define COLD_MS 500.0
+#define SYNC_MS 3000.0
 
 static double cpu_ms(void)
 {
@@ -343,7 +368,8 @@ static void test_perf(void)
 	double t0 = cpu_ms();
 	lay_at(&s, &v, &L, 2);
 	double cold = cpu_ms() - t0;
-	CHECK(pl_tr_out_n > 1000); /* (a store of other apps' entries: the first layout measures them) */
+	/* (a store of other apps' entries: the first layout measures the ones the page shows, not the thousands) */
+	CHECK(pl_tr_out_n > 0 && pl_tr_out_n < 600);
 	fprintf(stderr, "  cold layout: %.1f ms of CPU (bound %.0f)\n", cold, COLD_MS);
 	CHECK(cold < COLD_MS);
 
@@ -363,11 +389,132 @@ static void test_perf(void)
 			fprintf(stderr, "  too slow: %s layout %.1f ms\n", VIEW[i].name, best);
 		CHECK(best < WARM_MS);
 	}
-	/* the day moves on (a tap on next): the same store, no more measuring */
+	/* the day moves on (a tap on next): the entries it brings are measured, no more */
 	v.per = period_step(period_of(P_DAY, today), 1);
+	lay_at(&s, &v, &L, 2);
+	CHECK(pl_tr_out_n < 100);
 	lay_at(&s, &v, &L, 2);
 	CHECK_INT(pl_tr_out_n, 0);
 	store_free(&s);
+}
+
+/* ---- a full sync: every object of the store taken in, one by one (the store's list of a long-used calendar) ---- */
+
+static char *sync_text(int i, int rev, int *len)
+{
+	char *b = malloc(1024);
+	int y, m, d;
+	day_to_ymd(day_today() - 300 + i % 600, &y, &m, &d);
+	/* every fifth object is a series with an exception (two components) */
+	int n = snprintf(b, 1024,
+			 "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Sync//EN\r\n"
+			 "BEGIN:VEVENT\r\nUID:sync-%d@example.org\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:object %d rev %d\r\n"
+			 "DTSTART:%04d%02d%02dT100000\r\nDTEND:%04d%02d%02dT110000\r\n%sEND:VEVENT\r\n",
+			 i, i, rev, y, m, d, y, m, d, i % 5 ? "" : "RRULE:FREQ=WEEKLY;COUNT=8\r\n");
+	if (i % 5 == 0)
+		n += snprintf(b + n, 1024 - n,
+			      "BEGIN:VEVENT\r\nUID:sync-%d@example.org\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:object %d moved\r\n"
+			      "RECURRENCE-ID:%04d%02d%02dT100000\r\nDTSTART:%04d%02d%02dT120000\r\nDTEND:%04d%02d%02dT130000\r\nEND:VEVENT\r\n",
+			      i, i, y, m, d, y, m, d, y, m, d);
+	n += snprintf(b + n, 1024 - n, "END:VCALENDAR\r\n");
+	*len = n;
+	return b;
+}
+
+/* the CPU time of taking in n objects (all new), then all of them again (a resync, 1 in 10 changed) */
+static void sync_run(int n, double *first, double *again)
+{
+	struct store s;
+	store_init(&s, NULL);
+	char (*href)[32] = malloc((size_t)n * sizeof *href);
+	char uid[PL_UID];
+	int len;
+	double t0 = cpu_ms();
+	for (int i = 0; i < n; i++) {
+		snprintf(href[i], sizeof href[i], "/c/%d.ics", i);
+		char *t = sync_text(i, 0, &len);
+		CHECK(store_take_item(&s, "/c/", href[i], t, uid, sizeof uid));
+		free(t);
+	}
+	*first = cpu_ms() - t0;
+	CHECK(s.n >= n);
+	t0 = cpu_ms();
+	for (int i = 0; i < n; i++) {
+		char *t = sync_text(i, i % 10 == 3, &len);
+		CHECK(store_take_item(&s, "/c/", href[i], t, uid, sizeof uid));
+		free(t);
+	}
+	*again = cpu_ms() - t0;
+	CHECK(s.n >= n && s.n <= n + n / 4 + 1); /* (the changed ones are the same entries, not new) */
+	struct entry *x = by_text(&s, "object 3 rev 1");
+	CHECK(x != NULL);
+	free(href);
+	store_free(&s);
+}
+
+/* the same takes with the lookups indexed and with the walk (caches off): the same entries, the same objects */
+static unsigned long long sync_fingerprint(bool off)
+{
+	pl_caches_off = off;
+	struct store s;
+	store_init(&s, NULL);
+	char uid[PL_UID];
+	int len;
+	for (int i = 0; i < 120; i++) {
+		char href[32];
+		snprintf(href, sizeof href, "/c/%d.ics", i);
+		char *t = sync_text(i, 0, &len);
+		CHECK(store_take_item(&s, "/c/", href, t, uid, sizeof uid));
+		free(t);
+	}
+	/* a series taken again without its exception (removed elsewhere): the exception goes */
+	char href[32];
+	snprintf(href, sizeof href, "/c/%d.ics", 10);
+	char *t = sync_text(10, 0, &len);
+	char *first = strstr(t, "BEGIN:VEVENT"), *ex = first ? strstr(first + 5, "BEGIN:VEVENT") : NULL;
+	CHECK(ex != NULL);
+	if (ex)
+		strcpy(ex, "END:VCALENDAR\r\n");
+	int before = s.n;
+	CHECK(store_take_item(&s, "/c/", href, t, uid, sizeof uid));
+	CHECK_INT(s.n, before - 1);
+	free(t);
+	/* an object that comes back with another uid: the entries of the old one go */
+	snprintf(href, sizeof href, "/c/%d.ics", 11);
+	t = sync_text(12, 0, &len); /* (12's text under 11's place) */
+	CHECK(store_take_item(&s, "/c/", href, t, uid, sizeof uid));
+	free(t);
+	/* one that moved to another object, and a deleted one */
+	snprintf(href, sizeof href, "/c/%d.ics", 30);
+	store_drop_item(&s, href);
+	unsigned long long h = 1469598103934665603ULL;
+	h = (h ^ (unsigned)s.n) * 1099511628211ULL;
+	for (int i = 0; i < s.n; i++) {
+		char *x = store_item_ics(&s, s.e[i]->uid, s.e[i]->item);
+		for (const char *p = x ? x : ""; *p; p++)
+			h = (h ^ (unsigned char)*p) * 1099511628211ULL;
+		h = (h ^ s.e[i]->id) * 1099511628211ULL;
+		for (const char *p = s.e[i]->item; *p; p++)
+			h = (h ^ (unsigned char)*p) * 1099511628211ULL;
+		free(x);
+	}
+	store_free(&s);
+	pl_caches_off = false;
+	return h;
+}
+
+static void test_sync(void)
+{
+	CHECK(sync_fingerprint(false) == sync_fingerprint(true));
+	double f1, a1, f2, a2;
+	sync_run(1500, &f1, &a1);
+	sync_run(6000, &f2, &a2);
+	fprintf(stderr, "  sync 1500 objects: %.1f ms new, %.1f ms again; 6000: %.1f ms new, %.1f ms again\n", f1, a1, f2, a2);
+	/* four times the objects: about four times the time (a quadratic one takes sixteen); the bound is loose
+	 * for a noisy machine, and far under what a quadratic take costs */
+	CHECK(f2 < 8 * (f1 < 5 ? 5 : f1));
+	CHECK(a2 < 8 * (a1 < 5 ? 5 : a1));
+	CHECK(f2 + a2 < SYNC_MS);
 }
 
 int main(void)
@@ -379,5 +526,6 @@ int main(void)
 	test_lookups();
 	test_same_picture();
 	test_perf();
+	test_sync();
 	return t_done("speed");
 }

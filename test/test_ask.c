@@ -240,10 +240,11 @@ int main(void)
 		CHECK_INT(p.nchg, 4);
 		ask_plan_free(&p);
 		field_set_value(&a->f, "light on the kitchen wall, again", NULL, 0);
+		char tk[ASK_KEY], nk[ASK_KEY];
+		ask_key(td, tk); /* before the delete: it frees the entry */
 		store_delete(&s, td->id);
 		struct pl_cal hid = { "/me/hid/", "Hidden", "x", CK_EVENT | CK_TODO | CK_JOURNAL, false, false, true };
-		char tk[ASK_KEY], nk[ASK_KEY];
-		ask_key(td, tk), ask_key(nt, nk);
+		ask_key(nt, nk);
 		store_cal_set(&s, &hid);
 		store_cal_show(&s, "/me/hid/", false);
 		strcpy(nt->cal, "/me/hid/"); /* in a calendar the person hid: not handed over any more */

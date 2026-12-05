@@ -322,6 +322,26 @@ void view_ink_cache(bool on);
 void view_paint_refused(const struct look *L, cairo_t *cr, double W, double H, struct vhit *close);
 /* the target at x, y on the screen (the page's targets moved up by scroll) */
 const struct vhit *view_hit(const struct view *v, double x, double y);
+
+/* ---- what a tap changed on the screen ----
+ * A tap whose cause is known repaints only the part of the page it changed: a popover or card opened or closed
+ * over the same page (the bar and the popover's rectangle, before and after), a to-do ticked (its row's strip).
+ * view_snap before the tap, view_damage after the layout; 0: the whole page (the fallback, and what anything
+ * that moved something else gets: the layouts' geometry is compared). A rectangle is in logical px on the
+ * screen; tick: the entry ticked (0 none). tests compare each against a whole paint, pixel by pixel */
+struct vshot {
+	bool plain; /* nothing but the page: no text mode, search, editor */
+	enum overlay ov;
+	struct period per;
+	const struct tmpl *t;
+	double scroll, pop[4];
+	unsigned long long geom;
+};
+struct vrect {
+	double x, y, w, h;
+};
+void view_snap(const struct view *v, struct vshot *s);
+int view_damage(const struct vshot *before, const struct view *v, uint32_t tick, struct vrect *r, int max);
 /* the handwriting field at x, y on the screen, not under an overlay (NULL: none) */
 const struct vfield *view_field_at(const struct view *v, double x, double y);
 /* the page's scroll that brings field f above the bar over the keyboard (whole rows) */
