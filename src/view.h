@@ -470,4 +470,10 @@ const char *view_sample(int i);
  * "week 20", "12 Apr to 23 Apr", "from April 2027 on" */
 void view_choice_name(enum pkind k, int from, int to, int shown_year, char *o, size_t n);
 
+/* the planner's drawing for Home's widgets (spec 004; no view, no window): the words from outside laid out
+ * (once per read of the store), and a field drawn in a line as a row of the views draws it; its right edge */
+void view_row_prepare(struct store *s, const struct look *L, UiGc *g);
+double view_row_field(struct store *s, const struct look *L, UiGc *g, const struct field *f, double x, double y, double w, double h,
+		      bool bottom);
+
 #endif
