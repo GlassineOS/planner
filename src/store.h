@@ -312,6 +312,7 @@ struct store {
 	int nhide;
 	/* the journal calendar (spec 003 FR-024): the href the person chose ("": on this device, the
 	 * store's local calendar that takes journal entries, else the planner's own file) */
+	bool jr_blank;      /* the journal's paper: blank, else lined (spec 003 FR-004) */
 	char jcal[PL_HREF];
 };
 

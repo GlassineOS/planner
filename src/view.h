@@ -26,7 +26,13 @@ double pl_ink_width(double pressure);
  * is deleted; OV_PAGE: the event's own page, the whole screen (board event.open); OV_SCOPE: the
  * card that asks which occurrences of a repeating event a change applies to (spec 002 FR-032;
  * boards sync.scope.drag, sync.scope.write, sync.scope.delete) */
-enum overlay { OV_NONE, OV_INFO, OV_MENU, OV_HIDDEN, OV_PICKER, OV_SETTINGS, OV_TITLE, OV_MOVE, OV_CARD, OV_DELETE, OV_PAGE, OV_SCOPE };
+enum overlay { OV_NONE, OV_INFO, OV_MENU, OV_HIDDEN, OV_PICKER, OV_SETTINGS, OV_TITLE, OV_MOVE, OV_CARD, OV_DELETE, OV_PAGE, OV_SCOPE,
+	       OV_ENTRY /* a journal entry's card (spec 003 FR-039; boards journal.write) */ };
+/* Ask on an entry's card (spec 003 FR-040) is the search part's: the card has no such action until
+ * it is built, and this is the one switch the later piece turns on */
+#ifndef PL_JOURNAL_ASK
+#define PL_JOURNAL_ASK 0
+#endif
 /* what the scope card asks about */
 enum { SC_TIME, SC_TEXT, SC_DELETE };
 
@@ -87,6 +93,13 @@ enum act {
 	A_FOLD, /* a small agenda's fold bar, arg its day: the whole day, every event in it (board event.more) */
 	A_WHOLE_BACK, /* Back in the bar of the whole day opened from a fold bar: the page it was opened from */
 	A_SC, /* the scope card: arg SCOPE_THIS, SCOPE_FOLLOWING, SCOPE_ALL, or -1 (Keep, a tap outside) */
+	/* the journal view (spec 003; boards journal.*): a finger tap on the top edge shows the controls,
+	 * a tap outside hides them; Paper (arg 0 lined, 1 blank), New entry, the day's events in the margin,
+	 * the day's entries and a tap on one (id), the date's picker; a tap on an entry (id) opens its card
+	 * with Delete entry (it asks: arg 1 Delete entry, 0 Keep), Type and Ask; a note's heading and a
+	 * margin event (id) open the event's card */
+	A_JR_CTL, A_JR_HIDE, A_JR_PAPER, A_JR_NEW, A_JR_EVENTS, A_JR_LIST, A_JR_GO, A_JR_DATE, A_JR_ENTRY, A_JR_DEL, A_JR_TYPE,
+	A_JR_ASK, A_JR_HEAD, A_JR_EV,
 };
 struct vhit {
 	double x, y, w, h;
@@ -114,6 +127,13 @@ struct vev {
 struct vbox {
 	double x, y, w, h;
 };
+/* a journal entry as the journal page laid it out (page coordinates): the rows it takes (y0 to y1),
+ * its ink's box (x, y, w, h; w 0: none) and the field for the pen */
+struct jrow {
+	uint32_t id;
+	double y0, y1, ink[4];
+};
+#define V_JROWS 96
 
 /* Another hand for outside words (spec 002 FR-016 to FR-018): word() gives the strokes of one
  * word from elsewhere (text, len bytes) written in the device's other hand at px (field units,
@@ -235,6 +255,16 @@ struct view {
 	struct editor *ed;  /* the template editor, when open: it takes the whole screen */
 	struct pl_hand hand; /* another hand for outside words (spec 002 FR-016) */
 	char ring[40];      /* the picker rings this template (a new one just saved), else the one in use */
+	/* the journal view (spec 003): the page of the date v->per.start. jr_ctl: the controls are
+	 * shown (FR-003); jr_events: the day's events in the margin (FR-012, not kept); jr_list: the
+	 * day's entries (FR-009); the paper (FR-004) is the store's setting; OV_ENTRY: the entry jr_entry's
+	 * card, jr_ask its question before Delete entry. Laid out: the entries' rows, the empty paper's
+	 * top (jr_new_y), the page's height (the scroll's end) */
+	bool journal, jr_ctl, jr_events, jr_list, jr_ask;
+	uint32_t jr_entry;
+	struct jrow jr[V_JROWS];
+	int njr;
+	double jr_new_y, jr_h;
 };
 
 struct hidden_group {
@@ -279,6 +309,23 @@ struct entry *view_free_stroke(struct view *v, struct store *s, const struct vfi
  * the page the fold bar was on again (false: no whole day shown, nothing changed). Choosing
  * any other period clears it (whole false) */
 void view_whole_open(struct view *v, int day);
+
+/* ---- the journal view (spec 003) ---- */
+/* the journal page of day (from any view: a mark, the header bar's Journal) */
+void view_journal_open(struct view *v, int day);
+/* the pen went down on the page (or writing began): the controls, the list and an entry's card go
+ * (FR-003, FR-039); true when something was shown. The events in the margin go when writing again */
+bool view_journal_pen(struct view *v);
+/* the entry whose rows hold the pen-down y (page coordinates) and whose ink the stroke runs through
+ * from before its first letter to past its last (the strike-through of 001 scenario 2): its id, else 0 */
+uint32_t view_jr_strike(const struct view *v, const struct pl_point *p, int n);
+/* the words in entry id's reading (its card says how many it holds) */
+int view_jr_words(struct store *s, uint32_t id);
+/* the page's scroll, kept within the page; true when it changed */
+bool view_jr_scroll(struct view *v, double to);
+/* the scroll that brings entry id into view */
+double view_jr_scroll_to(const struct view *v, uint32_t id);
+
 bool view_whole_shown(const struct view *v);
 bool view_whole_back(struct view *v);
 /* the laid out event id (NULL: none) */

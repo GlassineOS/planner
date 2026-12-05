@@ -4252,6 +4252,8 @@ bool store_save_settings(struct store *s)
 		snprintf(l, sizeof l, "journal %s\n", s->jcal);
 		bput(&b, l, strlen(l));
 	}
+	if (s->jr_blank)
+		bput(&b, "journal_paper blank\n", 20);
 	bool ok = write_atomic(s->dir, "settings.conf", b.p);
 	free(b.p);
 	return ok;
@@ -4346,6 +4348,8 @@ bool store_load(struct store *s)
 				s->outside_hand = OUT_ITIM;
 			else if (!strncmp(l, "hide ", 5) && l[5])
 				store_cal_show(s, l + 5, false);
+			else if (!strcmp(l, "journal_paper blank"))
+				s->jr_blank = true;
 			else if (!strncmp(l, "journal ", 8) && l[8])
 				snprintf(s->jcal, sizeof s->jcal, "%s", l + 8); /* spec 003 FR-024 */
 		}
