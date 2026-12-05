@@ -515,9 +515,38 @@ static bool outside_only(const struct field *f)
 	return true;
 }
 
+/* what a field's outside words were measured for: its text and spans, the face and the surface's scale. The
+ * words are measured again only when this, or the field's ink version (where they stand), changed. Never 0 */
+static unsigned long long outside_sig(const struct field *f, const UiFont *tf, double scale)
+{
+	unsigned long long h = 1469598103934665603ULL;
+#define MIXH(v) (h = (h ^ (unsigned long long)(v)) * 1099511628211ULL)
+	for (const char *p = f->value; *p; p++)
+		MIXH((unsigned char)*p);
+	MIXH(f->nout);
+	for (int i = 0; i < f->nout; i++)
+		MIXH(f->out[i].start), MIXH(f->out[i].len);
+	for (const char *p = tf->family; p && *p; p++)
+		MIXH((unsigned char)*p);
+	float px = tf->px;
+	unsigned pxb;
+	memcpy(&pxb, &px, sizeof pxb);
+	MIXH(pxb), MIXH(tf->weight), MIXH(tf->italic), MIXH(tf->smallcaps), MIXH(tf->tcase);
+	float ls = tf->ls, up = ui_text_px(tf); /* (the size the text is set at, with the voice's minimums) */
+	unsigned lsb, upb;
+	memcpy(&lsb, &ls, sizeof lsb), memcpy(&upb, &up, sizeof upb);
+	MIXH(lsb), MIXH(upb);
+	long long sc = llround(scale * 4096);
+	MIXH(sc);
+#undef MIXH
+	return h | 1;
+}
+
 static void outside_layout(struct ctx *c)
 {
 	struct store *s = c->s;
+	cairo_matrix_t cm;
+	cairo_get_matrix(c->cr, &cm);
 	/* in the typed face: the layout is kept with the entry, the same for every choice of how
 	 * outside words are shown (a handwriting font is set in these places, outside_words) */
 	UiFont tf = typed_font(c->L, TYPED_PX);
@@ -526,6 +555,11 @@ static void outside_layout(struct ctx *c)
 			struct field *f = entry_sub(i < s->n ? s->e[i] : s->ph[i - s->n], sub);
 			if (!f || !f->nout || !f->value || !outside_only(f))
 				continue;
+			unsigned long long sig = outside_sig(f, &tf, cm.xx);
+			if (f->ol_sig == sig && f->ol_gen == f->gen) {
+				pl_tr_out_kept++;
+				continue; /* measured for this already, and nothing moved the words since */
+			}
 			pl_tr_out_n++;
 			struct pl_word w[MAXE];
 			int n = 0;
@@ -548,6 +582,7 @@ static void outside_layout(struct ctx *c)
 			}
 			if (n && !same)
 				field_set_words(f, w, n);
+			f->ol_sig = sig, f->ol_gen = f->gen;
 		}
 }
 

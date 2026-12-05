@@ -83,6 +83,10 @@ struct field {
 	 * another text means another app changed it (001 FR-025a) */
 	bool hassum;
 	unsigned long long sum;
+	/* the view's outside-words layout (view.c): the ink version (gen) and a hash of the text, the spans and
+	 * the face it was measured for, so it is not measured again until one of them changes (0: never) */
+	uint32_t ol_gen;
+	unsigned long long ol_sig;
 };
 void field_free(struct field *f);
 void field_add_stroke(struct field *f, uint32_t k, const struct pl_point *p, int n);
