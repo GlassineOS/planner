@@ -227,6 +227,23 @@ void lk_rule(cairo_t *cr, double x, double y, double w, double lw, ui_col c, int
 }
 
 /* the design's line icons (24-unit SVG path data): GlassineOS/ui's ui_icon_path */
+void lk_tick(cairo_t *cr, const struct look *L, double x, double y, double size, bool done, bool soft)
+{
+	double r = L->tick_shape == 0 ? 3 : L->tick_shape == 1 ? 0 : size / 2;
+	lk_stroke_box(cr, x, y, size, size, r, 1.5, soft && !done ? L->soft : L->ink);
+	if (!done)
+		return;
+	double k = size / 17;
+	cairo_save(cr);
+	cairo_set_source_rgba(cr, (L->ink >> 16 & 255) / 255.0, (L->ink >> 8 & 255) / 255.0, (L->ink & 255) / 255.0, 1);
+	cairo_set_line_width(cr, 2);
+	cairo_move_to(cr, x + 4 * k, y + 9 * k);
+	cairo_line_to(cr, x + 7.5 * k, y + 12.5 * k);
+	cairo_line_to(cr, x + 13 * k, y + 4.5 * k);
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
 void lk_icon(cairo_t *cr, const char *d, double x, double y, double px, ui_col c, double sw)
 {
 	ui_icon_path(cr, d, x, y, px, c, sw);

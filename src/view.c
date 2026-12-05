@@ -6403,3 +6403,65 @@ double view_jr_scroll_to(const struct view *v, uint32_t id)
 			return fmax(0, v->jr[i].y0 - JR_TOP);
 	return v->scroll;
 }
+
+/* ---- the planner's drawing for code outside the views (Home's widgets, spec 004) ---- */
+
+/* the words from outside laid out as the views lay them (once per read of the store, before the first row) */
+void view_row_prepare(struct store *s, const struct look *L, UiGc *g)
+{
+	struct view *v = calloc(1, sizeof *v);
+	if (!v)
+		return;
+	view_ink_cache(false); /* a long-lived host: no masks kept */
+	struct ctx c = { .v = v, .s = s, .L = L, .cr = g->cr, .g = *g, .paint = 1 };
+	outside_layout(&c);
+	free(v);
+}
+
+/* a field in the line x, y, w, h: its ink and its words from outside as a row of the views draws them (the
+ * ink as written, scaled down to the line when it is taller, never up; clipped to the line, faded at the
+ * right edge where it goes on); a field with text and nothing else typed in the voice's face. At the line's
+ * foot (bottom) or in its middle. The right edge of what was drawn (x if nothing) */
+double view_row_field(struct store *s, const struct look *L, UiGc *g, const struct field *f, double x, double y, double w, double h,
+		      bool bottom)
+{
+	if (!f || w <= 0 || h <= 0)
+		return x;
+	struct view *v = calloc(1, sizeof *v);
+	if (!v)
+		return x;
+	struct ctx c = { .v = v, .s = s, .L = L, .cr = g->cr, .g = *g, .paint = 1 };
+	cairo_t *cr = g->cr;
+	double right = x;
+	cairo_save(cr);
+	cairo_rectangle(cr, x, y, w, h);
+	cairo_clip(cr);
+	cairo_push_group(cr);
+	if (f->ns || f->nw) {
+		double r, b, top = ink_top(f);
+		field_extent(f, &r, &b);
+		if (b > top) {
+			double k = fmin(1, h / fmax(b - top, INK_SIZE)), hh = (b - top) * k;
+			ink(&c, f, x, (bottom ? y + h - hh : y + (h - hh) / 2) - top * k, k);
+			right = x + r * k;
+		}
+	} else if (f->value && *f->value) {
+		UiFont tf = typed_font(L, TYPED_PX);
+		double th, tw_ = ui_text_w(&c.g, &tf, f->value, &th);
+		ui_text(&c.g, &tf, f->value, x, bottom ? y + h - th : y + (h - th) / 2, 0, 0, L->ink, &th);
+		right = x + tw_;
+	}
+	cairo_pop_group_to_source(cr);
+	if (right > x + w - 18) { /* it goes on past the edge: the board's fade */
+		cairo_pattern_t *m = cairo_pattern_create_linear(x, 0, x + w, 0);
+		cairo_pattern_add_color_stop_rgba(m, 0, 0, 0, 0, 1);
+		cairo_pattern_add_color_stop_rgba(m, 1 - 18 / w, 0, 0, 0, 1);
+		cairo_pattern_add_color_stop_rgba(m, 1, 0, 0, 0, 0);
+		cairo_mask(cr, m);
+		cairo_pattern_destroy(m);
+	} else
+		cairo_paint(cr);
+	cairo_restore(cr);
+	free(v);
+	return right < x + w ? right : x + w;
+}

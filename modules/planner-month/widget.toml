@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Month: a widget of the planner for Home (planner spec 004), a module (module.so, drawn natively with the planner's
+# own drawing). The manifest is data, as a script widget's. Sizes are the card's, in design px: the body's least
+# and preferred heights (spec 004 FR-005) with Home's card chrome (62) added.
+name = "Month"
+icon = "calendar_month"
+description = "The days of the month, a dot on days with entries"
+min_width = 190
+preferred_width = 270
+min_height = 234
+preferred_height = 330
+order = 43
+reads = ["~/.local/share/glassine-planner/"]
+refresh = { on_change = true, every = "15m" }
