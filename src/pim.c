@@ -1149,7 +1149,7 @@ static void items_move(struct store *s, const char *uid, const char *from, const
 		if (strcmp(x->item, from) || (uid && strcmp(x->uid, uid)))
 			continue;
 		store_orig_move(s, x->uid, from, to); /* its own text goes along */
-		snprintf(x->item, sizeof x->item, "%s", to);
+		store_item_set(s, x, to);
 		if (cal)
 			snprintf(x->cal, sizeof x->cal, "%s", cal);
 	}
