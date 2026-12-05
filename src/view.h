@@ -247,6 +247,7 @@ struct view {
 	bool search;
 	const char *q;      /* the words searched for; owned by the caller */
 	int q_cur;
+	bool q_any;         /* the words came from Ask's fallback (spec 003 FR-048): entries with any of them, the best first; typing makes it a plain search again */
 	uint32_t title;     /* OV_TITLE: the event whose cut title shows whole, or an entry opened */
 	bool pg_gone;       /* OV_PAGE: its event was deleted elsewhere (spec 002 FR-015) */
 	/* OV_SETTINGS: its sheet (0 the settings, 1 Outside entries, 2 New entries go to), its page

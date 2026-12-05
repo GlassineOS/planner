@@ -1116,6 +1116,7 @@ static void type_text_(const char *in, int before, int after, bool bytes)
 	if (P.v.search) {
 		P.v.q = P.q;
 		P.v.q_cur = cur;
+		P.v.q_any = false; /* what the person types is a plain search (001 FR-050) */
 		layout(); /* the results' targets */
 	} else {
 		P.tm_cur = cur;
@@ -1466,7 +1467,6 @@ static void tap_(double x, double y, bool finger)
 		store_save_settings(&P.s);
 		relayout_later();
 		break;
-	case A_JR_PLACE: /* the place chosen: moving what is there waits for the card (FR-024) */
 	case A_JR_PICK: /* a choice on an interval sheet */
 		if (h->arg == 0 && h->id < 3)
 			P.s.jr_sync = (int)h->id;

@@ -2382,7 +2382,7 @@ static double results(struct ctx *c, double x, double y, double w)
 	const struct look *L = c->L;
 	struct view *v = c->v;
 	struct entry *e[RESULTS + 1];
-	int n = store_search(c->s, v->q, e, RESULTS + 1);
+	int n = v->q_any ? store_search_any(c->s, v->q, e, RESULTS + 1) : store_search(c->s, v->q, e, RESULTS + 1);
 	char head_[48];
 	if (n > RESULTS)
 		snprintf(head_, sizeof head_, "More than %d found", RESULTS);
