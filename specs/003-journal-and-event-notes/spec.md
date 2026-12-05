@@ -42,7 +42,9 @@ Terms used below:
 - **Paper**: the page's ruling: lined or blank.
 - **Controls**: the journal view's navigation and settings, hidden while the person writes
   (FR-003).
-- **Reply layer**: the transient layer on which the paper answers (FR-040).
+- **Entry card**: the small card a finger tap on an entry opens beside it, with what can be
+  done to that entry (FR-039).
+- **Reply note**: the transient note in which the paper answers an entry (FR-041).
 - **Journal calendar**: the calendar that holds journal entries and event notes; its place
   is a setting, on this device or in one of the person's accounts (FR-024).
 - **Slot note**: a note of the planner's own, written in a named slot of a day (001 FR-022).
@@ -103,14 +105,16 @@ writes again, **Then** they are gone.
 
 ### Scenario 7 – The paper replies (Priority: P2)
 
-**Given** a journal page where the person wrote "when did I last see Anna?" and a few
-lines before it, **When** the person taps "Ask" in the controls, **Then** after a moment a
-reply appears on the page below the writing, in the planner's own type and plainly not the
-person's ink: a few related journal entries, events and to-dos, each a line with its date
-and a short excerpt. **When** the person taps a result, **Then** it opens (a journal entry
-on its page, an event on its card, a to-do in its view). **When** the person writes again,
-turns the page or dismisses it, **Then** the reply is gone and nothing of it remains on
-the page, in the entry or in the store.
+**Given** a journal page with an entry that reads "when did I last see Anna?", **When** the
+person taps that entry with a finger, **Then** its card opens beside it with what can be done
+to the entry: delete it, type it, and ask. **When** the person taps "Ask", **Then** the card
+closes and after a moment a note appears on the right of the page just below that entry,
+like a sticky note put on the paper in answer: in the planner's own type and plainly not
+the person's ink, a few related journal entries, events and to-dos, each with its date and
+a short excerpt. **When** the person taps a result, **Then** it opens (a journal entry on
+its page, an event on its card, a to-do in its view). **When** the person writes again,
+turns the page or taps anywhere else, **Then** the note is gone and nothing of it remains
+on the page, in the entry or in the store.
 
 ### Scenario 8 – Where the journal lives, by choice (Priority: P2)
 
@@ -126,8 +130,8 @@ device" again, **Then** the entries stay on the device and nothing more is sent.
 ### Scenario 9 – Search without the service (Priority: P3)
 
 **Given** a system whose search service isn't there or whose index is still empty, **When**
-the person taps "Ask", **Then** the page says so in one line in the reply layer and offers
-a keyword search over the same entries.
+the person taps "Ask" on an entry's card, **Then** the reply note says so in one line and
+offers a keyword search over the same entries.
 
 ### Scenario 10 – The paper in portrait and landscape (Priority: P3)
 
@@ -159,8 +163,8 @@ nothing is kept; it is changed only in the day view.
   down on the page, or on a tap outside them. Showing or hiding them redraws only the area
   they cover and never moves ink (001 FR-046, FR-047). The controls are: previous day, next
   day, today, the date (which opens the date picker of 001 FR-018), the paper (FR-004), New
-  entry (FR-008), Show the day's events (FR-012), Ask (FR-040), the day's entries (FR-009),
-  and the view navigation of the header bar.
+  entry (FR-008), Show the day's events (FR-012), the day's entries (FR-009), and the view
+  navigation of the header bar. Asking is not among them: it belongs to an entry (FR-039).
 - **FR-004**: **Paper.** The person chooses lined or blank paper in the controls; the choice
   is kept with the planner's settings and applies to every page. Ruling is part of the page,
   never of the ink, and doesn't print into a reading.
@@ -171,10 +175,11 @@ nothing is kept; it is changed only in the day view.
 
 - **FR-006**: Every journal entry is written in handwriting fields exactly as 001 says of
   every text field: the same writing region per field, the same pen path and tactile
-  behaviour, ink always the person's own (001 FR-005–FR-011), the same text mode for a
-  finger tap and the same editing of readings (001 FR-012–FR-016), the same opt-ins Neaten and
-  Set in Autograph (001 FR-011), and the same erasing. The journal adds no writing behaviour
-  of its own.
+  behaviour, ink always the person's own (001 FR-005–FR-011), the same text mode and the
+  same editing of readings (001 FR-012–FR-016), the same opt-ins Neaten and Set in Autograph
+  (001 FR-011), and the same erasing. One thing differs, as it does for an event's title in a
+  period view: a finger tap on an entry opens its card (FR-039), and text mode is "Type" on
+  that card. The journal adds no other writing behaviour of its own.
 - **FR-007**: Nothing moves while the person writes (001 FR-046). An entry grows only after
   the pause, in one refresh of the area it gains. Ink is anchored to its field and is never
   scaled (001 FR-047). When the width of the page changes (orientation, controls hidden or
@@ -309,33 +314,45 @@ nothing is kept; it is changed only in the day view.
   "Include my journal" choice there; it is never preselected. Search (FR-040–FR-048) leaves nothing: it works with the system's
   on-device service (search 001) only.
 
-### The paper replies
+### An entry's card, and the paper replies
 
-- **FR-040**: **Ask.** The controls have "Ask". It is the one deliberate way to make the
-  paper answer; nothing the person writes starts it, however it reads: a written question
-  mark doesn't, because ordinary question marks would set it off, and a finger tap opens
-  text mode (001 FR-012). A side button of the pen may start it too later. When the person
-  taps it, the planner takes as the question the text (reading) of what the person last
-  wrote in the page's current entry, up to its last paragraph break or 300 characters
-  (a trailing question mark is not part of it), and asks the search service
-  (search 001) for related entries from the planner's collection (FR-044). Having no
-  reading, no entry or nothing written is answered in the reply layer with a line saying
-  so.
-- **FR-041**: **The reply layer.** The answer is drawn on a layer over the page, below the
-  last line of the entry, in the planner's type in the shade of text that is not the
-  person's (001 FR-060), in a frame with a hairline rule so that it can never be read as
-  ink. It shows at most 8 results; each result is one line (kind, date, an excerpt of its
-  reading in about 80 characters, no ink) and a "More" that shows the next 8. It is drawn
-  in one refresh of its area and covers no ink: where the page has no free paper below the
-  entry it appears on the page's lower margin and may be scrolled.
-- **FR-042**: **Transient.** The layer is not the person's ink, is not in the entry, not in
+- **FR-039**: **Entry card.** A finger tap on a journal entry or an event note (its ink, its
+  lines or its time) opens its card beside it, the way a tap on an event's title opens the
+  event's card (001): under the entry's last line, or above its first line where there is no
+  room below. The card says when the entry was begun and its date (for a note, also the
+  event's title) and holds the entry's actions: "Delete entry", which asks first in the
+  card itself (Keep, Delete entry); "Type", which opens text mode for the entry (001
+  FR-012); and "Ask" (FR-040). An action is shown only when it can be done: an entry with no
+  reading (only a drawing, or nothing the recognizer could read) has no "Ask". A tap outside
+  the card, the pen put down, or turning the page closes it, in one refresh of its area;
+  the ink has not moved. A tap on a note's heading still opens the event's card (FR-018).
+- **FR-040**: **Ask.** "Ask" on an entry's card is the one deliberate way to make the paper
+  answer; nothing the person writes starts it, however it reads: a written question mark
+  doesn't, because ordinary question marks would set it off. A side button of the pen may
+  start it too later. The entry itself is the question: the planner takes the entry's
+  reading (its last 300 characters when it is longer; a trailing question mark is not
+  part of it) and asks the search service (search 001) for related entries from the
+  planner's collection (FR-044). The card closes when the person taps "Ask".
+- **FR-041**: **The reply note.** The answer is a note laid on the page, aligned to the right
+  edge just below the asked entry's last line, the way a reply stands on the right in a
+  conversation and a sticky note sits on paper: a slip of its own shade with a quiet edge,
+  narrower than the page, so it never reads as part of the page or of the person's ink.
+  It is in the planner's type in the shade of text that is not the person's (001 FR-060).
+  It shows at most 8 results; each result is a short block (kind and date, then an excerpt
+  of its reading in about 80 characters, no ink), and a "More" shows the next 8. Its foot
+  says when the index was last brought up to date (FR-047). It is drawn in one refresh of
+  its area. It may cover the paper or ink below the entry while it is there, never the
+  asked entry; where the page has too little room below the entry it shows as many
+  results as fit, then More, and with More its results scroll inside it. It has no title
+  and no close mark.
+- **FR-042**: **Transient.** The note is not the person's ink, is not in the entry, not in
   its reading, not in the store and not in the ink the planner shares. It is not
   searchable and doesn't count as the entry changing. When it is gone, the page is as it
   was, byte for byte.
-- **FR-043**: **Done.** The reply is gone, in one refresh of its area, when the person
+- **FR-043**: **Done.** The note is gone, in one refresh of its area, when the person
   (a) puts the pen down on the page (the stroke then begins as writing), (b) turns the page
-  or leaves the journal view, (c) taps outside it or on its close mark, (d) asks again (then
-  the new answer replaces it), or (e) after a long time with no touch (default 10 minutes),
+  or leaves the journal view, (c) taps anywhere outside it, (d) asks again on any entry (then
+  the new note replaces it), or (e) after a long time with no touch (default 10 minutes),
   or when the screen goes to sleep.
 - **FR-044**: **What the planner asks of.** The planner gives the search service (search 001)
   one collection of its own, whose documents are the readings of: journal entries, event
@@ -345,26 +362,27 @@ nothing is kept; it is changed only in the day view.
   has hidden. It has no embedding of its own.
 - **FR-045**: **Results.** A result carries the id of its entry and its score; the planner
   looks up its date, kind and reading in its own store, so that nothing stored with the
-  service is needed to show the layer. A result the planner no longer has is left out. The
-  entry being written is never its own result.
+  service is needed to show the note. A result the planner no longer has is left out. The
+  asked entry is never its own result.
 - **FR-046**: **Opening a result.** A tap on a result opens the thing: a journal entry on its
   journal page, an event note on its page, an event on its card, a to-do in its period's
-  view with the to-do visible (001 FR-050's opening rule). It closes the layer.
+  view with the to-do visible (001 FR-050's opening rule). It closes the note.
 - **FR-047**: **Index updates.** Changes to the planner's data reach the service in batches,
   never while the person writes (the pen down or paused, 001 FR-046) and never for a
   single stroke. How often is a setting: daily by default, on idle or charging, hourly or
   only when the person asks; there is no deadline, and an entry written today may be
   found tomorrow. When the service asks for a resubmission (search 001 FR-022), the planner
-  hands over its documents when the device is idle or charging. "Ask" says when the index was last brought up to date, in the reply
-  layer's foot, as the date of the newest entry it knows.
+  hands over its documents when the device is idle or charging. The reply note says when the
+  index was last brought up to date, in its foot, as the date of the newest entry it knows.
 - **FR-048**: **Keyword fallback.** The same "Ask" without the service, with an empty index
-  or with the service answering nothing offers search of 001 FR-050 over the same text.
+  or with the service answering nothing gives a reply note that says so in one line and
+  offers search of 001 FR-050 over the same text.
 
 ### Settings
 
 - **FR-050**: The planner's settings (001 FR-053) hold a "Journal" section: paper (FR-004),
   the journal calendar's place (FR-024: "On this device" or an account), the sync interval
-  (FR-027), the index interval (FR-047), the reply layer's timeout (FR-043e).
+  (FR-027), the index interval (FR-047), the reply note's timeout (FR-043e).
 
 ## Contracts
 
@@ -417,16 +435,19 @@ Host level:
 - slot notes show on their date's journal page, set apart; no stroke, strike-through or tap
   on them changes them; the date's list and marks don't count them;
 - the sample donation and export flows never contain journal objects unless chosen;
-- "Ask" with a stand-in service: the question is the last paragraph's reading minus a
-  trailing question mark; the layer shows at most 8 results, none of them the entry being
-  written, with ids resolved from the planner's store; a result opens the right thing;
-- the reply layer leaves the page's stored objects and rendered ink byte for byte
+- a finger tap on an entry opens its card and changes nothing stored; the card of an entry
+  without a reading has no "Ask"; "Delete entry" removes the entry only after the card's
+  confirmation; "Type" opens text mode for that entry;
+- "Ask" with a stand-in service: the question is the asked entry's reading (its last 300
+  characters) minus a trailing question mark; the note shows at most 8 results, none of them
+  the asked entry, with ids resolved from the planner's store; a result opens the right thing;
+- the reply note leaves the page's stored objects and rendered ink byte for byte
   unchanged after each of the ways of FR-043 ends it;
 - index updates: no submission while a stroke is in progress or paused; submissions batch at
   the set interval; the planner works with the service absent (FR-048).
 
-Not at host level: how the page feels to write on, the reply layer's look in portrait and
-landscape, and the pause before the controls hide; they're judged on a device by the person.
+Not at host level: how the page feels to write on, the card's and the reply note's look in
+portrait and landscape, and the pause before the controls hide; they're judged on a device by the person.
 
 ## Out of scope
 
@@ -446,7 +467,7 @@ landscape, and the pause before the controls hide; they're judged on a device by
   related-to link; shown from the event and in the date's journal.
 - **Journal page**: the view of one date; its entries in order begun, paper, hidden controls.
 - **Journal calendar**: the calendar that holds journal objects; its place is on the device or in an account.
-- **Reply layer**: a transient, non-ink, non-stored overlay of results.
+- **Reply note**: a transient, non-ink, non-stored note of results laid on the page beside an entry.
 - **Planner collection**: the planner's documents in the search service (FR-044).
 
 ## Edge cases
@@ -455,11 +476,14 @@ landscape, and the pause before the controls hide; they're judged on a device by
   stored until something is written (FR-008).
 - **Writing past midnight**: an entry belongs to the date of its page, not to the date it
   was written on; the page's date doesn't change while the person is on it.
-- **Tapping Ask while the pen is writing**: the pen being down is no tap; Ask uses the
-  last paused text (001 FR-046).
-- **Ask on a page where the last paragraph is a list of words or a drawing**: with no
-  reading it says so (FR-040); with a very short reading it still asks and may give weak
-  answers, which the layer doesn't hide: it shows the score order only.
+- **A finger tap on an entry while the pen is writing**: the pen being down is no tap; the
+  card opens after the pause, and Ask uses the paused reading (001 FR-046).
+- **An entry that is only a drawing or a list of words**: with no reading its card has no
+  "Ask" (FR-039); with a very short reading it still asks and may give weak answers, which
+  the note doesn't hide: it shows the score order only.
+- **The reply note over later entries**: it may cover them while it is there; a tap on it
+  is a tap on the note, so the covered ink can't be changed by mistake; when it is gone
+  they are as they were.
 - **The event of a note is deleted elsewhere (another app)**: the note remains as a journal
   entry of its date with its last known heading; no loss.
 - **The journal calendar is turned off or hidden (002 FR-004)**: entries in it aren't shown
@@ -489,7 +513,7 @@ landscape, and the pause before the controls hide; they're judged on a device by
 
 ## Open questions
 
-- **Reply layer position and amount** (FR-041): at most 8 results, below the entry.
+- **Reply note amount** (FR-041): at most 8 results, then More.
 
 ## Success criteria
 
@@ -501,7 +525,7 @@ landscape, and the pause before the controls hide; they're judged on a device by
   one refresh and shows them in order of beginning.
 - **SC-004**: With the journal calendar on the device, no journal object ever reaches a calendar
   account (host test over every sync pass of a fake account).
-- **SC-005**: The reply layer appears within 3 seconds of Ask on the slowest supported
+- **SC-005**: The reply note appears within 3 seconds of Ask on the slowest supported
   device with an up-to-date index, and leaves the stored page unchanged after every way
   of ending it (host test).
 - **SC-006**: Index updates never run while the person writes (host test of the batching
@@ -514,7 +538,8 @@ landscape, and the pause before the controls hide; they're judged on a device by
 Needed in GlassineOS/ui `designs/planner` before implementation: the journal page with and
 without controls, in portrait and landscape; a date with three entries and an event note
 with its heading; the day's events in the margin; the event card with its notes and "Add
-note"; the delete card with the notes choice; the week and month marks; the reply layer
-with results, with one result, empty and with the service missing; the "Journal" section of
+note"; the delete card with the notes choice; the week and month marks; an entry's card and
+its delete confirmation; the reply note with results, with one result, with More, empty and
+with the service missing; the "Journal" section of
 the planner's settings with the place choice (on this device, accounts offered or refused
 with the reason) and its interval sheet; the journal page with a slot note above the entries.
