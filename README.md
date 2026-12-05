@@ -21,7 +21,8 @@ handwritten ones, their lines kept). Not yet: text mode, search, planning ahead,
     make check        # the store and view tests, and offscreen renders in out/renders
                       # (out/renders-1.6 at 1.6 device px per design px, out/renders-2-t150
                       # at a text size of 150 %)
-    make install      # PREFIX=/usr; the program and its desktop entry
+    make install      # PREFIX=/usr; the program and its desktop entry, named after its
+                      # app id (org.glassine.Planner), which the launcher starts it under
 
 It needs cairo, pango, wayland-client, wayland-protocols, GlassineOS/ui (`test/ui.sh` clones
 it; `UI_SYSTEM=1` uses an installed glassine-ui) and libglassine-handwriting (installed, or
