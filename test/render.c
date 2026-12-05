@@ -98,7 +98,7 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 		if (s->e[i]->kind == E_NOTE && s->e[i]->slot[0] && s->e[i]->per.start == today)
 			store_delete(s, s->e[i]->id), i--;
 	struct view v;
-#define JV(name, ...) do { v = (struct view){ .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1, ##__VA_ARGS__ }; \
+#define JV(...) do { v = (struct view){ .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1, ##__VA_ARGS__ }; \
 	view_journal_open(&v, today); } while (0)
 	JV();
 	shot(s, voice, &v, "journal.page"), (*cnt)++;
