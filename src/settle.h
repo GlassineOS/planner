@@ -20,6 +20,10 @@ void settle_tap_begin(struct settle *s);
 bool settle_tap_end(struct settle *s);
 /* laid out: nothing is asked any more */
 void settle_done(struct settle *s);
+/* a layout is about to run for another reason (the store changed, a card opened): it shows what was asked before
+ * it, so the relayout still waiting is answered too, unless the person is writing (the pen is down, or a title
+ * is being written: its pause is what the waiting relayout is for). Not for a tap: its end decides */
+void settle_laid(struct settle *s, bool writing);
 /* the writing's relayout is due: asked, the pen up and the pause (ms) past since it lifted;
  * true clears it (lay out now) */
 bool settle_due(struct settle *s, bool pen_down, long long now, long long pen_up, long long pause);

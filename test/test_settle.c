@@ -49,6 +49,44 @@ int main(void)
 	CHECK(!settle_due(&s, false, 1500, 1000, PAUSE));
 	CHECK(settle_due(&s, false, 2300, 1000, PAUSE));
 
+	/* a layout for another reason (a sync took entries in) answers a relayout asked before it: no second one at the
+	 * pause. While writing, the relayout keeps waiting for the pause */
+	s.asked = true;
+	settle_laid(&s, false);
+	CHECK(!s.asked);
+	CHECK(!settle_due(&s, false, 9000, 1000, PAUSE));
+	s.asked = true;
+	settle_laid(&s, true); /* the pen is down, or a title is being written */
+	CHECK(s.asked);
+	CHECK(settle_due(&s, false, 2300, 1000, PAUSE));
+	s.asked = false, s.held = true; /* kept from before a tap; the layout shows it all */
+	settle_laid(&s, false);
+	CHECK(!s.held && !s.asked);
+	/* a change asked after that layout is a new one */
+	s.asked = true;
+	CHECK(settle_due(&s, false, 9500, 1000, PAUSE));
+
+	/* the layouts a run of events costs: a relayout asked while the page is not being written, then a sync's own
+	 * layout before the pause. Before: both ran (the second at the pause, nothing changed); now one */
+	{
+		int old_n = 0, new_n = 0;
+		for (int mode = 0; mode < 2; mode++) {
+			struct settle t = { 0 };
+			t.asked = true; /* a card opened by the pen: relayout_later() */
+			int lay = 1;    /* the sync's layout, before the pause */
+			if (mode)
+				settle_laid(&t, false);
+			if (settle_due(&t, false, 3000, 1000, PAUSE))
+				lay++;
+			if (mode)
+				new_n = lay;
+			else
+				old_n = lay;
+		}
+		CHECK_INT(old_n, 2);
+		CHECK_INT(new_n, 1);
+	}
+
 	/* the pause between two strokes (FR-018): by the pen's times when both came the same way */
 	CHECK(!settle_paused(true, 2100, 1000, 9000, 1000, PAUSE));
 	CHECK(settle_paused(true, 2300, 1000, 1100, 1000, PAUSE)); /* a busy planner: the pen's time */

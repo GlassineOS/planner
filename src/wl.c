@@ -79,6 +79,7 @@ static struct {
 	int W, H;          /* logical: design pixels */
 	bool configured, running, dirty;
 	struct settle st; /* the relayout asked for, and when it runs (FR-046) */
+	bool in_tap;      /* a tap is being handled: its end decides about the relayout asked */
 	struct content said; /* what the next commit is said to be (FR-062) */
 	uint32_t ink_ver; /* the ink protocol's version bound */
 	bool unsaid; /* GLASSINE_PLANNER_CONTENT=off: nothing is said (to compare on a device) */
@@ -778,6 +779,10 @@ static void layout_(const char *why, int line)
 {
 	static double last_ms;
 	double t0 = pl_trace ? pl_tr_now() : 0;
+	/* this layout shows what was asked before it: the relayout waiting for the pause is answered (not in a tap: its
+	 * end decides, and not while writing) */
+	if (!P.in_tap)
+		settle_laid(&P.st, P.pen_down || P.v.wr);
 	pl_tr_text_ms = 0, pl_tr_text_n = 0;
 	pl_tr_out_ms = pl_tr_ev_ms = pl_tr_list_ms = pl_tr_hid_ms = 0;
 	pl_tr_out_n = pl_tr_out_kept = pl_tr_ev_n = pl_tr_list_n = 0;
@@ -972,7 +977,7 @@ static bool field_ro(const struct vfield *f)
 	return f && f->k == F_ENTRY && f->entry && store_read_only(&P.s, store_get(&P.s, f->entry));
 }
 
-static void tm_focus(const struct vfield *f)
+static void tm_focus(const struct vfield *f, bool lay)
 {
 	if (field_ro(f))
 		f = NULL;
@@ -989,7 +994,8 @@ static void tm_focus(const struct vfield *f)
 		double sc = view_scroll_to(&P.v, f);
 		if (sc != P.v.scroll) {
 			P.v.scroll = sc;
-			layout(); /* the regions follow the page's move; nothing is laid out again */
+			if (lay)
+				layout(); /* the regions follow the page's move; nothing is laid out again */
 		}
 	}
 	P.v.tm_text = P.tm_buf;
@@ -1012,7 +1018,7 @@ static void tm_open(const struct vfield *f)
 			ghw_region_set_mode(rg->r, GHW_MODE_TEXT);
 	} else if (P.pen)
 		ghw_pen_set_mode(P.pen, GHW_MODE_TEXT);
-	tm_focus(f);
+	tm_focus(f, false); /* (the layout below shows the page's move too) */
 	layout(); /* the bar's targets; every field stays where it is */
 }
 
@@ -1316,7 +1322,7 @@ static void tap_(double x, double y, bool finger)
 			return;
 		}
 		if (v->tm == 2 && f)
-			tm_focus(f);
+			tm_focus(f, true);
 		else if (!(v->tm == 1 && f && !strcmp(f->name, v->tm_name)))
 			tm_close();
 		return;
@@ -1997,7 +2003,9 @@ static void tap(double x, double y, bool finger)
 	double scroll0 = v->scroll;
 	P.jr_hide_ms = 0; /* a tap: the controls' timeout starts again */
 	P.jd.kind = 0;
+	P.in_tap = true;
 	tap_(x, y, finger);
+	P.in_tap = false;
 	if (settle_tap_end(&P.st) && P.configured && !P.refused) {
 		settle_done(&P.st);
 		layout();
