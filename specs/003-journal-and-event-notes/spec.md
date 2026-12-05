@@ -339,8 +339,9 @@ nothing is kept; it is changed only in the day view.
     +: the hour moves by 1 and the minute by 5, round the clock. The picker shows the time it
     would set, and has "Cancel" and "Set". Set moves the entry; Cancel, a tap outside it, the
     pen put down or turning the page closes it and leaves the entry as it was;
-  - the date opens the month of the date picker of 001 FR-018 beside the card: the entry's
-    day ringed, the arrows stepping the month, a tap on a day moves the entry to it at once.
+  - the date opens the month of the date picker of 001 FR-018 in the card's place (the month
+    is too tall to sit beside it), below the entry: the entry's day ringed, the arrows
+    stepping the month, a tap on a day moves the entry to it at once.
     Cancel, a tap outside, the pen put down or turning the page leaves it as it was;
   - an entry moved within its day takes its place among the day's entries by its new time,
     and an entry moved to another day shows on that day's page, by its time, and no longer
