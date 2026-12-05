@@ -100,6 +100,10 @@ enum act {
 	 * margin event (id) open the event's card */
 	A_JR_CTL, A_JR_HIDE, A_JR_PAPER, A_JR_NEW, A_JR_EVENTS, A_JR_LIST, A_JR_GO, A_JR_DATE, A_JR_ENTRY, A_JR_DEL, A_JR_TYPE,
 	A_JR_ASK, A_JR_HEAD, A_JR_EV,
+	/* event notes (spec 003 FR-013 to FR-019): a date's mark (arg: the day), the event card's Add note
+	 * (id: the event) and a note listed on it (id: the note), the delete card's two choices about
+	 * the notes (arg 1: Delete event and its notes, 2: Delete event, keep notes) */
+	A_JR_MARK, A_EV_NOTE, A_JR_NOTE, A_DEL_NOTES,
 };
 struct vhit {
 	double x, y, w, h;
@@ -262,6 +266,10 @@ struct view {
 	 * top (jr_new_y), the page's height (the scroll's end) */
 	bool journal, jr_ctl, jr_events, jr_list, jr_ask;
 	uint32_t jr_entry;
+	uint32_t jr_for;              /* "Add note": the next entry written is a note of this event */
+	uint32_t jr_to;               /* the entry the page scrolls to when next laid out */
+	bool jr_to_new;               /* the page scrolls to its open row when next laid out */
+	int del_notes, del_sc;        /* the delete card asks about this many notes (FR-019); del_sc: the scope it waits for, -1 none */
 	struct jrow jr[V_JROWS];
 	int njr;
 	double jr_new_y, jr_h;

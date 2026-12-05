@@ -36,6 +36,7 @@
 #include "viewporter-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "view.h"
+#include "journal.h"
 #include "pim.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -373,6 +374,8 @@ static void restore(struct region *rg, struct entry *e);
 static void restore_(struct region *rg, struct entry *e, bool live, bool empty);
 static void delete_ask(uint32_t id, bool struck);
 static void delete_done(bool del);
+static void delete_notes_done(int choice);
+static int notes_of(uint32_t id, int sc);
 
 /* a stroke's points in page coordinates, kept in P.xpt (false: no memory) */
 static bool xs_page(const struct ghw_point *p, size_t n, double dx, double dy)
@@ -1255,7 +1258,9 @@ static void tap_(double x, double y, bool finger)
 		return;
 	}
 	if (v->ov == OV_DELETE) { /* the asking card: Delete event, else (Keep, a tap outside) as it was */
-		if (h && (h->a == A_DEL_YES || h->a == A_DEL_KEEP))
+		if (h && h->a == A_DEL_NOTES)
+			delete_notes_done(h->arg);
+		else if (h && (h->a == A_DEL_YES || h->a == A_DEL_KEEP))
 			delete_done(h->a == A_DEL_YES);
 		return;
 	}
@@ -1393,6 +1398,29 @@ static void tap_(double x, double y, bool finger)
 		relayout_later();
 		break;
 	case A_JR_DATE: v->ov = OV_MOVE, v->move = 0, v->back = OV_NONE, v->move_at = v->per.start; relayout_later(); break;
+	case A_JR_MARK: /* a date's mark: its journal page (FR-013) */
+		view_journal_open(v, h->arg);
+		relayout_later();
+		break;
+	case A_JR_HEAD:
+	case A_JR_EV: /* a note's heading, a margin event: the event's card (FR-018) */
+		v->title = h->id, v->ov = OV_CARD, v->del_notes = 0, v->del_sc = -1;
+		relayout_later();
+		break;
+	case A_EV_NOTE: /* the card's Add note: the event's date, the open row heading a note of it (FR-014) */
+		if ((e = store_get(&P.s, h->id))) {
+			view_journal_open(v, e->per.start);
+			v->jr_for = e->id, v->jr_to_new = true;
+		}
+		relayout_later();
+		break;
+	case A_JR_NOTE: /* a note listed on the card: its page, the note in view */
+		if ((e = store_get(&P.s, h->id))) {
+			view_journal_open(v, e->per.start);
+			v->jr_to = e->id;
+		}
+		relayout_later();
+		break;
 	case A_JR_ENTRY: v->jr_entry = h->id, v->jr_ask = false, v->ov = OV_ENTRY; relayout_later(); break;
 	case A_JR_TYPE:
 		for (int i = 0; i < v->nf; i++)
@@ -1772,6 +1800,7 @@ static void delete_ask(uint32_t id, bool struck)
 	if (e && store_read_only(&P.s, e))
 		return;
 	v->ov = e && store_series_of(&P.s, e, NULL) ? OV_SCOPE : OV_DELETE; /* an occurrence: which ones go */
+	v->del_notes = v->ov == OV_DELETE ? notes_of(id, -1) : 0, v->del_sc = -1;
 	v->sc_kind = SC_DELETE;
 	v->title = id;
 	v->xout = struck ? P.xpt : NULL;
@@ -1782,11 +1811,72 @@ static void delete_ask(uint32_t id, bool struck)
 	content_tap(&P.said);
 }
 
+/* how many notes deleting event id takes into question (spec 003 FR-019): its own (an
+ * occurrence's), every one of the series' for All events */
+static int notes_of(uint32_t id, int sc)
+{
+	struct entry *e = store_get(&P.s, id);
+	if (!e)
+		return 0;
+	if (sc != SCOPE_ALL) {
+		struct entry *l[64];
+		return jr_notes(&P.s, e, l, 64);
+	}
+	int n = 0;
+	for (int i = 0; i < P.s.n; i++)
+		n += P.s.e[i]->kind == E_JOURNAL && P.s.e[i]->ev[0] && !strcmp(P.s.e[i]->ev, e->uid);
+	return n;
+}
+
+/* the delete card asks what becomes of the notes (FR-019): "This event has n notes", Delete event
+ * and its notes, Delete event, keep notes; sc: the scope it waits for (-1: none) */
+static void notes_ask(uint32_t id, int sc, int n)
+{
+	struct view *v = &P.v;
+	v->title = id;
+	v->ov = OV_DELETE;
+	v->del_notes = n, v->del_sc = sc;
+	settle_done(&P.st);
+	layout();
+	P.dirty = true;
+	content_tap(&P.said);
+}
+
+/* the choice made: the notes go or stay as entries of their date, then the event goes */
+static void delete_notes_done(int choice)
+{
+	struct view *v = &P.v;
+	struct entry *e = store_get(&P.s, v->title);
+	int sc = v->del_sc;
+	v->del_notes = 0, v->del_sc = -1;
+	if (e) {
+		jr_release(&P.s, e, choice == 2, sc == SCOPE_ALL);
+		if (sc >= 0)
+			store_scope_delete(&P.s, v->title, sc);
+		else
+			store_delete(&P.s, v->title);
+		save();
+	}
+	P.strike_rg = NULL;
+	v->ov = OV_NONE;
+	v->xout = NULL, v->nxout = 0;
+	P.nxs = 0;
+	relayout_later();
+}
+
 /* the card closed: kept (the stroke goes, the title as it was), or the event deleted */
 static void delete_done(bool del)
 {
 	struct view *v = &P.v;
 	struct region *rg = P.strike_rg;
+	if (del && !v->del_notes && store_get(&P.s, v->title)) {
+		int n = notes_of(v->title, -1);
+		if (n) { /* the page's dialog or a strike: notes to ask about first */
+			notes_ask(v->title, -1, n);
+			return;
+		}
+	}
+	v->del_notes = 0, v->del_sc = -1;
 	P.strike_rg = NULL;
 	struct entry *e = store_get(&P.s, v->title);
 	if (del && e) {
@@ -1858,6 +1948,11 @@ static void scope_done(int sc)
 		P.strike_rg = NULL;
 		P.nxs = 0;
 		if (sc >= 0 && e) {
+			int nn = notes_of(v->title, sc);
+			if (nn) { /* the notes are asked about before anything goes */
+				notes_ask(v->title, sc, nn);
+				return;
+			}
 			store_scope_delete(&P.s, v->title, sc);
 			save();
 		} else if (rg && e) {

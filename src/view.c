@@ -622,6 +622,20 @@ static void icon(struct ctx *c, const char *d, double cx, double cy, double px, 
 		lk_icon(c->cr, d, cx - px / 2, cy - px / 2, px, cl, 1.6);
 }
 
+/* the journal's mark in a date's header (spec 003 FR-013): the planner's own small page drawing,
+ * the same wherever the date appears, only where the date holds entries or notes; a tap opens
+ * that date's journal page. cx, cy: its centre; px: its size. Its target goes first (before the
+ * header's own). true: drawn */
+static bool jr_mark(struct ctx *c, double cx, double cy, double px, int day)
+{
+	bool m = false;
+	if (!jr_marks(c->s, day, day, &m) || !m)
+		return false;
+	icon(c, "M7 3h8l4 4v14H7z M15 3v4h4 M10 12h6 M10 16h6", cx, cy, px, c->L->ink);
+	hit(c, cx - px, cy - px, 2 * px, 2 * px, A_JR_MARK, day, 0);
+	return true;
+}
+
 static void hm(char *o, size_t n, int min)
 {
 	snprintf(o, n, "%02d:%02d", (min / 60) % 24, min % 60);
@@ -909,6 +923,11 @@ static void bar(struct ctx *c)
 	ui_text_w(&c->g, &f1, main, &h1);
 	ui_text_w(&c->g, &f2, sub, &h2);
 	double top = cy - (h1 + 1 + h2) / 2;
+	if (v->per.kind == P_DAY && !v->journal) { /* the day's journal mark, by the day's name */
+		double w1 = fmin(ui_text_w(&c->g, &f1, main, &h1), maxw);
+		if (w1 + 34 < maxw)
+			jr_mark(c, tx + w1 + 20, cy, 11, v->per.start);
+	}
 	if (c->paint) {
 		ui_text(&c->g, &f1, main, tx, top, 0, maxw, fg, &h1);
 		cairo_push_group(c->cr);
@@ -1243,6 +1262,7 @@ static void w_minimonth(struct ctx *c, struct wbox *b)
 				tc(c, &L->small, mm, x + 4, ey + 6, 0, 0, L->soft);
 			}
 		}
+		jr_mark(c, x + cw - 11, yy + 11, 6, day);
 		hit(c, x, yy, cw, rh, A_DAY, day, 0);
 	}
 }
@@ -1269,6 +1289,7 @@ static void w_weekov(struct ctx *c, struct wbox *b)
 		double w2 = tb(c, &nf, n, dx + w1 + 5, y + 2 + 4 + 16, 0, 0, L->ink);
 		if (day == v->today)
 			box(c, dx + w1 + 5, y + 2 + 4 + 16 + 3, w2, 2, 0, 0, 0, L->ink);
+		jr_mark(c, dx + w1 + 5 + w2 + 14, y + 2 + 4 + 8, 7, day);
 		struct entry *e[16];
 		int ne = store_events(c->s, day, e, 16), cap = (int)floor((rh - 4) / 22);
 		if (cap < 1)
@@ -1991,6 +2012,7 @@ static void w_agenda(struct ctx *c, struct wbox *b, bool compact)
 		char t[16];
 		snprintf(t, sizeof t, "%s %d", DOW2[day_weekday(day)], d);
 		head(c, b, t, "", hh);
+		jr_mark(c, b->x + b->w - 18, b->y + hh / 2, 8, day);
 		hit(c, b->x, b->y, b->w, hh, A_DAY, day, 0);
 	}
 	double top = !compact && nad ? 30 : 6;
@@ -3979,7 +4001,8 @@ static void run_(struct ctx *c_)
 		ed_run(&c);
 		return;
 	}
-	if (v->journal && (v->ov == OV_NONE || v->ov == OV_ENTRY || v->ov == OV_MOVE)) {
+	if (v->journal && (v->ov == OV_NONE || v->ov == OV_ENTRY || v->ov == OV_MOVE || v->ov == OV_CARD || v->ov == OV_DELETE ||
+			   v->ov == OV_SCOPE)) {
 		journal_run(&c);
 		return;
 	}
@@ -4526,6 +4549,15 @@ static void ev_fact(const struct entry *e, char *o, size_t n)
 		snprintf(o, n, "%s–%s · %s %d %s", w1, w2, DOW[day_weekday(e->per.start)], d, MON[m - 1]);
 }
 
+/* the clock time a journal entry was begun, "20:10" */
+static void jr_time(const struct entry *e, char *o, size_t n)
+{
+	time_t at = (time_t)e->age;
+	struct tm tm;
+	localtime_r(&at, &tm);
+	snprintf(o, n, "%02d:%02d", tm.tm_hour, tm.tm_min);
+}
+
 /* OV_CARD: the title as written, its time and day, Delete event and Open; OV_DELETE: "Delete
  * this event?" above the same, Keep and Delete event. Under the title, above it when there is
  * no room below; a tap outside closes it (the asking card: Keep) */
@@ -4544,16 +4576,21 @@ static void event_card(struct ctx *c)
 		field_extent(&e->f, &r, &bt);
 		top = ink_top(&e->f);
 	}
-	double CW = fmax(EC_W, fmin(v->W - 16, r + 24));
-	k = r + 24 > CW ? (CW - 24) / fmax(r, 1) : 1;
 	/* a read-only calendar's event (spec 002 FR-020): "Read-only" and its calendar, only Open */
 	const struct pl_cal *cal = store_cal_of(c->s, e);
 	bool ro = cal && cal->ro;
+	/* its notes (spec 003 FR-014): Add note, and the notes listed, a tap goes to one */
+	struct entry *nl[32];
+	int nn = e && !ro && !ask ? jr_notes(c->s, e, nl, 32) : 0, nshown = nn < 3 ? nn : 3;
+	double nth = nshown ? nshown * 38 + (nn > nshown ? 22 : 0) : 0;
+	bool nask = ask && v->del_notes > 0; /* "This event has n notes": two choices (FR-019) */
+	double CW = fmax(!ro && !ask ? 400 : EC_W, fmin(v->W - 16, r + 24));
+	k = r + 24 > CW ? (CW - 24) / fmax(r, 1) : 1;
 	UiFont nf = fpx(L->body, L->voice == V_STATIONERY ? 16 : 13.5);
 	double nlh = 0;
 	ui_text_w(&c->g, &nf, "Read-only", &nlh);
 	double qh = ask ? 20 + 8 : 0, inkh = fmax(30, (bt - top) * k + 4), roh = ro ? nlh * 1.35 + 15 : 0,
-	       hgt = 8 + qh + inkh + 8 + 31 + roh + 60;
+	       nqh = nask ? 30 : 0, bh = nask ? 158 : 60, hgt = 8 + qh + inkh + 8 + 31 + roh + nth + nqh + bh;
 	double x = ve ? ve->tx : v->W - 8 - CW, y = ve ? ve->y + ve->th + 6 : v->H / 3;
 	if (ve && y + hgt > v->H - 8) /* no room below: above the title */
 		y = ve->y - 6 - hgt;
@@ -4601,15 +4638,64 @@ static void event_card(struct ctx *c)
 		if (c->paint)
 			lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
 	}
+	if (nshown) {
+		UiFont mf = fam(L->mono, 500, 0, 12.5f);
+		for (int i = 0; i < nshown; i++) {
+			double ry = yy + i * 38;
+			char tm[16];
+			jr_time(nl[i], tm, sizeof tm);
+			tc(c, &mf, tm, x + 12, ry + 19, 0, 0, L->soft);
+			if (c->paint && (nl[i]->f.ns || nl[i]->f.nw)) {
+				double rr, bb, tp = ink_top(&nl[i]->f), kk = 0.8;
+				field_extent(&nl[i]->f, &rr, &bb);
+				cairo_save(c->cr);
+				cairo_rectangle(c->cr, x + 62, ry + 3, CW - 62 - 34, 32);
+				cairo_clip(c->cr);
+				ink(c, &nl[i]->f, x + 62, ry + 8 - tp * kk, kk);
+				cairo_restore(c->cr);
+			} else if (nl[i]->f.value) {
+				UiFont tf = outside_font(c, 14);
+				tc(c, &tf, nl[i]->f.value, x + 62, ry + 19, 0, CW - 62 - 34, L->ink);
+			}
+			tc(c, &mf, "›", x + CW - 14, ry + 19, 2, 0, L->soft);
+			hit(c, x, ry, CW, 38, A_JR_NOTE, 0, nl[i]->id);
+			if (i + 1 < nshown && c->paint)
+				rule(c, x, ry + 37, CW);
+		}
+		yy += nshown * 38;
+		if (nn > nshown) {
+			char mm[24];
+			snprintf(mm, sizeof mm, "+%d more notes", nn - nshown);
+			UiFont mf2 = fam(L->mono, 400, 0, 11.5f);
+			tc(c, &mf2, mm, x + 12, yy + 11, 0, 0, L->soft);
+			yy += 22;
+		}
+		if (c->paint)
+			lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
+	}
+	if (nask) {
+		char t[48];
+		snprintf(t, sizeof t, "This event has %d %s", v->del_notes, v->del_notes == 1 ? "note" : "notes");
+		UiFont ff = fam(L->mono, 500, 0, 12.5f);
+		tc(c, &ff, t, x + 12, yy + 15, 0, CW - 24, L->ink);
+		yy += nqh;
+		if (c->paint)
+			lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
+	}
 	double bx = x + CW - 12;
 	if (ro)
 		btn_r(c, bx, yy + 10, "Open", 1, A_EV_OPEN, 0, v->title);
-	else if (ask) {
+	else if (nask) { /* the two choices, then Keep, each a line */
+		btn_r(c, bx, yy + 10, "Delete event and its notes", 1, A_DEL_NOTES, 1, v->title);
+		btn_r(c, bx, yy + 58, "Delete event, keep notes", 0, A_DEL_NOTES, 2, v->title);
+		btn_r(c, bx, yy + 106, "Keep", 0, A_DEL_KEEP, 0, v->title);
+	} else if (ask) {
 		bx -= btn_r(c, bx, yy + 10, "Delete event", 1, A_DEL_YES, 0, v->title) + 8;
 		btn_r(c, bx, yy + 10, "Keep", 0, A_DEL_KEEP, 0, v->title);
 	} else {
 		bx -= btn_r(c, bx, yy + 10, "Open", 1, A_EV_OPEN, 0, v->title) + 8;
-		btn_r(c, bx, yy + 10, "Delete event", 0, A_EV_ASK, 0, v->title);
+		bx -= btn_r(c, bx, yy + 10, "Delete event", 0, A_EV_ASK, 0, v->title) + 8;
+		btn_r(c, bx, yy + 10, "Add note", 0, A_EV_NOTE, 0, v->title);
 	}
 	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
 	/* a tap outside closes it, and the asking card keeps the event */
@@ -5664,6 +5750,7 @@ void view_journal_open(struct view *v, int day)
 	v->whole = false;
 	v->ov = OV_NONE;
 	v->jr_ctl = v->jr_list = v->jr_ask = false;
+	v->jr_for = v->jr_to = 0, v->jr_to_new = false;
 	v->scroll = 0;
 }
 
