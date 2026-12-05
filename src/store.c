@@ -674,7 +674,7 @@ bool store_cal_move(struct store *s, uint32_t id, const char *href)
 {
 	struct entry *x = store_get(s, id);
 	const struct pl_cal *to = store_cal(s, href);
-	if (!x || !to || to->ro || !(to->kinds & store_cal_kind(x->kind)) || store_read_only(s, x))
+	if (!x || !to || to->ro || !CAL_TAKES(to, store_cal_kind(x->kind)) || store_read_only(s, x))
 		return false;
 	if (!strcmp(x->cal, href))
 		return true;
@@ -4254,6 +4254,10 @@ bool store_save_settings(struct store *s)
 	}
 	if (s->jr_blank)
 		bput(&b, "journal_paper blank\n", 20);
+	if (s->jr_sync || s->jr_index || s->jr_reply) {
+		snprintf(l, sizeof l, "journal_sync %d\njournal_index %d\njournal_reply %d\n", s->jr_sync, s->jr_index, s->jr_reply);
+		bput(&b, l, strlen(l));
+	}
 	bool ok = write_atomic(s->dir, "settings.conf", b.p);
 	free(b.p);
 	return ok;
@@ -4350,6 +4354,12 @@ bool store_load(struct store *s)
 				store_cal_show(s, l + 5, false);
 			else if (!strcmp(l, "journal_paper blank"))
 				s->jr_blank = true;
+			else if (sscanf(l, "journal_sync %d", &v) == 1 && v >= 0 && v <= 2)
+				s->jr_sync = v;
+			else if (sscanf(l, "journal_index %d", &v) == 1 && v >= 0 && v <= 3)
+				s->jr_index = v;
+			else if (sscanf(l, "journal_reply %d", &v) == 1 && v >= 0 && v <= 4)
+				s->jr_reply = v;
 			else if (!strncmp(l, "journal ", 8) && l[8])
 				snprintf(s->jcal, sizeof s->jcal, "%s", l + 8); /* spec 003 FR-024 */
 		}

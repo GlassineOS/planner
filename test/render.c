@@ -10,7 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
+#include "../src/journal.h"
 #include "../src/view.h"
 #include "outside.h"
 #include "sample.h"
@@ -42,6 +44,126 @@ static void shot(struct store *s, const char *voice, struct view *v, const char 
 	cairo_surface_write_to_png(sf, p);
 	cairo_destroy(cr);
 	cairo_surface_destroy(sf);
+}
+
+
+/* the journal's states (spec 003; the boards journal.*), the sample day's entries as the boards have
+ * them: written in lines of ink, an event note on "dentist", the morning slot note */
+static void jr_write(struct entry *e, const char *text, long long at)
+{
+	char line[64];
+	int k = 0, row = 0;
+	const char *p = text;
+	e->age = at;
+	field_set_value(&e->f, text, NULL, 0);
+	while (*p) { /* lines of about 30 characters, broken at spaces */
+		int n = 0, last = -1;
+		while (p[n] && n < 30) {
+			if (p[n] == ' ')
+				last = n;
+			n++;
+		}
+		if (p[n] && last > 0)
+			n = last;
+		snprintf(line, sizeof line, "%.*s", n, p);
+		sample_ink(&e->f, line, 2, 34 + 40 * row++, e->id * 17u + (unsigned)k++);
+		p += n;
+		while (*p == ' ')
+			p++;
+	}
+}
+
+static void journal_shots(struct store *s, const char *voice, int *cnt)
+{
+	int today = day_today();
+	struct period d = period_of(P_DAY, today);
+	struct entry *ev = NULL, *x;
+	struct entry *l[32];
+	int ne = store_events(s, today, l, 32);
+	for (int i = 0; i < ne; i++)
+		if (l[i]->f.value && !strcmp(l[i]->f.value, "dentist"))
+			ev = l[i];
+	long long base = 1800000000LL; /* a day's seconds are added to the begun times below */
+	struct tm tm = { .tm_year = 127, .tm_mon = 2, .tm_mday = 11, .tm_isdst = -1 };
+	base = (long long)mktime(&tm);
+	x = jr_add(s, today, NULL);
+	jr_write(x, "light on the kitchen wall again. made soup for the week and had the radio on low.", base + 7 * 3600 + 48 * 60);
+	x = jr_add(s, today, ev);
+	jr_write(x, "a quick visit. no new fillings, next check in September. bring the insurance card again.", base + 14 * 3600 + 55 * 60);
+	uint32_t note1 = x->id;
+	x = jr_add(s, today, NULL);
+	jr_write(x, "a long walk after dinner. the park smelled of rain. read two chapters and thought about the shelf. need longer screws, will look tomorrow.", base + 20 * 3600 + 10 * 60);
+	uint32_t last = x->id;
+	for (int i = 0; i < s->n; i++) /* the boards' day has no slot note on the page but its own board's */
+		if (s->e[i]->kind == E_NOTE && s->e[i]->slot[0] && s->e[i]->per.start == today)
+			store_delete(s, s->e[i]->id), i--;
+	struct view v;
+#define JV(name, ...) do { v = (struct view){ .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1, ##__VA_ARGS__ }; \
+	view_journal_open(&v, today); } while (0)
+	JV();
+	shot(s, voice, &v, "journal.page"), (*cnt)++;
+	s->jr_blank = true;
+	shot(s, voice, &v, "journal.blank"), (*cnt)++;
+	s->jr_blank = false;
+	v.jr_ctl = true;
+	shot(s, voice, &v, "journal.controls"), (*cnt)++;
+	v.jr_events = true;
+	shot(s, voice, &v, "journal.events"), (*cnt)++;
+	v.jr_events = false, v.jr_list = true;
+	shot(s, voice, &v, "journal.entries"), (*cnt)++;
+	JV();
+	v.jr_entry = last, v.jr_to = last, v.ov = OV_ENTRY; /* the entry in view, as a tap on it leaves the page */
+	shot(s, voice, &v, "journal.card"), (*cnt)++;
+	v.jr_ask = true;
+	shot(s, voice, &v, "journal.card.confirm"), (*cnt)++;
+	JV();
+	v.jr_events = true;
+	shot(s, voice, &v, "journal.margin"), (*cnt)++;
+	JV();
+	v.title = ev->id, v.ov = OV_CARD;
+	shot(s, voice, &v, "journal.event.card"), (*cnt)++;
+	JV();
+	v.jr_for = ev->id, v.jr_to_new = true;
+	shot(s, voice, &v, "journal.addnote"), (*cnt)++;
+	/* the day, week and month with their marks, the event's card and page with the notes */
+	struct view w = { .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1 };
+	shot(s, voice, &w, "journal.marks.day"), (*cnt)++;
+	w.per = period_of(P_WEEK, today);
+	shot(s, voice, &w, "journal.marks.week"), (*cnt)++;
+	w.per = period_of(P_MONTH, today);
+	shot(s, voice, &w, "journal.marks.month"), (*cnt)++;
+	w = (struct view){ .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1 };
+	w.title = ev->id, w.ov = OV_CARD;
+	shot(s, voice, &w, "journal.event.notes.card"), (*cnt)++;
+	w.ov = OV_PAGE;
+	shot(s, voice, &w, "journal.event.notes.page"), (*cnt)++;
+	w.ov = OV_DELETE, w.del_notes = 1, w.del_sc = -1;
+	shot(s, voice, &w, "journal.event.confirm"), (*cnt)++;
+	/* settings: the section, the place sheet, the card that moves; the accounts of the board: one that lists
+	 * journal entries, one that lists only events and to-dos, one that says nothing */
+	{
+		static struct pl_cal C[4] = {
+			{ "/me/device/", "On this device", "on this device", CK_EVENT | CK_TODO | CK_JOURNAL, false, true, false, "" },
+			{ "/me/cloud/", "cloud.example.org", "cloud.example.org", CK_EVENT | CK_TODO | CK_JOURNAL, false, false, false, "a" },
+			{ "/me/cal/", "calendar.example.net", "calendar.example.net", CK_EVENT | CK_TODO, false, false, false, "b" },
+			{ "/me/mail/", "mail.example.com", "mail.example.com", CK_EVENT | CK_TODO | CK_UNSAID, false, false, false, "c" },
+		};
+		for (int i = 0; i < 4; i++)
+			store_cal_set(s, &C[i]);
+	}
+	w = (struct view){ .per = d, .today = today, .W = 702, .H = 896, .hidden_kind = -1, .ov = OV_SETTINGS, .set_page = 1 };
+	shot(s, voice, &w, "journal.settings"), (*cnt)++;
+	w.set_sheet = 3, w.set_page = 0;
+	shot(s, voice, &w, "journal.settings.place"), (*cnt)++;
+	/* a slot note of the day (001 FR-022, FR-025a) above the entries, read-only */
+	x = store_add(s, E_NOTE, d);
+	snprintf(x->slot, sizeof x->slot, "morning");
+	field_set_value(&x->f, "slept well, a slow start", NULL, 0);
+	sample_ink(&x->f, "slept well, a slow start", 2, 20, 5);
+	sample_ink(&x->f, "coffee by the window", 2, 54, 6);
+	JV();
+	shot(s, voice, &v, "journal.slot"), (*cnt)++;
+	(void)note1;
 }
 
 int main(int argc, char **argv)
@@ -695,6 +817,13 @@ int main(int argc, char **argv)
 		shot(&o, VOICES[vi], &v, "sync.outside.lane");
 		n++;
 		store_free(&o);
+	}
+	for (int vi = 0; vi < 3; vi++) {
+		struct store j;
+		store_init(&j, NULL);
+		sample_fill(&j);
+		journal_shots(&j, VOICES[vi], &n);
+		store_free(&j);
 	}
 	for (int vi = 0; vi < 3; vi++) {
 		char p[128];

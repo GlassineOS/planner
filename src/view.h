@@ -104,6 +104,10 @@ enum act {
 	 * (id: the event) and a note listed on it (id: the note), the delete card's two choices about
 	 * the notes (arg 1: Delete event and its notes, 2: Delete event, keep notes) */
 	A_JR_MARK, A_EV_NOTE, A_JR_NOTE, A_DEL_NOTES,
+	/* the settings' Journal section (FR-050): a setting that goes round its choices (arg 0 the sync interval, 1 the
+	 * index interval, 2 the reply note's timeout), the place chosen (arg the calendar, -1 On this device) and the
+	 * card that confirms moving the entries (arg 1 Move, 0 Keep them where they are) */
+	A_JR_SET, A_JR_PLACE, A_JR_PLACE_GO,
 };
 struct vhit {
 	double x, y, w, h;
@@ -269,6 +273,7 @@ struct view {
 	uint32_t jr_for;              /* "Add note": the next entry written is a note of this event */
 	uint32_t jr_to;               /* the entry the page scrolls to when next laid out */
 	bool jr_to_new;               /* the page scrolls to its open row when next laid out */
+	int jr_move;                  /* the settings' place card: 0 none, 1 the journal would move to this device, 2 + i to calendar i */
 	int del_notes, del_sc;        /* the delete card asks about this many notes (FR-019); del_sc: the scope it waits for, -1 none */
 	struct jrow jr[V_JROWS];
 	int njr;

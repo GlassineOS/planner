@@ -648,13 +648,17 @@ static bool w_sync(struct pim *p)
 		g_variant_lookup(c, "read_only", "b", &ro);
 		g_variant_lookup(c, "on_this_device", "b", &local);
 		int kinds = 0;
+		bool said = false;
 		GVariantIter *ki;
 		const char *k;
 		if (g_variant_lookup(c, "kinds", "as", &ki)) {
+			said = true;
 			while (g_variant_iter_next(ki, "&s", &k))
 				kinds |= !strcmp(k, "event") ? CK_EVENT : !strcmp(k, "todo") ? CK_TODO : !strcmp(k, "journal") ? CK_JOURNAL : 0;
 			g_variant_iter_free(ki);
 		}
+		if (!said && !local && account && *account) /* a server that says nothing of its calendar's components */
+			kinds = CK_EVENT | CK_TODO | CK_UNSAID;
 		if (href && type && !strcmp(type, "calendar") && kinds) {
 			cm->cals = g_renew(struct pl_cal, cm->cals, cm->ncal + 1);
 			struct pl_cal *pc = &cm->cals[cm->ncal++];
@@ -1128,6 +1132,7 @@ static bool box_keep(struct pim *p, bool del, const char *href, const char *text
 	return box_write(p, &o);
 }
 
+bool pim_refused_uid(const struct pim *p, const char *uid);
 static bool refused(const struct pim *p, const char *uid)
 {
 	for (int i = 0; i < p->nrefused; i++)
@@ -1176,7 +1181,7 @@ static void place_new(struct pim *p, struct store *s)
 		if (!x->uid[0] || x->item[0] || refused(p, x->uid))
 			continue;
 		const struct pl_cal *c = x->cal[0] ? store_cal(s, x->cal) : NULL;
-		if (!c || c->ro || !(c->kinds & comp_kind(x->kind))) {
+		if (!c || c->ro || !CAL_TAKES(c, comp_kind(x->kind))) {
 			const char *d = store_cal_default(s, x->kind);
 			c = d && *d ? store_cal(s, d) : NULL;
 		}
@@ -1691,4 +1696,10 @@ void pim_close(struct pim *p)
 	if (p->s->push_ud == p)
 		p->s->push = NULL, p->s->push_ud = NULL;
 	g_free(p);
+}
+
+/* the store refused a new object of this UID (a journal object tried once, FR-024) */
+bool pim_refused_uid(const struct pim *p, const char *uid)
+{
+	return refused(p, uid);
 }

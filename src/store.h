@@ -124,7 +124,10 @@ struct keep;
  * whether it is read-only, and whether the person hid it in the planner. Without the store
  * the planner has none: its entries are its own file's */
 #define PL_HREF 256
-enum { CK_EVENT = 1, CK_TODO = 2, CK_JOURNAL = 4 };
+/* CK_UNSAID: the server doesn't say what its calendar holds (spec 003 FR-024): the planner may try it once
+ * with a journal object; the kinds then are only a guess (events and to-dos) */
+enum { CK_EVENT = 1, CK_TODO = 2, CK_JOURNAL = 4, CK_UNSAID = 8 };
+#define CAL_TAKES(c, ck) (((c)->kinds & (ck)) || ((ck) == CK_JOURNAL && ((c)->kinds & CK_UNSAID)))
 struct pl_cal {
 	char href[PL_HREF];
 	char name[64];
@@ -132,6 +135,7 @@ struct pl_cal {
 	uint8_t kinds;
 	bool ro, local, hidden;
 	char account[64]; /* its account's id ("": on this device) */
+	char jr_why[160]; /* the planner tried it with a journal object and it was refused: why, in plain words ("": not) */
 };
 
 struct entry {
@@ -313,6 +317,11 @@ struct store {
 	/* the journal calendar (spec 003 FR-024): the href the person chose ("": on this device, the
 	 * store's local calendar that takes journal entries, else the planner's own file) */
 	bool jr_blank;      /* the journal's paper: blank, else lined (spec 003 FR-004) */
+	int jr_sync;        /* how often the journal syncs: 0 daily (default), 1 hourly, 2 on request (FR-027) */
+	int jr_index;       /* how often the index is brought up to date: 0 daily (default), 1 on idle or charging, 2 hourly, 3 on request (FR-047); kept for the search part */
+	int jr_reply;       /* the reply note's timeout: 0 10 minutes (default), then 2, 5, 20 and 30 minutes (FR-043e); kept for the search part */
+	char jtry[PL_HREF]; /* the account calendar being tried once with a journal object (FR-024), "": none */
+	char jprev[PL_HREF]; /* the place before it, where the journal goes back if it refuses */
 	char jcal[PL_HREF];
 };
 

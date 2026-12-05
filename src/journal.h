@@ -21,6 +21,22 @@ void jr_cal_choose(struct store *s, const char *href);
 /* how many of the journal's entries and notes are not in calendar href, and moving them all
  * there (with their ink) with the choice. false: href takes no journal entries or is read-only */
 int jr_cal_pending(const struct store *s, const char *href);
+/* whether calendar c can be the journal's place: takes journal entries and isn't read-only */
+bool jr_cal_takes(const struct pl_cal *c);
+/* what a calendar of an account is for the journal's place (spec 003 FR-024, Scenario 8): offered
+ * (its server lists journal entries among its components), not offered (it lists only events and
+ * to-dos, is read-only, or refused a journal object when tried), or tried once (it says nothing) */
+enum { JR_OFFER_NO, JR_OFFER_YES, JR_OFFER_TRY };
+int jr_offer(const struct pl_cal *c);
+/* the person picked calendar href: offered ones take the journal at once (with their entries); one
+ * to be tried takes them tentatively, and what the server says decides: jr_try_result(accepted) keeps
+ * it, a refusal sends the journal back where it was and records the reason (why: the server's own words,
+ * or NULL for plain ones) on the calendar. false: not offered */
+bool jr_place_pick(struct store *s, const char *href);
+void jr_try_result(struct store *s, bool accepted, const char *why);
+/* the journal object the try is made with: the oldest journal entry in the calendar being tried (NULL: none
+ * written yet, the first one written is the try) */
+const struct entry *jr_try_object(const struct store *s);
 bool jr_cal_move(struct store *s, const char *href);
 
 /* ---- a date's page ---- */
@@ -50,5 +66,11 @@ int jr_follow(struct store *s, const struct entry *ev, bool journal);
  * its date headed by the event's last title, linked to no event; else they are deleted. Of a
  * repeating event's occurrence its own notes, of a series (all: every occurrence's) */
 int jr_release(struct store *s, const struct entry *ev, bool keep, bool all);
+/* the same for "This and following events": the notes of occurrence ev and of every later occurrence
+ * of its series, each given the choice the person made (keep: plain entries headed by the event's
+ * title; else deleted). Notes of earlier occurrences and notes of every occurrence are untouched.
+ * jr_following counts them without changing anything */
+int jr_release_following(struct store *s, const struct entry *ev, bool keep);
+int jr_following(struct store *s, const struct entry *ev);
 
 #endif

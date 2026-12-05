@@ -654,8 +654,8 @@ int main(void)
 		struct view t = v;
 		t.W = 936, t.H = 662, t.set_page = 0;
 		lay(&s, &t, &L);
-		CHECK_INT(t.set_pages, 1); /* turned: two columns, one page */
-		CHECK(!find_hit(&t, A_SET_PAGE, ANY, -1));
+		CHECK_INT(t.set_pages, 2); /* turned: two columns, two pages (the Journal section is on the second) */
+		CHECK(find_hit(&t, A_SET_PAGE, 1, -1));
 		/* where new entries go: per kind, only writable calendars that take it */
 		v.set_sheet = 2, v.set_page = 0;
 		lay(&s, &v, &L);
