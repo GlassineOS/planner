@@ -198,3 +198,70 @@ bool rw_fit(const struct field *f, double w, double h, struct rw_place *out, dou
 	*k = RW_LEAST, *cut = true;
 	return rw_place(f, 0, out);
 }
+
+bool rw_wrap(const struct field *f, double width, double pitch, struct rw_place *out)
+{
+	memset(out, 0, sizeof *out);
+	if (!f->ns || pitch <= 0)
+		return false;
+	for (int i = 0; i < f->nw; i++)
+		if (f->w[i].set && !f->w[i].nks)
+			return false;
+	struct rw_word *w = malloc(f->ns * sizeof *w);
+	int *wos = malloc(f->ns * sizeof *wos);
+	int nw = w && wos ? rw_words(f, w, f->ns, wos) : 0;
+	if (!nw) {
+		free(w), free(wos);
+		return false;
+	}
+	double bottom = 0, right = 0;
+	for (int i = 0; i < nw; i++)
+		bottom = fmax(bottom, w[i].y1), right = fmax(right, w[i].x1);
+	out->n = f->ns;
+	out->dx = calloc(f->ns, sizeof *out->dx);
+	out->dy = calloc(f->ns, sizeof *out->dy);
+	if (!out->dx || !out->dy) {
+		free(w), free(wos);
+		rw_free(out);
+		return false;
+	}
+	if (width <= 0 || right <= width) { /* as written */
+		out->lines = (int)ceil(bottom / pitch - 1e-6);
+		if (out->lines < 1)
+			out->lines = 1;
+		out->w = right, out->h = bottom;
+		free(w), free(wos);
+		return true;
+	}
+	double *ox = calloc(nw, sizeof *ox), *oy = calloc(nw, sizeof *oy), x = 0;
+	int row = 0, prev = -1, first = 0;
+	for (int i = 0; ox && oy && i < nw; i++) {
+		double ww = w[i].x1 - w[i].x0;
+		int src = (int)floor((w[i].y0 + w[i].y1) / 2 / pitch);
+		if (src < 0)
+			src = 0;
+		if (i == 0)
+			row = first = src;
+		else if (src - prev > 1) /* blank rows left in the writing stay */
+			row += src - prev, x = 0;
+		else if (x > 0 && x + RW_SPACE + ww > width)
+			row++, x = 0;
+		else if (x > 0)
+			x += RW_SPACE;
+		prev = src;
+		ox[i] = x - w[i].x0;
+		oy[i] = (row - src) * pitch;
+		x += ww;
+		out->w = fmax(out->w, x);
+	}
+	if (ox && oy)
+		for (int i = 0; i < f->ns; i++)
+			if (wos[i] >= 0)
+				out->dx[i] = (float)ox[wos[i]], out->dy[i] = (float)oy[wos[i]];
+	out->moved = true;
+	out->lines = row + 1;
+	out->h = (row + 1) * pitch;
+	(void)first;
+	free(ox), free(oy), free(w), free(wos);
+	return true;
+}

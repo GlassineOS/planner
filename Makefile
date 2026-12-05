@@ -83,7 +83,7 @@ $(BASE_OBJ): $(O)/%.o: src/%.c src/*.h | $(O)
 $(FLEX_OBJ): $(O)/%.o: src/%.c src/*.h $(UI_DEP) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -c -o $@ $<
 
-$(SCREEN_OBJ): $(O)/%.o: src/%.c src/*.h $(UI_DEP) | $(O)
+$(SCREEN_OBJ): $(O)/%.o: src/%.c src/*.h src/jview.inc $(UI_DEP) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -c -o $@ $<
 
 # GlassineOS/ui, staged
@@ -168,6 +168,9 @@ $(O)/test_regions: test/test_regions.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) t
 $(O)/test_view: test/test_view.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
+$(O)/test_jview: test/test_jview.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
+
 $(O)/test_editor: test/test_editor.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
@@ -180,7 +183,7 @@ $(O)/test_scale: test/test_scale.c $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) test/
 $(O)/render: test/render.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
+check: $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
 	./$(O)/test_store
 	./$(O)/test_journal
 	./$(O)/test_tz
@@ -195,6 +198,7 @@ check: $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_frame
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_regions
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_view
+	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_jview
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_editor
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_scale
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_outside

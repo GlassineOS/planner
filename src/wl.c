@@ -133,6 +133,7 @@ static struct {
 	/* the event the pen is in: its cluster's other brackets grey until BK_QUIET_MS after the
 	 * pen lifts or leaves; hover: the pen reports where it is before it touches */
 	long long quiet_ms;
+	long long jr_hide_ms; /* the journal's controls go at this time (spec 003 FR-003) */
 	bool hover;
 	/* the template editor (its drag by hand, a widget or its edge, is in ed.a) */
 	struct editor ed;
@@ -431,6 +432,8 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 	if (!rg || !n)
 		return;
 	P.pen_up_ms = now_ms();
+	if (P.v.journal && view_journal_pen(&P.v)) /* writing: the controls and the card go (FR-003, FR-039) */
+		relayout_later();
 	if (rg->f.k == F_NAME || rg->f.k == F_SLOT) { /* the editor's names: kept with the editor, never an entry */
 		struct pl_point *q = malloc(n * sizeof *q);
 		if (q) {
@@ -510,6 +513,21 @@ static void on_stroke(void *d, struct ghw_region *r, uint32_t k, const struct gh
 		if (id) {
 			P.strike_rg = rg;
 			delete_ask(id, true);
+			return;
+		}
+		P.nxs = 0;
+	}
+	if (P.v.journal && rg->entry && P.v.ov == OV_NONE && xs_page(p, n, rg->f.x, rg->f.y)) {
+		/* an entry struck through from before its first word to past its last: the card asks
+		 * Delete this entry? (the strike of spec 001 scenario 2; FR-039) */
+		uint32_t id = view_jr_strike(&P.v, P.xpt, P.nxs);
+		if (id && id == rg->entry) {
+			P.strike_rg = rg;
+			P.v.jr_entry = id, P.v.jr_ask = true, P.v.ov = OV_ENTRY;
+			settle_done(&P.st);
+			layout();
+			P.dirty = true;
+			content_tap(&P.said);
 			return;
 		}
 		P.nxs = 0;
@@ -1115,6 +1133,8 @@ static void caret_move(int d)
 static void choose_period(struct period p)
 {
 	P.v.whole = false; /* a period chosen: its own template again */
+	if (P.v.journal)
+		P.v.scroll = 0;
 	P.v.per = p;
 	P.v.ov = OV_NONE;
 	relayout_later();
@@ -1343,7 +1363,64 @@ static void tap_(double x, double y, bool finger)
 			choose_period(e->per);
 		}
 		break;
-	case A_VIEW: choose_period(period_of(h->arg, v->per.kind == (enum pkind)h->arg ? v->per.start : (v->today >= v->per.start && v->today <= period_end(v->per) ? v->today : v->per.start))); break;
+	case A_VIEW:
+		if (h->arg == 3) { /* the journal of the day in view (spec 003 FR-001) */
+			int day = v->per.kind == P_DAY ? v->per.start : v->today >= v->per.start && v->today <= period_end(v->per) ? v->today : v->per.start;
+			view_journal_open(v, day);
+			relayout_later();
+			break;
+		}
+		v->journal = false;
+		choose_period(period_of(h->arg, v->per.kind == (enum pkind)h->arg ? v->per.start : (v->today >= v->per.start && v->today <= period_end(v->per) ? v->today : v->per.start))); break;
+	case A_JR_CTL: v->jr_ctl = true; relayout_later(); break;
+	case A_JR_HIDE: v->jr_ctl = v->jr_list = false; relayout_later(); break;
+	case A_JR_PAPER:
+		P.s.jr_blank = h->arg == 1;
+		store_save_settings(&P.s);
+		relayout_later();
+		break;
+	case A_JR_NEW: { /* the empty paper after the last entry: the pen goes on from there (FR-005) */
+		v->jr_ctl = v->jr_list = false;
+		view_jr_scroll(v, v->jr_new_y - 120);
+		relayout_later();
+		break;
+	}
+	case A_JR_EVENTS: v->jr_events = !v->jr_events; relayout_later(); break;
+	case A_JR_LIST: v->jr_list = !v->jr_list; relayout_later(); break;
+	case A_JR_GO: /* a line of the day's entries: that entry, the controls away */
+		v->jr_list = v->jr_ctl = false;
+		v->scroll = view_jr_scroll_to(v, h->id);
+		relayout_later();
+		break;
+	case A_JR_DATE: v->ov = OV_MOVE, v->move = 0, v->back = OV_NONE, v->move_at = v->per.start; relayout_later(); break;
+	case A_JR_ENTRY: v->jr_entry = h->id, v->jr_ask = false, v->ov = OV_ENTRY; relayout_later(); break;
+	case A_JR_TYPE:
+		for (int i = 0; i < v->nf; i++)
+			if (v->f[i].k == F_ENTRY && v->f[i].entry == h->id) {
+				v->ov = OV_NONE;
+				tm_open(&v->f[i]);
+				break;
+			}
+		break;
+	case A_JR_DEL:
+		if (h->arg == 2) { /* the card's Delete entry: asks */
+			v->jr_ask = true;
+			relayout_later();
+			break;
+		}
+		if (h->arg == 1 && store_get(&P.s, h->id)) {
+			store_delete(&P.s, h->id);
+			save();
+		} else if (P.strike_rg) {
+			struct entry *k = store_get(&P.s, h->id);
+			for (struct region *r = P.regions; r; r = r->next)
+				if (r == P.strike_rg && k)
+					restore(r, k);
+		}
+		P.strike_rg = NULL;
+		v->ov = OV_NONE, v->jr_ask = false;
+		relayout_later();
+		break;
 	case A_PREV: choose_period(period_step(v->per, -1)); break;
 	case A_NEXT: choose_period(period_step(v->per, 1)); break;
 	case A_TODAY: choose_period(period_of(v->per.kind, v->today)); break;
@@ -1403,7 +1480,16 @@ static void tap_(double x, double y, bool finger)
 		}
 		break;
 	case A_MOVE_NAV:
-		if ((e = store_get(&P.s, v->move))) {
+		if (v->journal && !v->move) { /* the journal's date: any month */
+			int y, m, d;
+			day_to_ymd(v->move_at, &y, &m, &d);
+			if ((m += h->arg) < 1)
+				m = 12, y--;
+			else if (m > 12)
+				m = 1, y++;
+			v->move_at = day_from_ymd(y, m, 1);
+			relayout_later();
+		} else if ((e = store_get(&P.s, v->move))) {
 			int y, m, d;
 			day_to_ymd(v->move_at, &y, &m, &d);
 			if (e->per.kind == P_MONTH)
@@ -1518,6 +1604,11 @@ static void tap_(double x, double y, bool finger)
 		relayout_later();
 		break;
 	case A_MOVE_TO:
+		if (v->journal && !v->move) {
+			view_journal_open(v, h->arg);
+			relayout_later();
+			break;
+		}
 		if (store_move(&P.s, v->move, h->arg))
 			save();
 		if (v->back == OV_PAGE) { /* the event page's day */
@@ -1629,6 +1720,8 @@ static void tap_(double x, double y, bool finger)
  * on the bar waited PAUSE_MS, and the page was painted once in the old layout before. A
  * relayout the writing asked for before the tap still waits for the pause, unless the tap
  * asks for one too (it then lays out everything) */
+#define JR_CTL_MS 20000 /* the journal's controls hide themselves after this idle time */
+
 static bool pop_ov(enum overlay o)
 {
 	return o == OV_NONE || o == OV_INFO || o == OV_MENU;
@@ -1648,6 +1741,7 @@ static void tap(double x, double y, bool finger)
 	double px = v->pop_x, py = v->pop_y, pw = v->pop_w, ph = v->pop_h;
 	bool held = P.st.held;
 	bool drawn0 = P.dirty || P.part.w > 0;
+	P.jr_hide_ms = 0; /* a tap: the controls' timeout starts again */
 	tap_(x, y, finger);
 	if (settle_tap_end(&P.st) && P.configured && !P.refused) {
 		settle_done(&P.st);
@@ -2085,6 +2179,13 @@ static void tt_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t s)
 	P.pen_down = true;
 	down_x = P.tool_x, down_y = P.tool_y;
 	pen_focus(down_x, down_y);
+	if (P.v.journal && (P.v.jr_ctl || P.v.jr_list)) { /* the pen on the page: the controls go (FR-003) */
+		const struct vhit *jh = view_hit(&P.v, down_x, down_y);
+		if (!jh || jh->a == A_JR_HIDE) {
+			view_journal_pen(&P.v);
+			relayout_later();
+		}
+	}
 	/* outside every field: no region takes the stroke, so it comes only here; kept for a
 	 * strike-through, or a bracket drawn down the hour margin (FR-018) */
 	P.nxs = 0;
@@ -2646,6 +2747,16 @@ int main(int argc, char **argv)
 			P.v.focus = 0;
 			P.dirty = true;
 		}
+		if (P.v.journal && (P.v.jr_ctl || P.v.jr_list || P.v.ov == OV_ENTRY)) {
+			if (!P.jr_hide_ms)
+				P.jr_hide_ms = now_ms() + JR_CTL_MS;
+			else if (!P.pen_down && now_ms() >= P.jr_hide_ms) { /* idle: the controls and the card go */
+				P.jr_hide_ms = 0;
+				if (view_journal_pen(&P.v))
+					relayout_later();
+			}
+		} else
+			P.jr_hide_ms = 0;
 		bool pim_now = P.pim && !P.pen_down && !P.v.wr; /* never while the pen writes */
 		if (pim_now)
 			pim_take();
@@ -2673,6 +2784,11 @@ int main(int argc, char **argv)
 		long long hl = hold_left(&P.hold, now_ms());
 		if (hl >= 0)
 			timeout = timeout < 0 || hl + 1 < timeout ? (int)hl + 1 : timeout;
+		if (P.jr_hide_ms) {
+			long long left = P.jr_hide_ms - now_ms();
+			int t2 = left > 0 ? (int)left + 5 : 5;
+			timeout = timeout < 0 || t2 < timeout ? t2 : timeout;
+		}
 		if (P.quiet_ms) {
 			long long left = P.quiet_ms - now_ms();
 			int t2 = left > 0 ? (int)left + 5 : 5;

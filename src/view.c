@@ -12,6 +12,7 @@
 #include "trace.h"
 #include "view.h"
 #include "rewrap.h"
+#include "journal.h"
 #include "rrule.h"
 
 int pl_trace;
@@ -47,6 +48,7 @@ struct ctx {
 	struct vev *evb;
 	int *nevb;
 	bool *evs_out;
+	bool fixed; /* the targets laid now are the screen's, not the page's (they do not scroll) */
 };
 
 /* ---- small helpers ---- */
@@ -114,7 +116,7 @@ static void hit(struct ctx *c, double x, double y, double w, double h, enum act 
 	struct view *v = c->v;
 	if (c->paint || v->nh >= V_HITS)
 		return;
-	v->hit[v->nh++] = (struct vhit){ x, y, w, h, a, arg, id, false };
+	v->hit[v->nh++] = (struct vhit){ x, y, w, h, a, arg, id, c->fixed };
 }
 
 /* a target on the bar above the keyboard: screen coordinates */
@@ -854,11 +856,11 @@ static void bar(struct ctx *c)
 	icon(c, IC_CHEV_L, x + 20, cy, 20, fg);
 	hit(c, x, cy - 20, 40, 40, A_PREV, 0, 0);
 	/* Month, Week, Day */
-	static const char *seg[] = { "Month", "Week", "Day" };
-	static const int segk[] = { P_MONTH, P_WEEK, P_DAY };
-	double sw[3], st = 0;
-	for (int i = 0; i < 3; i++) {
-		sw[i] = fmax(58, tw(c, &lf, seg[i]) + 20);
+	static const char *seg[] = { "Month", "Week", "Day", "Journal" };
+	static const int segk[] = { P_MONTH, P_WEEK, P_DAY, 3 }; /* 3: the journal (spec 003 FR-001) */
+	double sw[4], st = 0;
+	for (int i = 0; i < 4; i++) {
+		sw[i] = v->W < 640 ? fmax(40, tw(c, &lf, seg[i]) + 12) : fmax(58, tw(c, &lf, seg[i]) + 20); /* four now */
 		st += sw[i];
 	}
 	x -= 12 + st;
@@ -868,8 +870,8 @@ static void bar(struct ctx *c)
 		lk_rect(c->cr, sx, cy - 20, st, 40, L->ui_r);
 		cairo_clip(c->cr);
 	}
-	for (int i = 0; i < 3; i++) {
-		bool on = (int)v->per.kind == segk[i];
+	for (int i = 0; i < 4; i++) {
+		bool on = i == 3 ? v->journal : !v->journal && (int)v->per.kind == segk[i];
 		if (c->paint && on) {
 			cairo_rectangle(c->cr, x, cy - 20, sw[i], 40);
 			lk_fill(c->cr, fg);
@@ -3300,21 +3302,22 @@ static void sheet_move(struct ctx *c)
 		lk_fill(c->cr, L->paper);
 		lk_rule(c->cr, 0, y, W, 1.5, L->ink, 0);
 	}
+	bool jd = !e && v->journal; /* the journal's date: any day */
 	enum pkind k = e ? e->per.kind : P_DAY;
 	const char *kn = k == P_DAY ? "day" : k == P_WEEK ? "week" : "month";
 	char t[64];
-	snprintf(t, sizeof t, "Move to another %s", kn);
+	snprintf(t, sizeof t, jd ? "Go to another day" : "Move to another %s", kn);
 	UiFont h2 = fpx(L->h1, 21), bf = btn_font(L);
 	tc(c, &h2, t, 16, y + 14 + 20, 0, W - 140, L->ink);
 	double bw = tw(c, &bf, "Close") + 28;
 	box(c, W - 16 - bw, y + 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
 	tc(c, &bf, "Close", W - 16 - bw / 2, y + 34, 1, 0, L->ink);
 	hit(c, W - 16 - bw, y + 14, bw, 40, A_CLOSE, 0, 0);
-	if (!e) {
+	if (!e && !jd) {
 		hit(c, 0, y, W, sh, A_NONE, 0, 0);
 		return;
 	}
-	if (e->kind != E_MARK)
+	if (e && e->kind != E_MARK)
 		ink_fit(c, &e->f, 16, y + 62, W - 32, 34);
 	/* the month (the year, for a month's entry) and its arrows */
 	int yr, m, d;
@@ -3334,7 +3337,7 @@ static void sheet_move(struct ctx *c)
 	tc(c, &(UiFont){ L->mono, 600, 0, 14, 0, 0, UI_CASE_NONE }, head_, W / 2, hy + 20, 1, 0, L->ink);
 	double gy = hy + 56, gx = 16, gw = W - 32;
 	UiFont cf = fam(L->mono, 500, 0, 13);
-	int cur = e->per.start;
+	int cur = e ? e->per.start : v->per.start;
 	if (k == P_MONTH) { /* twelve months, three to a row */
 		for (int i = 0; i < 12; i++) {
 			double cw = gw / 3, cx = gx + (i % 3) * cw, cy = gy + (i / 3) * 44;
@@ -3928,6 +3931,7 @@ static void picker(struct ctx *c)
 /* ---- the whole screen ---- */
 
 static void ed_run(struct ctx *c);
+static void journal_run(struct ctx *c);
 
 static void run_(struct ctx *c);
 static void event_card(struct ctx *c);
@@ -3973,6 +3977,10 @@ static void run_(struct ctx *c_)
 	}
 	if (v->ed && v->ed->t) {
 		ed_run(&c);
+		return;
+	}
+	if (v->journal && (v->ov == OV_NONE || v->ov == OV_ENTRY || v->ov == OV_MOVE)) {
+		journal_run(&c);
 		return;
 	}
 	if (v->ov == OV_PICKER) {
@@ -5644,4 +5652,87 @@ static void ed_run(struct ctx *c)
 		ed_slot_sheet(c);
 	else if (e->ov == EO_USED || e->ov == EO_DISCARD || e->ov == EO_RESTORE)
 		ed_dialog(c);
+}
+
+/* ---- the journal screen (spec 003) ---- */
+#include "jview.inc"
+
+void view_journal_open(struct view *v, int day)
+{
+	v->journal = true;
+	v->per = (struct period){ P_DAY, day };
+	v->whole = false;
+	v->ov = OV_NONE;
+	v->jr_ctl = v->jr_list = v->jr_ask = false;
+	v->scroll = 0;
+}
+
+bool view_journal_pen(struct view *v)
+{
+	bool was = v->jr_ctl || v->jr_list || v->ov == OV_ENTRY;
+	v->jr_ctl = v->jr_list = v->jr_ask = false;
+	if (v->ov == OV_ENTRY)
+		v->ov = OV_NONE;
+	return was;
+}
+
+uint32_t view_jr_strike(const struct view *v, const struct pl_point *p, int n)
+{
+	if (!v->journal || n < 2 || v->ov != OV_NONE)
+		return 0;
+	double x0 = p[0].x, x1 = p[0].x, y0 = p[0].y, y1 = p[0].y, my = 0;
+	for (int i = 0; i < n; i++) {
+		x0 = fmin(x0, p[i].x), x1 = fmax(x1, p[i].x), y0 = fmin(y0, p[i].y), y1 = fmax(y1, p[i].y);
+		my += p[i].y;
+	}
+	my /= n;
+	if (x1 - x0 < 24 || y1 - y0 > fmax(16, 0.35 * (x1 - x0)))
+		return 0;
+	for (int i = 0; i < v->njr; i++) {
+		const struct jrow *r = &v->jr[i];
+		if (r->ink[2] <= 0)
+			continue;
+		double l = r->ink[0], rr = l + r->ink[2], t = r->ink[1], b = t + r->ink[3];
+		if (p[0].x >= l + 4 || p[0].x < l - 60 || p[0].y < t - 8 || p[0].y > b + 8)
+			continue;
+		if (x1 <= rr + 2 || my < t - 4 || my > b + 4)
+			continue;
+		return r->id;
+	}
+	return 0;
+}
+
+int view_jr_words(struct store *s, uint32_t id)
+{
+	struct entry *e = store_get(s, id);
+	if (!e)
+		return 0;
+	const char *t = e->f.value;
+	int n = 0;
+	bool in = false;
+	for (; t && *t; t++) {
+		bool sp = *t == ' ' || *t == '\n' || *t == '\t';
+		if (!sp && !in)
+			n++;
+		in = !sp;
+	}
+	return n;
+}
+
+bool view_jr_scroll(struct view *v, double to)
+{
+	double mx = fmax(0, v->jr_h - v->H);
+	to = fmax(0, fmin(to, mx));
+	if (to == v->scroll)
+		return false;
+	v->scroll = to;
+	return true;
+}
+
+double view_jr_scroll_to(const struct view *v, uint32_t id)
+{
+	for (int i = 0; i < v->njr; i++)
+		if (v->jr[i].id == id)
+			return fmax(0, v->jr[i].y0 - JR_TOP);
+	return v->scroll;
 }
