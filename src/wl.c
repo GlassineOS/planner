@@ -30,11 +30,13 @@
 #include "content.h"
 #include "place.h"
 #include "settle.h"
+#include "winsize.h"
 #include "trace.h"
 #include "regions.h"
 #include "glassine-ink-v1-client-protocol.h"
 #include "tablet-v2-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "view.h"
@@ -57,6 +59,14 @@ struct buffer {
 	struct frect need; /* where it differs from the frame (changed since it was last on screen) */
 };
 
+/* an output: its mode and turn, and the logical size xdg-output gives it (0: not said) */
+struct outp {
+	struct wl_output *o;
+	struct zxdg_output_v1 *xo;
+	struct outp *next;
+	int mode_w, mode_h, transform, lw, lh;
+};
+
 static struct {
 	struct pim *pim; /* the person's store (pim.h); NULL: the planner's own file */
 	struct wl_display *dpy;
@@ -72,6 +82,10 @@ static struct {
 	struct xdg_toplevel *top;
 	struct ghw_pen *pen;
 	int out_scale;
+	/* the outputs, for the size of a first frame the configure leaves open */
+	struct zxdg_output_manager_v1 *xom;
+	struct outp *outs;
+	bool sized; /* a configure said the size */
 	/* the surface's preferred scale in 120ths (0: none said): device pixels per design pixel
 	 * (shell spec 012), a buffer of that many pixels shown at the logical size */
 	struct wp_fractional_scale_manager_v1 *fsman;
@@ -2827,8 +2841,16 @@ static const struct wl_seat_listener seat_listener = { seat_caps, seat_name };
 /* ---- output, shell ---- */
 
 static void o_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sp,
-		       const char *mk, const char *md, int32_t t) {}
-static void o_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r) {}
+		       const char *mk, const char *md, int32_t t)
+{
+	((struct outp *)d)->transform = t;
+}
+static void o_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r)
+{
+	struct outp *u = d;
+	if (f & WL_OUTPUT_MODE_CURRENT)
+		u->mode_w = w, u->mode_h = h;
+}
 static void o_done(void *d, struct wl_output *o) {}
 static void load_metrics(void);
 static void o_scale(void *d, struct wl_output *o, int32_t f)
@@ -2841,6 +2863,36 @@ static void o_scale(void *d, struct wl_output *o, int32_t f)
 	P.dirty = true;
 }
 static const struct wl_output_listener output_listener = { o_geometry, o_mode, o_done, o_scale };
+
+static void xo_pos(void *d, struct zxdg_output_v1 *x, int32_t px, int32_t py) {}
+static void xo_size(void *d, struct zxdg_output_v1 *x, int32_t w, int32_t h)
+{
+	struct outp *u = d;
+	u->lw = w, u->lh = h;
+}
+static void xo_done(void *d, struct zxdg_output_v1 *x) {}
+static void xo_name(void *d, struct zxdg_output_v1 *x, const char *n) {}
+static void xo_desc(void *d, struct zxdg_output_v1 *x, const char *n) {}
+static const struct zxdg_output_v1_listener xo_listener = { xo_pos, xo_size, xo_done, xo_name, xo_desc };
+
+/* the logical size of every output that has none yet (the manager may come after the outputs) */
+static void xdg_outputs(void)
+{
+	for (struct outp *u = P.outs; P.xom && u; u = u->next)
+		if (!u->xo) {
+			u->xo = zxdg_output_manager_v1_get_xdg_output(P.xom, u->o);
+			zxdg_output_v1_add_listener(u->xo, &xo_listener, u);
+		}
+}
+
+/* the size the window has when no configure has said: the first output's logical size */
+static void first_size(void)
+{
+	int ow = 0, oh = 0;
+	for (struct outp *u = P.outs; u && !ow; u = u->next)
+		win_output_logical(u->lw, u->lh, u->mode_w, u->mode_h, u->transform, scale_now(), &ow, &oh);
+	win_size(0, 0, ow, oh, &P.W, &P.H);
+}
 
 static void fs_scale(void *d, struct wp_fractional_scale_v1 *f, uint32_t scale)
 {
@@ -2862,6 +2914,8 @@ static void xs_configure(void *d, struct xdg_surface *xs, uint32_t serial)
 {
 	xdg_surface_ack_configure(xs, serial);
 	P.configured = true;
+	if (!P.sized) /* the compositor left the size to the window: the output's */
+		first_size();
 	relayout_later();
 }
 static const struct xdg_surface_listener xs_listener = { xs_configure };
@@ -2890,6 +2944,8 @@ static void top_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h,
 		P.v.scroll = 0;
 		P.tm_left_ms = 0;
 	}
+	if (w > 0 && h > 0)
+		P.sized = true;
 	if (w > 0 && h > 0 && (w != P.W || h != P.H)) {
 		P.W = w, P.H = h;
 		P.dirty = true;
@@ -2917,7 +2973,15 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
 		wl_seat_add_listener(P.seat, &seat_listener, NULL);
 	} else if (!strcmp(iface, wl_output_interface.name)) {
 		struct wl_output *o = wl_registry_bind(r, name, &wl_output_interface, ver < 2 ? ver : 2);
-		wl_output_add_listener(o, &output_listener, NULL);
+		struct outp *u = calloc(1, sizeof *u);
+		u->o = o;
+		u->next = P.outs;
+		P.outs = u;
+		wl_output_add_listener(o, &output_listener, u);
+		xdg_outputs();
+	} else if (!strcmp(iface, zxdg_output_manager_v1_interface.name)) {
+		P.xom = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, ver < 3 ? ver : 3);
+		xdg_outputs();
 	} else if (!strcmp(iface, zwp_tablet_manager_v2_interface.name))
 		P.tabman = wl_registry_bind(r, name, &zwp_tablet_manager_v2_interface, 1);
 	else if (!strcmp(iface, glassine_ink_manager_v1_interface.name) && ver >= 2) {
@@ -3172,7 +3236,7 @@ int main(int argc, char **argv)
 	xdg_toplevel_add_listener(P.top, &top_listener, NULL);
 	xdg_toplevel_set_app_id(P.top, "glassine-planner");
 	xdg_toplevel_set_title(P.top, "Planner");
-	P.W = 702, P.H = 884;
+	P.W = WIN_FALLBACK_W, P.H = WIN_FALLBACK_H; /* until the first configure: its size, else the output's */
 	P.tool_p = 0.5;
 	wl_surface_commit(P.surf);
 	watch_voice();
