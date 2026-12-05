@@ -118,9 +118,22 @@ int main(void)
 	struct entry *ev = store_add(&s, E_EVENT, (struct period){ P_DAY, day });
 	ev->start = 9 * 60, ev->end = 10 * 60;
 	field_set_value(&ev->f, "Standup", NULL, 0);
+	/* the margin is reserved only while the events are shown (FR-012): hidden, an entry's lines have
+	 * the full width; shown, they are narrower by the margin, and the margin holds the events */
+	view_layout(&v, &s, &L, cr);
+	double wide = 0, edge = 0;
+	for (int i = 0; i < v.nf; i++)
+		if (v.f[i].k == F_ENTRY) {
+			wide = v.f[i].w;
+			edge = v.f[i].x + v.f[i].w;
+		}
+	CHECK(wide > 0 && edge >= 702 - 6 - 8 && !find(&v, A_JR_EV, -1));
 	v.jr_events = true;
 	view_layout(&v, &s, &L, cr);
 	CHECK(find(&v, A_JR_EV, -1));
+	for (int i = 0; i < v.nf; i++)
+		if (v.f[i].k == F_ENTRY)
+			CHECK(wide - v.f[i].w == 168 && v.f[i].x + v.f[i].w <= find(&v, A_JR_EV, -1)->x);
 	view_paint(&v, &s, &L, cr);
 	v.jr_events = false;
 	/* a strike through an entry, from before its first word to past its last, is found */
@@ -219,6 +232,46 @@ int main(void)
 	view_layout(&vd, &s2, &L, cr);
 	CHECK(find(&vd, A_JR_NOTE, -1) && find(&vd, A_EV_NOTE, -1));
 	CHECK(find(&vd, A_JR_NOTE, -1)->y + 48 <= find(&vd, A_EV_NOTE, -1)->y + 8);
+	/* the notes are listed in the order begun, whatever order they were added in: a note begun
+	 * later but added first still stands below the earlier one */
+	{
+		struct entry *pre[8];
+		long long top = 0;
+		for (int i = 0, k = jr_notes(&s2, evn, pre, 8); i < k; i++)
+			top = pre[i]->age > top ? pre[i]->age : top;
+		struct entry *late = jr_add(&s2, day, evn);
+		field_set_value(&late->f, "late", NULL, 0);
+		late->age = top + 2000;
+		struct entry *early = jr_add(&s2, day, evn);
+		field_set_value(&early->f, "early", NULL, 0);
+		early->age = top + 1000;
+		struct entry *nl[8];
+		int nn = jr_notes(&s2, evn, nl, 8);
+		CHECK(nn >= 3);
+		for (int i = 1; i < nn; i++)
+			CHECK(nl[i - 1]->age <= nl[i]->age);
+		CHECK(nl[nn - 1] == late && nl[nn - 2] == early);
+		view_layout(&vd, &s2, &L, cr);
+		double py = -1;
+		int cnt = 0;
+		for (int i = 0; i < vd.nh; i++)
+			if (vd.hit[i].a == A_JR_NOTE) {
+				CHECK(vd.hit[i].y > py);
+				py = vd.hit[i].y, cnt++;
+			}
+		CHECK_INT(cnt, nn);
+		store_delete(&s2, late->id);
+		store_delete(&s2, early->id);
+	}
+	/* one Notes row: the event's notes stand below the typed notes' field, in the same row, and
+	 * Add note below them; nothing else is between (no row of its own) */
+	for (int i = 0; i < vd.nf; i++)
+		if (vd.f[i].k == F_ENTRY && vd.f[i].sub == EF_NOTES) {
+			double nb = vd.f[i].y + vd.f[i].h, jn = find(&vd, A_JR_NOTE, -1)->y;
+			CHECK(jn >= nb && jn - nb < 24);
+			CHECK(find(&vd, A_JR_NOTE, -1)->x == vd.f[i].x);
+		} else if (vd.f[i].k == F_ENTRY && vd.f[i].sub == EF_WITH)
+			CHECK(vd.f[i].y >= find(&vd, A_EV_NOTE, -1)->y + 48);
 	view_paint(&vd, &s2, &L, cr);
 	vd.ov = OV_NONE;
 	view_layout(&vj, &s2, &L, cr);
