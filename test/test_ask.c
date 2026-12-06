@@ -413,7 +413,7 @@ int main(void)
 		const struct vhit *r0 = find(&v, A_ASK_RES, -1);
 		CHECK(r0 && r0->id == res[0]->id);
 		CHECK(view_hit(&v, v.note.x + 20, v.note.y + 60) != NULL && view_hit(&v, v.note.x + 20, v.note.y + 60)->a != A_ASK_OUT);
-		const struct vhit *out = view_hit(&v, 20, 20);
+		const struct vhit *out = view_hit(&v, 20, V_BAR + 20); /* under the header bar, which keeps answering */
 		CHECK(out && out->a == A_ASK_OUT); /* a tap anywhere else only takes it away */
 		/* More: the next 8 */
 		view_ask_more(&v);

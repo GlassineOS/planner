@@ -40,8 +40,14 @@ Terms used below:
 - **Event note**: a handwritten note that belongs to one event. An event has any number of
   them.
 - **Paper**: the page's ruling: lined or blank.
-- **Controls**: the journal view's navigation and settings, hidden while the person writes
-  (FR-003).
+- **Header bar**: the planner's one bar at the top (001 FR-003), on every journal page and
+  never hidden: the date, Month | Week | Day | Journal, previous, today, next, the page marks
+  (FR-009a) and the (i).
+- **Tools**: the journal view's paper, New entry, Show the day's events and the day's
+  entries, at the foot of the page, hidden while the person writes (FR-003).
+- **Page**: what the screen shows of a long journal page below the header bar; a date whose
+  paper outgrows the screen is several pages, flipped through (FR-009a).
+- **Row card**: the small card a finger tap on empty paper opens (FR-039b).
 - **Entry card**: the small card a finger tap on an entry opens beside it, with what can be
   done to that entry (FR-039).
 - **Reply note**: the transient note in which the paper answers an entry (FR-041).
@@ -62,14 +68,15 @@ person comes back in the evening and writes again below, **Then** it is the same
 below it; **When** the person starts a new entry (FR-008), **Then**
 the day has two entries, in the order they were begun.
 
-### Scenario 2 – Controls out of the way (Priority: P1)
+### Scenario 2 – The header bar stays, the tools get out of the way (Priority: P1)
 
-**Given** the journal page with ink on it, **When** the person taps a finger on the edge of
-the page reserved for it, **Then** the controls appear (previous and next day, today, the
-date, the paper, Day/Week/Month, the day's entries, the (i)); **When** nothing is touched
-for a short time, or the pen touches the page, or the person taps outside the controls,
+**Given** the journal page with ink on it, **Then** the header bar is there with the date and
+Month | Week | Day | Journal, previous, today and next, and the paper holds nothing else.
+**When** the person taps a finger on the foot edge of the page reserved for it, **Then** the
+tools appear (the paper, New entry, the day's events, the day's entries); **When** nothing is
+touched for a short time, or the pen touches the page, or the person taps outside the tools,
 **Then** they are gone again, in one refresh of only the area they covered, and the ink and
-its place have not moved.
+its place have not moved. The header bar is never among what goes.
 
 ### Scenario 3 – Several entries and several days (Priority: P1)
 
@@ -77,6 +84,24 @@ its place have not moved.
 entries are shown one after the other in the order they were begun, separated by a quiet
 rule and each entry's time of day; **When** the person turns to the previous day, **Then**
 its page shows its entries the same way, or an empty entry when it has none.
+
+### Scenario 3a – A long day is several pages (Priority: P1)
+
+**Given** a day whose entries fill the screen, **When** the person writes on the last row of
+the page and pauses, **Then** the paper has gained a row below, the page flips to the page
+that holds it in one refresh, and the header bar's page marks read "2/2". **When** the person
+swipes down on the page or taps the left page mark, **Then** the page before shows, with
+everything on it where it was; swiping up or the right page mark shows the next. Nothing
+written is ever out of reach.
+
+### Scenario 3b – A tap never types (Priority: P1)
+
+**Given** the journal page, **When** the person taps a finger on empty paper, **Then** a
+small card opens at the row with "Type" and nothing has changed on the page and no keyboard
+is up; **When** the person taps "Type", **Then** text mode opens for that row. **When** the
+person taps elsewhere or puts the pen on the page, **Then** the card is gone and the pen
+writes as ever. A tap on an entry opens its card as before (FR-039). Text is typed only
+after tap, card, "Type".
 
 ### Scenario 4 – A day with entries is marked in the calendar (Priority: P1)
 
@@ -99,7 +124,7 @@ day, **Then** its notes go with it.
 **Given** a day with two journal entries and an event with a note, **When** the person opens
 that day's journal page, **Then** the event's note is among the entries, in the order begun,
 marked by a small heading with the event's title; **When** the person chooses "Show the
-day's events" from the controls, **Then** the day's events appear faintly in the margin,
+day's events" from the tools, **Then** the day's events appear faintly in the margin,
 beside the entries, in time order, and a tap on one opens its card; **When** the person
 writes again, **Then** they are gone.
 
@@ -153,19 +178,23 @@ nothing is kept; it is changed only in the day view.
 
 - **FR-001**: The planner has a journal view beside day, week and month. The header bar's
   navigation (001 FR-003) names it alongside the others; from any period the person can open
-  the journal page of a date it contains or lies in.
+  the journal page of a date it contains or lies in. The header bar is shown on every
+  journal page, always: it is no tool and nothing hides or shows it.
 - **FR-002**: A journal page shows one date. Its content is paper, the entries of that
   date and the day's slot notes set apart (FR-025a): nothing else. The person's template choices (001 FR-030) don't apply to it: there are
   no widgets and no templates for the journal.
-- **FR-003**: **Controls.** The journal view's controls are hidden while the page is shown
-  and while the person writes. The controls lie over the page and take no room from it: showing them moves nothing. A tap with a finger on the area reserved for it shows
-  them; they hide again by themselves after a short time without touch, when the pen is put
-  down on the page, or on a tap outside them. Showing or hiding them redraws only the area
-  they cover and never moves ink (001 FR-046, FR-047). The controls are: previous day, next
-  day, today, the date (which opens the date picker of 001 FR-018), the paper (FR-004), New
-  entry (FR-008), Show the day's events (FR-012), the day's entries (FR-009), and the view
-  navigation of the header bar. Asking is not among them: it belongs to an entry (FR-039).
-- **FR-004**: **Paper.** The person chooses lined or blank paper in the controls; the choice
+- **FR-003**: **Header bar and tools.** The journal page's header bar (001 FR-003) is always
+  shown, while the person writes too; the page lies below it and nothing is drawn under it.
+  It holds the date (which opens the date picker of 001 FR-018), Month | Week | Day |
+  Journal, previous day, today, next day, the page marks (FR-009a) and the (i). The journal's
+  tools are hidden while the page is shown and while the person writes: the paper (FR-004),
+  New entry (FR-008), Show the day's events (FR-012) and the day's entries (FR-009). They lie
+  over the foot of the page and take no room from it: showing them moves nothing. A tap with a
+  finger on the area reserved for it at the foot shows them; they hide again by themselves
+  after a short time without touch, when the pen is put down on the page, or on a tap outside
+  them. Showing or hiding them redraws only the area they cover and never moves ink (001
+  FR-046, FR-047). Asking is not among them: it belongs to an entry (FR-039).
+- **FR-004**: **Paper.** The person chooses lined or blank paper in the tools; the choice
   is kept with the planner's settings and applies to every page. Ruling is part of the page,
   never of the ink, and doesn't print into a reading.
 - **FR-005**: The journal page has no animation, no counters and no prompts; a new page of a
@@ -178,8 +207,11 @@ nothing is kept; it is changed only in the day view.
   behaviour, ink always the person's own (001 FR-005–FR-011), the same text mode and the
   same editing of readings (001 FR-012–FR-016), the same opt-ins Neaten and Set in Autograph
   (001 FR-011), and the same erasing. One thing differs, as it does for an event's title in a
-  period view: a finger tap on an entry opens its card (FR-039), and text mode is "Type" on
-  that card. The journal adds no other writing behaviour of its own.
+  period view: a finger tap never opens text mode directly. A tap on an entry opens its card
+  (FR-039) and a tap on empty paper opens the row card (FR-039b); text mode is "Type" on
+  the card, the only way into machine text in the journal (the cog's text mode for the whole
+  view excepted, 001 FR-013). The pen writes and opens nothing. The journal adds no other
+  writing behaviour of its own.
 - **FR-007**: Nothing moves while the person writes (001 FR-046). An entry grows only after
   the pause, in one refresh of the area it gains. Ink is anchored to its field and is never
   scaled (001 FR-047). When the width of the page changes (orientation, or the margin for the day's events
@@ -188,21 +220,35 @@ nothing is kept; it is changed only in the day view.
 - **FR-008**: **Many entries per date.** A journal page shows the entries of its date in the
   order they were begun. Writing continues the entry whose field the pen goes down in. A new
   entry starts with the pen: a pen-down on the empty paper after the last entry, outside any
-  existing entry, begins a new one; the controls' New entry does the same. Two entries are
+  existing entry, begins a new one; the tools' New entry does the same. Two entries are
   never joined by writing, and an entry the person has left empty is not kept. The person
   deletes an entry by striking it through (the strike-through of 001 scenario 2)
   and confirming on a card, as for an event; the card says how many words it holds.
-- **FR-009**: **The day's entries.** The controls list the date's entries (and event notes,
-  FR-020), each as a line of its ink and the time it was begun; a tap goes to it. A date with
-  more entries than the screen holds shows them one after the other and scrolls through them
-  with a finger; scrolling is no writing and the ink never moves within its entry.
+- **FR-009**: **The day's entries.** The tools list the date's entries (and event notes,
+  FR-020), each as a line of its ink and the time it was begun; a tap goes to it, on the
+  page that holds it (FR-009a).
+- **FR-009a**: **Pages.** The paper grows by rows as the person writes (FR-007) and what
+  grows past the screen is never out of reach: a journal page whose slot notes, entries and
+  open paper are taller than the screen below the header bar is shown as pages, one screen
+  each, the way Home shows one screen of widgets at a time (Home FR-001). A page ends before
+  the line, slot note or entry beginning that would not fit whole, so no line of ink or
+  ruling is cut by the fold; an entry taller than a screen continues on the next page at a
+  line. The header bar's page marks, "‹ 2/3 ›", show the page and the number of pages, and
+  turn to the page before and after; they are there only when there are two or more pages.
+  A swipe of a finger down or up on the page turns it the same way; a swipe is no writing and
+  moves no ink. A page turn is one refresh of the page, shows the page as it was laid out
+  and keeps what the tools or a card showed closed. When the person writes and pauses and
+  the paper has gained a row that lies on a later page, that page is shown. Opening a date
+  shows the first page (the one with its open paper for a date reached by "New entry"); a
+  tap in the day's entries, or the reply note's result, shows the page of its entry. No page
+  turn moves, rewraps or scales any ink.
 - **FR-010**: An entry is kept as soon as it is written (001 FR-024). Opening the journal
   page of a date, turning to another and closing the planner lose nothing.
 - **FR-011**: **Time of an entry.** Each entry carries the time of day it was begun. It is
   shown quietly at the edge of the entry, outside its writing area, and set by the planner,
   not written.
 - **FR-012**: **The day's events in the margin.** On request ("Show the day's events" in the
-  controls) the journal page shows that date's events faintly in its margin, one line each
+  tools) the journal page shows that date's events faintly in its margin, one line each
   in time order, their titles as the person's ink in the lighter shade the planner uses for
   what is not being written (001 FR-060), The margin is reserved only while they are shown: the page is then narrower by it and
   the entries' ink is rewrapped by its words (FR-007); while they are hidden the writing
@@ -332,6 +378,13 @@ nothing is kept; it is changed only in the day view.
   reading (only a drawing, or nothing the recognizer could read) has no "Ask". A tap outside
   the card, the pen put down, or turning the page closes it, in one refresh of its area;
   the ink has not moved. A tap on a note's heading still opens the event's card (FR-018).
+- **FR-039b**: **Row card.** A finger tap on empty paper (the open paper after the last entry,
+  or an empty date's first line) opens the row card beside the tapped row: under it, or above
+  it where there is no room. It names what a tap on paper can do and holds "Type", which opens
+  text mode for the row (001 FR-012): an entry written in text mode is kept as any other
+  (FR-008). The card holds no "Ask" and no "Delete entry": there is nothing to ask or delete.
+  A tap outside the card, the pen put down, a page turn or leaving the page closes it, in one
+  refresh of its area; the paper under it has not changed and no keyboard has been shown.
 - **FR-039a**: **Changing an entry's time and date.** Times and dates are never written
   (001 FR-018), so the entry card's time and date open the widgets the planner already uses
   for events, in their look, at touch size and for finger or pen:
@@ -452,8 +505,18 @@ Host level:
   date's journal;
 - week and month views mark dates with entries or notes and with none otherwise; the
   mark doesn't change the stored template or entries; a tap opens that date's page;
-- controls shown, controls hidden by timeout, by pen-down and by an outside tap each
-  redraw only the area they cover; ink coordinates before and after are identical;
+- tools shown, tools hidden by timeout, by pen-down and by an outside tap each
+  redraw only the area they cover; ink coordinates before and after are identical; the
+  header bar is in every journal layout, with the tools shown and hidden;
+- pages: a date with entries past the fold has the pages FR-009a describes, no ink line
+  or ruling cut at a page's end, every entry on exactly one page (or continued at a line),
+  the page marks right and absent for one page; a swipe or a page mark turns the page and
+  changes no ink coordinate; a row gained after the pause on a later page shows that page;
+  the day's entries list and a result open the page of their entry;
+- a finger tap on empty paper opens the row card and no text mode; "Type" in it opens
+  text mode for that row; a tap on an entry opens its card; no tap anywhere on the journal
+  page opens text mode except through "Type" (host test over every target of a laid out
+  page);
 - a layout change requested while a stroke is in progress is held until the pause; a width
   change rewraps by words, each word's ink unchanged;
 - with the journal calendar "On this device", a fake account receives no journal objects
@@ -482,7 +545,7 @@ Host level:
   the set interval; the planner works with the service absent (FR-048).
 
 Not at host level: how the page feels to write on, the card's and the reply note's look in
-portrait and landscape, and the pause before the controls hide; they're judged on a device by the person.
+portrait and landscape, and the pause before the tools hide; they're judged on a device by the person.
 
 ## Out of scope
 
@@ -500,13 +563,17 @@ portrait and landscape, and the pause before the controls hide; they're judged o
   text-mode edits beside it; a standard calendar journal object without slot.
 - **Event note**: a journal entry that belongs to one event, linked to it by a standard
   related-to link; shown from the event and in the date's journal.
-- **Journal page**: the view of one date; its entries in order begun, paper, hidden controls.
+- **Journal page**: the view of one date; its entries in order begun, paper, the header bar, hidden tools; several pages when it is long.
 - **Journal calendar**: the calendar that holds journal objects; its place is on the device or in an account.
 - **Reply note**: a transient, non-ink, non-stored note of results laid on the page beside an entry.
 - **Planner collection**: the planner's documents in the search service (FR-044).
 
 ## Edge cases
 
+- **A page turn while a stroke is in progress**: the pen being down turns no page and a swipe
+  of a finger does not begin one; a page the pause gained a row for is shown after the pause.
+- **A date whose last entry ends exactly at a fold**: the open paper is the first row of the
+  next page; the page marks then read one more page.
 - **Opening a day with nothing in it**: an empty first line, no notice (FR-005); nothing is
   stored until something is written (FR-008).
 - **Writing past midnight**: an entry belongs to the date of its page, not to the date it
@@ -566,12 +633,15 @@ portrait and landscape, and the pause before the controls hide; they're judged o
 - **SC-006**: Index updates never run while the person writes (host test of the batching
   rule).
 - **SC-007**: Every entry of the journal can be reached from its date's page and from the
-  calendar's marks within two taps.
+  calendar's marks within two taps, however long the day is.
+- **SC-008**: No finger tap on the journal page opens the keyboard except through the
+  "Type" of a card (host test).
 
 ## Design boards
 
-Needed in GlassineOS/ui `designs/planner` before implementation: the journal page with and
-without controls, in portrait and landscape; a date with three entries and an event note
+Needed in GlassineOS/ui `designs/planner` before implementation: the journal page with the header
+bar always shown, with and without the tools, in portrait and landscape; a long date as pages
+(its first page, a later page, the page marks); the row card of a tap on empty paper; a date with three entries and an event note
 with its heading; the day's events in the margin; the event card with its notes and "Add
 note"; the delete card with the notes choice; the week and month marks; an entry's card with its time and date as buttons, the time picker, the date picker and the entry
 after a move, and its delete confirmation; the reply note with results, with one result, with More, empty and

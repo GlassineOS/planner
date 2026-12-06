@@ -6,8 +6,8 @@
 
 #define JR_PITCH 40.0   /* a ruled line */
 #define JR_TX 76.0      /* where an entry's lines start */
-#define JR_TOP 8.0     /* the page's first row: the strip above it is the controls' (a finger tap) */
-#define JR_STRIP 48.0
+#define JR_TOP (V_BAR + 8.0) /* the page's first row: under the header bar, which is always shown (FR-003) */
+#define JR_STRIP 48.0 /* the foot edge a finger tap on shows the tools */
 #define JR_TOOLS_H 72.0 /* the tools at the foot (the board's .pj-tools) */
 #define JR_MAX 256
 
@@ -34,6 +34,29 @@ static struct jgeom jr_geom(const struct view *v)
 	g.mx = g.tx + g.tw + 12;
 	g.mw = fmax(0, v->W - g.mx - 10);
 	return g;
+}
+
+/* the pages (FR-009a): a page is the screen below the header bar. A unit (a line, a slot note, an entry's heading with
+ * its first line) that would not fit whole in the page it is on begins the next page, so the fold cuts none. Called by the
+ * layout in order, each unit once; the pages begin at page coordinates, nothing is moved. */
+static void jr_brk(struct ctx *c, double y, double h)
+{
+	struct view *v = c->v;
+	if (c->paint || v->jr_npg < 1)
+		return;
+	double cur = v->jr_pg[v->jr_npg - 1], ph = v->H - V_BAR;
+	if (y > cur + 0.5 && y + h > cur + ph + 0.5 && v->jr_npg < V_JPAGES)
+		v->jr_pg[v->jr_npg++] = y;
+}
+
+/* the page of page-coordinate y */
+static int jr_page_of(const struct view *v, double y)
+{
+	int p = 0;
+	for (int i = 1; i < v->jr_npg; i++)
+		if (y >= v->jr_pg[i] - 0.5)
+			p = i;
+	return p;
 }
 
 /* one overlay's targets go before the page's: a layout pass lays the page out first (its rows place
@@ -156,6 +179,7 @@ static double jr_entry(struct ctx *c, const struct jgeom *g, struct entry *e, do
 			lk_rule(c->cr, 14, y + 8, g->tx + g->tw - 14, 1, L->soft, 0);
 		y += 22;
 	}
+	double unit0 = y; /* where the heading, or else the first line, begins (the rule above stays on the page before) */
 	/* an event note: a small heading with the event's title, one tap from the event's card (FR-017, FR-018) */
 	if (e->kind == E_JOURNAL && (e->ev[0] || e->head[0])) {
 		char hd[160];
@@ -166,6 +190,9 @@ static double jr_entry(struct ctx *c, const struct jgeom *g, struct entry *e, do
 	bool typed;
 	int lines = jr_lines(c, e, g->tw, &pl, &typed);
 	double h = lines * JR_PITCH, fh = h + JR_PITCH; /* the field has an open line to go on writing on */
+	jr_brk(c, unit0, y + JR_PITCH - unit0); /* the heading with the first line; then each further line, and the open one */
+	for (int i = 1; i <= lines; i++)
+		jr_brk(c, y + i * JR_PITCH, JR_PITCH);
 	char tm[16];
 	jr_time(e, tm, sizeof tm);
 	UiFont mf = fam(L->mono, 500, 0, 12.5f);
@@ -240,6 +267,7 @@ static double jr_slots(struct ctx *c, const struct jgeom *g, double y)
 			}
 		(void)lines;
 		double fh = 34 + fmax(JR_PITCH, ih + 10) + 8;
+		jr_brk(c, y, fh);
 		if (c->paint) {
 			lk_stroke_box(c->cr, g->tx - 6, y, fw, fh, L->voice == V_STATIONERY ? 3 : L->card_r, 1, L->soft);
 			lk_rule(c->cr, g->tx - 6, y + 34, fw, 1, L->soft, 0);
@@ -279,7 +307,7 @@ static void jr_margin(struct ctx *c, const struct jgeom *g)
 	int n = store_events(c->s, c->v->per.start, e, 32);
 	if (n <= 0 || g->mw < 40)
 		return;
-	double y = 76;
+	double y = c->v->jr_pg[c->v->jr_page] + 12; /* the top of the page shown, under the header bar */
 	cairo_t *cr = c->cr;
 	for (int i = 0; i < n; i++) {
 		double ey = y + 4 + i * 72;
@@ -317,14 +345,14 @@ static void journal_page(struct ctx *c)
 	if (c->paint) {
 		cairo_rectangle(c->cr, 0, 0, v->W, v->H + v->scroll);
 		lk_fill(c->cr, L->paper);
-	} else
+	} else {
 		v->njr = 0;
+		v->jr_pg[0] = V_BAR, v->jr_npg = 1; /* the pages begin again with this layout */
+	}
 	int day = v->per.start;
 	struct entry *ent[JR_MAX];
 	int n = jr_day(s, day, ent, JR_MAX);
 	double y = JR_TOP;
-	/* a tap with a finger on the strip at the top shows the controls (FR-003) */
-	hitf(c, 0, 0, v->W, JR_STRIP, A_JR_CTL, 0);
 	y = jr_slots(c, &g, y);
 	int made = 0;
 	for (int i = 0; i < n; i++) {
@@ -348,20 +376,35 @@ static void journal_page(struct ctx *c)
 		ny = jr_head(c, &g, fev, hd, ny);
 	}
 	v->jr_new_y = ny;
-	double nh = fmax(JR_PITCH * 3, v->H - ny);
-	for (double yy = ny; yy < ny + nh && yy < v->H + v->scroll + JR_PITCH; yy += JR_PITCH)
+	jr_brk(c, ny, 2 * JR_PITCH); /* the open paper is two lines at least on its page */
+	double pend = v->jr_pg[v->jr_npg - 1] + (v->H - V_BAR); /* the ruling runs to the end of the last page */
+	double nh = fmax(JR_PITCH * 3, pend - ny);
+	for (double yy = ny; yy + JR_PITCH <= pend + 0.5; yy += JR_PITCH)
 		jr_rule(c, JR_TX, yy, g.tw);
 	char where[32];
 	snprintf(where, sizeof where, "journal%d", n);
 	new_field(c, E_JOURNAL, v->per, NULL, fev && fev->per.start == day ? (int)fev->id : 0, where, g.tx, ny, g.tw, nh, JR_PITCH, JR_PITCH - 6);
 	if (!c->paint) {
-		v->jr_h = fmax(v->H, ny + nh);
-		if (v->jr_to_new) /* "Add note": the open row to the top */
-			view_jr_scroll(v, ny - 120), v->jr_to_new = false;
-		else if (v->jr_to) { /* a note named in an event's card: its rows */
-			view_jr_scroll(v, view_jr_scroll_to(v, v->jr_to));
+		int open_pg = jr_page_of(v, ny);
+		if (v->jr_to_new) /* "Add note": the page with the open row */
+			v->jr_page = open_pg, v->jr_to_new = false;
+		else if (v->jr_to) { /* a note named in an event's card: the page with its rows */
+			v->jr_page = jr_page_of(v, view_jr_scroll_to(v, v->jr_to));
 			v->jr_to = 0;
-		}
+		} else if (v->jr_open_pg >= 0 && open_pg > v->jr_open_pg) /* the paper gained a row on a later page: that page (FR-009a) */
+			v->jr_page = open_pg;
+		v->jr_open_pg = open_pg;
+		if (v->jr_page >= v->jr_npg)
+			v->jr_page = v->jr_npg - 1;
+		if (v->jr_page < 0)
+			v->jr_page = 0;
+		if (!v->tm) /* typing: the keyboard moves the page by rows (view_scroll_to) as it does in the other views */
+			v->scroll = v->jr_pg[v->jr_page] - V_BAR;
+	}
+	if (c->paint && v->jr_page + 1 < v->jr_npg) { /* what is of the next page is not shown at this one's foot */
+		double top = v->jr_pg[v->jr_page + 1];
+		cairo_rectangle(c->cr, 0, top, v->W, v->H + v->scroll - top + JR_PITCH);
+		lk_fill(c->cr, L->paper);
 	}
 	if (v->jr_events)
 		jr_margin(c, &g);
@@ -595,6 +638,27 @@ static void jr_date_pick(struct ctx *c, const struct entry *e, double cx, double
 	hit(c, cx, cy, CW, hgt, A_NONE, 0, 0);
 }
 
+/* the row card (FR-039b; board journal.row): under the tapped row, or above it where there is no room */
+static void jr_row_card(struct ctx *c)
+{
+	const struct look *L = c->L;
+	struct view *v = c->v;
+	double CW = v->land ? 420 : 392, hgt = 108, x = JR_TX - 6, y = v->jr_row_y + JR_PITCH + 4;
+	double bot = v->H + v->scroll - 8;
+	if (y + hgt > bot)
+		y = fmax(v->jr_row_y - hgt - 4, v->scroll + V_BAR + 8);
+	v->pk_w = 0;
+	v->pop_x = x, v->pop_y = y, v->pop_w = CW, v->pop_h = hgt;
+	pop_frame(c, x, y, CW, hgt);
+	UiFont ff = fam(L->mono, 400, 0, 12);
+	tc(c, &ff, "Empty row · write with the pen, or type", x + 12, y + 8 + 16, 0, CW - 24, L->ink);
+	if (c->paint)
+		lk_rule(c->cr, x, y + 39, CW, 1.5, L->ink, 2);
+	btn_rh(c, x + CW - 12, y + 50, JR_BTN, "Type", 1, A_JR_TYPE, 0, 0);
+	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
+	hit(c, 0, 0, v->W, v->H + v->scroll, A_JR_WHEN, 0, 0); /* a tap outside closes it */
+}
+
 static void jr_card(struct ctx *c)
 {
 	const struct look *L = c->L;
@@ -605,6 +669,10 @@ static void jr_card(struct ctx *c)
 		if (v->jr[i].id == v->jr_entry)
 			row = &v->jr[i];
 	struct jgeom g = jr_geom(v);
+	if (!e) { /* a tap on empty paper (FR-039b): the row card, Type the one thing on it */
+		jr_row_card(c);
+		return;
+	}
 	bool ask = v->jr_ask, ro = e && store_read_only(c->s, e), note = e && jr_day_fixed(e);
 	double CW = v->land ? 420 : 392;
 	v->pk_w = 0;
@@ -774,11 +842,16 @@ static void note_lay(struct ctx *c, struct nlay *g)
 	for (int pass = 0; pass < 2; pass++) {
 		g->y = (row ? row->y1 : v->H / 3.0) + 6;
 		g->room = (v->H + v->scroll) - g->y - 14; /* the page area below the asked entry (H is the page, the status bar not in it) */
-		if (!row || g->room >= NT_MIN_ROOM || c->paint || pass)
+		double want = fmax(NT_MIN_ROOM, 0.8 * (v->H - V_BAR)); /* room for the results the note holds, as far as the screen allows */
+		if (!row || g->room >= want || c->paint || pass)
 			break;
-		double was = v->scroll;
-		if (view_jr_scroll(v, v->scroll + (NT_MIN_ROOM - g->room)) && n->scroll0 < 0)
-			n->scroll0 = was;
+		/* the asked entry is never covered: the page moves up for the note, and goes back with it */
+		double was = v->scroll, to = v->scroll + (want - g->room); /* plain paper past the ruling when the page ends */
+		if (to != was) {
+			v->scroll = to;
+			if (n->scroll0 < 0)
+				n->scroll0 = was;
+		}
 	}
 	UiFont tf = typed_font(L, 16), mf = typed_font(L, 17), sf = typed_font(L, 14);
 	if (n->how == AH_RESULTS) {
@@ -995,6 +1068,11 @@ static void journal_run(struct ctx *c)
 		int mark = 0;
 		v->nev = 0; /* no agenda: a card's event is not on this page */
 		journal_page(c);
+		if (v->jr_page + 1 < v->jr_npg) { /* the foot of this page where the next begins: nothing of it answers */
+			int m0 = v->nh;
+			hit(c, 0, v->jr_pg[v->jr_page + 1], v->W, v->H + v->scroll - v->jr_pg[v->jr_page + 1] + JR_PITCH, A_NONE, 0, 0);
+			hits_front(v, m0);
+		}
 		mark = v->nh;
 		if (v->ov == OV_ENTRY) {
 			jr_card(c);
@@ -1028,7 +1106,7 @@ static void journal_run(struct ctx *c)
 			c->fixed = false;
 			hits_front(v, m3);
 		}
-		/* the controls over the page: fixed to the screen, first in line for taps */
+		/* the header bar (always) and the tools (on a tap at the foot) over the page: fixed to the screen, first in line for taps */
 		c->fixed = true;
 		int m2 = v->nh;
 		v->jr_top = v->jr_bot = 0;
@@ -1037,10 +1115,12 @@ static void journal_run(struct ctx *c)
 			if (v->jr_list)
 				jr_list(c);
 			jr_tools(c);
-			bar(c);
-			hitf(c, 0, 0, fmax(0, v->W * 0.34), BAR, A_JR_DATE, 0); /* the date: its picker */
-			hitf(c, 0, 0, v->W, v->H, A_JR_HIDE, 0); /* a tap outside them hides them */
-		}
+		} else if (v->ov == OV_NONE && !v->tm) /* a finger tap on the foot edge shows the tools (FR-003) */
+			hitf(c, 0, v->H - JR_STRIP, v->W, JR_STRIP, A_JR_CTL, 0);
+		bar(c);
+		hitf(c, 0, 0, fmax(0, v->W * 0.34), BAR, A_JR_DATE, 0); /* the date: its picker */
+		if (v->jr_ctl)
+			hitf(c, 0, BAR, v->W, v->H - BAR, A_JR_HIDE, 0); /* a tap outside them hides them */
 		c->fixed = false;
 		hits_front(v, m2);
 		return;
@@ -1061,14 +1141,14 @@ static void journal_run(struct ctx *c)
 		scope_card(c);
 	if (v->ov == OV_MOVE)
 		sheet_move(c);
+	c->fixed = true;
 	if (v->jr_ctl) {
-		c->fixed = true;
-		bar(c);
 		jr_tools(c);
 		if (v->jr_list)
 			jr_list(c);
-		c->fixed = false;
 	}
+	bar(c); /* the header bar is always there, over the page (FR-003) */
+	c->fixed = false;
 	if (v->tm)
 		tbar(c);
 }

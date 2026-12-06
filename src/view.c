@@ -1058,7 +1058,28 @@ static void bar(struct ctx *c)
 		st += sw[i];
 	}
 	x -= 12 + st;
-	double sx = x;
+	double sx = x, lim = sx; /* lim: where the title must end */
+	if (v->journal && v->jr_npg > 1) { /* the page marks (spec 003 FR-009a): "‹ 2/3 ›", only for two pages or more */
+		char pm[24];
+		snprintf(pm, sizeof pm, "%d/%d", v->jr_page + 1, v->jr_npg);
+		UiFont mf = fam(L->mono, 600, 0, 14);
+		double mw = fmax(30, tw(c, &mf, pm) + 6), px = sx - 8 - (34 + mw + 34);
+		for (int k = 0; k < 2; k++) {
+			bool on = k ? v->jr_page + 1 < v->jr_npg : v->jr_page > 0;
+			double bx = k ? px + 34 + mw : px;
+			if (c->paint && !on)
+				cairo_push_group(c->cr);
+			icon(c, k ? IC_CHEV_R : IC_CHEV_L, bx + 17, cy, 20, fg);
+			if (c->paint && !on) {
+				cairo_pop_group_to_source(c->cr);
+				cairo_paint_with_alpha(c->cr, 0.35);
+			}
+			if (on)
+				hit(c, bx, cy - 24, 34, 48, A_JR_PAGE, k ? 1 : -1, 0);
+		}
+		tc(c, &mf, pm, px + 34 + mw / 2, cy, 1, 0, fg);
+		lim = px;
+	}
 	if (c->paint) {
 		cairo_save(c->cr);
 		lk_rect(c->cr, sx, cy - 20, st, 40, L->ui_r);
@@ -1101,7 +1122,7 @@ static void bar(struct ctx *c)
 	/* the period, as much as fits */
 	char main[64], sub[96];
 	title_of(v, main, sizeof main, sub, sizeof sub);
-	double maxw = fmax(0, sx - 12 - tx);
+	double maxw = fmax(0, lim - 12 - tx);
 	double h1, h2;
 	UiFont f1 = L->h1, f2 = L->sub;
 	ui_text_w(&c->g, &f1, main, &h1);
@@ -6218,6 +6239,7 @@ void view_journal_open(struct view *v, int day)
 	v->ov = OV_NONE;
 	v->jr_ctl = v->jr_list = v->jr_ask = false, v->jr_pick = 0;
 	v->jr_for = v->jr_to = 0, v->jr_for_n = 0, v->jr_to_new = false;
+	v->jr_page = 0, v->jr_open_pg = -1, v->jr_npg = 1, v->jr_pg[0] = V_BAR; /* a date opens on its first page (FR-009a) */
 	v->scroll = 0;
 }
 
@@ -6386,22 +6408,31 @@ int view_jr_words(struct store *s, uint32_t id)
 	return n;
 }
 
-bool view_jr_scroll(struct view *v, double to)
+bool view_jr_turn(struct view *v, int delta)
 {
-	double mx = fmax(0, v->jr_h - v->H);
-	to = fmax(0, fmin(to, mx));
-	if (to == v->scroll)
+	int to = v->jr_page + delta;
+	if (to < 0 || to >= v->jr_npg || to == v->jr_page)
 		return false;
-	v->scroll = to;
+	v->jr_page = to;
+	v->scroll = v->jr_pg[to] - V_BAR;
 	return true;
+}
+
+bool view_jr_show(struct view *v, double y)
+{
+	int p = 0;
+	for (int i = 1; i < v->jr_npg; i++)
+		if (y >= v->jr_pg[i] - 0.5)
+			p = i;
+	return view_jr_turn(v, p - v->jr_page);
 }
 
 double view_jr_scroll_to(const struct view *v, uint32_t id)
 {
 	for (int i = 0; i < v->njr; i++)
 		if (v->jr[i].id == id)
-			return fmax(0, v->jr[i].y0 - JR_TOP);
-	return v->scroll;
+			return v->jr[i].y0;
+	return -1;
 }
 
 /* ---- the planner's drawing for code outside the views (Home's widgets, spec 004) ---- */

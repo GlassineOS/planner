@@ -20,6 +20,15 @@ static const struct vhit *find(const struct view *v, enum act a, int arg)
 	return NULL;
 }
 
+/* the target with exactly this arg (find's -1 is any) */
+static const struct vhit *findx(const struct view *v, enum act a, int arg)
+{
+	for (int i = 0; i < v->nh; i++)
+		if (v->hit[i].a == a && v->hit[i].arg == arg)
+			return &v->hit[i];
+	return NULL;
+}
+
 static int count(const struct view *v, enum act a)
 {
 	int n = 0;
@@ -80,7 +89,7 @@ static void test_typing(struct store *s, const struct look *L, cairo_t *cr, cair
 	snprintf(text, sizeof text, "Dentist at nine");
 	v.tm_text = text, v.tm_cur = 7;
 	view_layout(&v, s, L, cr);
-	CHECK(v.nh > 0 && v.hit[0].a == A_TM_DONE && v.hit[0].fixed);
+	CHECK(find(&v, A_TM_DONE, -1) && find(&v, A_TM_DONE, -1)->fixed);
 	CHECK(find(&v, A_TM_NEATEN, -1) && find(&v, A_TM_AUTOGRAPH, -1));
 	view_paint(&v, s, L, cr);
 	unsigned char *a = grab(sf, fx, fy, fw, fh, &n1);
@@ -103,6 +112,81 @@ static void test_typing(struct store *s, const struct look *L, cairo_t *cr, cair
 	unsigned char *d = grab(sf, fx, fy, fw, fh, &n3);
 	CHECK(memcmp(ink, d, n0) == 0);
 	free(ink), free(a), free(b), free(c), free(d);
+}
+
+/* a long day is pages (spec 003 FR-009a): the fold cuts no line, the marks and turns, ink never moves, the row card */
+static void test_pages(struct store *s, const struct look *L, cairo_t *cr)
+{
+	int day = day_today() + 3;
+	for (int i = 0; i < 14; i++)
+		write_entry(s, day, 3000000 + 1000 * i, 4 + i % 5);
+	struct view v = { .per = period_of(P_DAY, day), .today = day_today(), .W = 702, .H = 700, .hidden_kind = -1 };
+	view_journal_open(&v, day);
+	view_layout(&v, s, L, cr);
+	CHECK(v.jr_npg > 1 && v.jr_page == 0 && v.scroll == 0 && v.jr_pg[0] == V_BAR);
+	for (int i = 1; i < v.jr_npg; i++) {
+		double b = v.jr_pg[i];
+		CHECK(b > v.jr_pg[i - 1] && b - v.jr_pg[i - 1] <= v.H - V_BAR + 0.5);
+		for (int k = 0; k < v.njr; k++) { /* b is a line's start in every entry it falls in: no line is cut */
+			const struct jrow *r = &v.jr[k];
+			if (b > r->y0 + 0.5 && b < r->y1 + 40 - 0.5)
+				CHECK(fabs(fmod(b - r->y0, 40.0)) < 0.5 || fabs(fmod(b - r->y0, 40.0) - 40.0) < 0.5);
+		}
+	}
+	CHECK(v.jr_new_y >= v.jr_pg[v.jr_npg - 1]);
+	/* page one: the right mark only; the marks are in the header bar, always */
+	CHECK(findx(&v, A_JR_PAGE, 1) && !findx(&v, A_JR_PAGE, -1) && findx(&v, A_JR_PAGE, 1)->fixed && findx(&v, A_JR_PAGE, 1)->y < V_BAR);
+	view_paint(&v, s, L, cr);
+	double fy[V_FIELDS], fx[V_FIELDS];
+	int nf = v.nf;
+	for (int i = 0; i < nf; i++)
+		fy[i] = v.f[i].y, fx[i] = v.f[i].x;
+	CHECK(view_jr_turn(&v, 1) && v.jr_page == 1 && v.scroll == v.jr_pg[1] - V_BAR);
+	view_layout(&v, s, L, cr);
+	CHECK(v.jr_page == 1 && v.scroll == v.jr_pg[1] - V_BAR && findx(&v, A_JR_PAGE, -1));
+	CHECK_INT(v.nf, nf);
+	for (int i = 0; i < nf; i++) /* a page turn moves no ink: the fields are where they were (FR-009a) */
+		CHECK(v.f[i].y == fy[i] && v.f[i].x == fx[i]);
+	view_paint(&v, s, L, cr);
+	/* the last page: only the left mark; the open row is on it; turning past either end does nothing */
+	while (view_jr_turn(&v, 1))
+		;
+	CHECK(v.jr_page == v.jr_npg - 1 && !view_jr_turn(&v, 1));
+	view_layout(&v, s, L, cr);
+	CHECK(findx(&v, A_JR_PAGE, -1) && !findx(&v, A_JR_PAGE, 1));
+	CHECK(v.jr_new_y >= v.jr_pg[v.jr_page] && v.jr_new_y < v.jr_pg[v.jr_page] + v.H - V_BAR);
+	while (view_jr_turn(&v, -1))
+		;
+	CHECK(v.jr_page == 0 && !view_jr_turn(&v, -1));
+	/* every entry is on exactly one page, and the list of the day reaches it */
+	for (int k = 0; k < v.njr; k++) {
+		view_jr_show(&v, view_jr_scroll_to(&v, v.jr[k].id));
+		view_layout(&v, s, L, cr);
+		double top = v.jr_pg[v.jr_page], end = v.jr_page + 1 < v.jr_npg ? v.jr_pg[v.jr_page + 1] : 1e9;
+		CHECK(v.jr[k].y0 >= top - 0.5 && v.jr[k].y0 < end);
+	}
+	/* a row gained on a later page shows that page (the pause after writing) */
+	view_jr_show(&v, 0);
+	view_layout(&v, s, L, cr);
+	int pages0 = v.jr_npg, was = v.jr_page;
+	for (int i = 0; i < 12 && v.jr_npg == pages0; i++) {
+		write_entry(s, day, 4000000 + 1000 * i, 8);
+		view_layout(&v, s, L, cr);
+	}
+	CHECK(v.jr_npg > pages0 || v.jr_page >= was);
+	CHECK(v.jr_page == v.jr_npg - 1 || v.jr_npg == pages0);
+	/* another date opens on its first page; with one page there are no marks */
+	view_journal_open(&v, day + 1);
+	view_layout(&v, s, L, cr);
+	CHECK(v.jr_page == 0 && v.jr_npg == 1 && !find(&v, A_JR_PAGE, -1));
+	/* the row card of a tap on empty paper: Type, and nothing to delete or ask; a tap outside closes it */
+	v.jr_entry = 0, v.jr_row_y = v.jr_new_y, v.ov = OV_ENTRY;
+	view_layout(&v, s, L, cr);
+	const struct vhit *ty = find(&v, A_JR_TYPE, -1);
+	CHECK(ty && ty->id == 0 && ty->h >= 48 && !find(&v, A_JR_DEL, -1) && !find(&v, A_JR_ASK, -1) && !find(&v, A_JR_WHEN, 1));
+	CHECK(find(&v, A_JR_WHEN, 0) && view_hit(&v, v.W - 20, 120) && view_hit(&v, ty->x + 4, ty->y + 4 + (ty->fixed ? 0 : -v.scroll)) == ty);
+	view_paint(&v, s, L, cr);
+	CHECK(view_journal_pen(&v) && v.ov == OV_NONE);
 }
 
 int main(void)
@@ -136,8 +220,12 @@ int main(void)
 	CHECK(first == a->id && second == b->id);
 	CHECK_INT(v.njr, 2);
 	CHECK(v.jr[0].y1 <= v.jr[1].y0 && v.jr[1].y1 <= v.jr_new_y);
-	/* the controls are hidden: only the strip at the top answers, and the page is all there is */
+	/* the header bar is there with the tools hidden (FR-003): its date and Month | Week | Day | Journal answer, the
+	 * foot edge shows the tools, and the page is all else there is */
 	CHECK(find(&v, A_JR_CTL, -1) && !find(&v, A_JR_PAPER, -1) && !find(&v, A_JR_NEW, -1) && !find(&v, A_JR_HIDE, -1));
+	CHECK(find(&v, A_JR_DATE, -1) && find(&v, A_VIEW, 3) && find(&v, A_VIEW, P_DAY) && find(&v, A_PREV, -1) && find(&v, A_NEXT, -1));
+	CHECK(find(&v, A_JR_CTL, -1)->y >= v.H - 60 && find(&v, A_JR_CTL, -1)->fixed);
+	CHECK(v.jr_pg[0] == V_BAR && v.jr[0].y0 >= V_BAR && v.scroll == 0);
 	CHECK(find(&v, A_JR_ENTRY, -1) && !find(&v, A_JR_DEL, -1));
 	/* shown: the paper, New entry, the events switch and the list; a tap outside hides them */
 	v.jr_ctl = true;
@@ -148,6 +236,10 @@ int main(void)
 	CHECK(nw && nw->fixed && hd && hd->fixed);
 	CHECK(nw && view_hit(&v, nw->x + 4, nw->y + 4) == nw);
 	CHECK(view_hit(&v, 300, 400) == hd);
+	{
+		const struct vhit *bh = view_hit(&v, v.W - 30, 30); /* the (i) of the bar is not under the tap that hides the tools */
+		CHECK(bh && bh->a == A_INFO);
+	}
 	/* the bar has its fourth segment, Journal */
 	CHECK(find(&v, A_VIEW, 3) && find(&v, A_VIEW, P_DAY));
 	/* the day's list: one line per entry, a tap goes to it */
@@ -287,8 +379,9 @@ int main(void)
 	for (int i = 0; i < 8; i++) /* a stroke that stops short of the last word is writing */
 		st[i].x = (float)(r->ink[0] - 10 + (r->ink[2] * 0.4) * i / 7.0);
 	CHECK_INT(view_jr_strike(&v, st, 8), 0);
-	/* the scroll is kept within the page */
-	CHECK(!view_jr_scroll(&v, -50));
+	/* one page: no page marks, no turn */
+	CHECK_INT(v.jr_npg, 1);
+	CHECK(!view_jr_turn(&v, 1) && !view_jr_turn(&v, -1) && !find(&v, A_JR_PAGE, -1));
 	/* the journal of another date is its own page */
 	view_journal_open(&v, day + 1);
 	view_layout(&v, &s, &L, cr);
@@ -552,5 +645,6 @@ int main(void)
 		view_paint(&vs, &s3, &L, cr);
 		store_free(&s3);
 	}
+	test_pages(&s, &L, cr);
 	return t_done("jview");
 }

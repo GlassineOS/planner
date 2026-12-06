@@ -98,6 +98,8 @@ enum act {
 	 * margin event (id) open the event's card */
 	A_JR_CTL, A_JR_HIDE, A_JR_PAPER, A_JR_NEW, A_JR_EVENTS, A_JR_LIST, A_JR_GO, A_JR_DATE, A_JR_ENTRY, A_JR_DEL, A_JR_TYPE,
 	A_JR_ASK, A_JR_HEAD, A_JR_EV,
+	/* a page mark of the header bar (FR-009a): arg -1 the page before, 1 the next */
+	A_JR_PAGE,
 	/* event notes (spec 003 FR-013 to FR-019): a date's mark (arg: the day), the event card's Add note
 	 * (id: the event) and a note listed on it (id: the note), the delete card's two choices about
 	 * the notes (arg 1: Delete event and its notes, 2: Delete event, keep notes) */
@@ -149,6 +151,7 @@ struct jrow {
 	double y0, y1, ink[4];
 };
 #define V_JROWS 96
+#define V_JPAGES 64
 
 /* Another hand for outside words (spec 002 FR-016 to FR-018): word() gives the strokes of one
  * word from elsewhere (text, len bytes) written in the device's other hand at px (field units,
@@ -293,7 +296,13 @@ struct view {
 	int del_notes, del_sc;        /* the delete card asks about this many notes (FR-019); del_sc: the scope it waits for, -1 none */
 	struct jrow jr[V_JROWS];
 	int njr;
-	double jr_new_y, jr_h;
+	double jr_new_y;
+	/* the pages (FR-009a): where each begins (page coordinates; the first is the header bar's height), laid out; the one
+	 * shown; the page the open row was on at the last layout (-1: none yet); jr_row_y: the row a tap on empty paper
+	 * opened the row card at (OV_ENTRY with jr_entry 0) */
+	double jr_pg[V_JPAGES];
+	int jr_npg, jr_page, jr_open_pg;
+	double jr_row_y;
 	/* OV_ASK: the note (FR-041). Not the person's ink, not in the store, in no entry: the page under it is the page
 	 * without it, byte for byte, when it is gone */
 	struct ask_note note;
@@ -375,9 +384,11 @@ bool view_journal_pen(struct view *v);
 uint32_t view_jr_strike(const struct view *v, const struct pl_point *p, int n);
 /* the words in entry id's reading (its card says how many it holds) */
 int view_jr_words(struct store *s, uint32_t id);
-/* the page's scroll, kept within the page; true when it changed */
-bool view_jr_scroll(struct view *v, double to);
-/* the scroll that brings entry id into view */
+/* turn the journal page by delta pages (kept within 0..pages-1); true when it changed (FR-009a) */
+bool view_jr_turn(struct view *v, int delta);
+/* show the page that holds page y (the page coordinates a layout gave); true when it changed */
+bool view_jr_show(struct view *v, double y);
+/* where entry id's rows begin (page coordinates), or -1 */
 double view_jr_scroll_to(const struct view *v, uint32_t id);
 
 /* ---- the reply note (spec 003 FR-040 to FR-043, FR-046) ---- */
