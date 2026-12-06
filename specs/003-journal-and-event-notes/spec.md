@@ -97,11 +97,11 @@ written is ever out of reach.
 ### Scenario 3b – A tap never types (Priority: P1)
 
 **Given** the journal page, **When** the person taps a finger on empty paper, **Then** a
-small card opens at the row with "Type" and nothing has changed on the page and no keyboard
-is up; **When** the person taps "Type", **Then** text mode opens for that row. **When** the
+small card opens at the row with "Edit" and nothing has changed on the page and no keyboard
+is up; **When** the person taps "Edit", **Then** text mode opens for that row. **When** the
 person taps elsewhere or puts the pen on the page, **Then** the card is gone and the pen
 writes as ever. A tap on an entry opens its card as before (FR-039). Text is typed only
-after tap, card, "Type".
+after tap, card, "Edit".
 
 ### Scenario 4 – A day with entries is marked in the calendar (Priority: P1)
 
@@ -211,7 +211,7 @@ nothing is kept; it is changed only in the day view.
   same editing of readings (001 FR-012–FR-016), the same opt-ins Neaten and Set in Autograph
   (001 FR-011), and the same erasing. One thing differs, as it does for an event's title in a
   period view: a finger tap never opens text mode directly. A tap on an entry opens its card
-  (FR-039) and a tap on empty paper opens the row card (FR-039b); text mode is "Type" on
+  (FR-039) and a tap on empty paper opens the row card (FR-039b); text mode is "Edit" on
   the card, the only way into machine text in the journal (the cog's text mode for the whole
   view excepted, 001 FR-013). The pen writes and opens nothing. The journal adds no other
   writing behaviour of its own.
@@ -376,14 +376,14 @@ nothing is kept; it is changed only in the day view.
   room below. The card says when the entry was begun and its date (for a note, also the
   event's title), each as a button the card marks as touchable (FR-039a; a note's date is
   its event's day and is no button), and holds the entry's actions: "Delete entry", which
-  asks first in the card itself (Keep, Delete entry); "Type", which opens text mode for the
+  asks first in the card itself (Keep, Delete entry); "Edit", which opens text mode for the
   entry (001 FR-012); and "Ask" (FR-040). An action is shown only when it can be done: an entry with no
   reading (only a drawing, or nothing the recognizer could read) has no "Ask". A tap outside
   the card, the pen put down, or turning the page closes it, in one refresh of its area;
   the ink has not moved. A tap on a note's heading still opens the event's card (FR-018).
 - **FR-039b**: **Row card.** A finger tap on empty paper (the open paper after the last entry,
   or an empty date's first line) opens the row card beside the tapped row: under it, or above
-  it where there is no room. It names what a tap on paper can do and holds "Type", which opens
+  it where there is no room. It names what a tap on paper can do and holds "Edit", which opens
   text mode for the row (001 FR-012): an entry written in text mode is kept as any other
   (FR-008). The card holds no "Ask" and no "Delete entry": there is nothing to ask or delete.
   A tap outside the card, the pen put down, a page turn or leaving the page closes it, in one
@@ -523,9 +523,9 @@ Host level:
   the page marks right and absent for one page; a swipe or a page mark turns the page and
   changes no ink coordinate; a row gained after the pause on a later page shows that page;
   the day's entries list and a result open the page of their entry;
-- a finger tap on empty paper opens the row card and no text mode; "Type" in it opens
+- a finger tap on empty paper opens the row card and no text mode; "Edit" in it opens
   text mode for that row; a tap on an entry opens its card; no tap anywhere on the journal
-  page opens text mode except through "Type" (host test over every target of a laid out
+  page opens text mode except through "Edit" (host test over every target of a laid out
   page);
 - a layout change requested while a stroke is in progress is held until the pause; a width
   change rewraps by words, each word's ink unchanged;
@@ -545,7 +545,7 @@ Host level:
 - the sample donation and export flows never contain journal objects unless chosen;
 - a finger tap on an entry opens its card and changes nothing stored; the card of an entry
   without a reading has no "Ask"; "Delete entry" removes the entry only after the card's
-  confirmation; "Type" opens text mode for that entry;
+  confirmation; "Edit" opens text mode for that entry;
 - "Ask" with a stand-in service: the question is the asked entry's reading (its last 300
   characters) minus a trailing question mark; the note shows at most 8 results, none of them
   the asked entry, with ids resolved from the planner's store; a result opens the right thing;
@@ -645,7 +645,7 @@ portrait and landscape, and the pause before the tools hide; they're judged on a
 - **SC-007**: Every entry of the journal can be reached from its date's page and from the
   calendar's marks within two taps, however long the day is.
 - **SC-008**: No finger tap on the journal page opens the keyboard except through the
-  "Type" of a card (host test).
+  "Edit" of a card (host test).
 
 ## Design boards
 

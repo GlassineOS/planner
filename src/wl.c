@@ -1427,7 +1427,7 @@ static void tap_(double x, double y, bool finger)
 		const struct vfield *f = view_field_at(v, x, y);
 		if (f && v->journal) {
 			/* the journal never types from a tap (spec 003 FR-006, FR-039b): empty paper opens its row card, whose
-			 * Type opens text mode; under the header bar nothing answers */
+			 * Edit opens text mode; under the header bar nothing answers */
 			if (y >= V_BAR && f->k == F_NEW) {
 				double top = f->y + floor((y + v->scroll - f->y) / 40.0) * 40.0;
 				v->jr_entry = 0, v->jr_ask = false, v->jr_pick = 0, v->jr_row_y = top, v->ov = OV_ENTRY;

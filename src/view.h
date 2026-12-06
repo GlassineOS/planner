@@ -94,7 +94,7 @@ enum act {
 	/* the journal view (spec 003; boards journal.*): a finger tap on the top edge shows the controls,
 	 * a tap outside hides them; Paper (arg 0 lined, 1 blank), New entry, the day's events in the margin,
 	 * the day's entries and a tap on one (id), the date's picker; a tap on an entry (id) opens its card
-	 * with Delete entry (it asks: arg 1 Delete entry, 0 Keep), Type and Ask; a note's heading and a
+	 * with Delete entry (it asks: arg 1 Delete entry, 0 Keep), Edit and Ask; a note's heading and a
 	 * margin event (id) open the event's card */
 	A_JR_CTL, A_JR_HIDE, A_JR_PAPER, A_JR_NEW, A_JR_EVENTS, A_JR_LIST, A_JR_GO, A_JR_DATE, A_JR_ENTRY, A_JR_DEL, A_JR_TYPE,
 	A_JR_ASK, A_JR_HEAD, A_JR_EV,

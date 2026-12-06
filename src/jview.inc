@@ -650,7 +650,7 @@ static void jr_row_card(struct ctx *c)
 	tc(c, &ff, "Empty row · write with the pen, or type", x + 12, y + 8 + 16, 0, CW - 24, L->ink);
 	if (c->paint)
 		lk_rule(c->cr, x, y + 39, CW, 1.5, L->ink, 2);
-	btn_rh(c, x + CW - 12, y + 50, JR_BTN, "Type", 1, A_JR_TYPE, 0, 0);
+	btn_rh(c, x + CW - 12, y + 50, JR_BTN, "Edit", 1, A_JR_TYPE, 0, 0);
 	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
 	hit(c, 0, 0, v->W, v->H + v->scroll, A_JR_WHEN, 0, 0); /* a tap outside closes it */
 }
@@ -665,7 +665,7 @@ static void jr_card(struct ctx *c)
 		if (v->jr[i].id == v->jr_entry)
 			row = &v->jr[i];
 	struct jgeom g = jr_geom(v);
-	if (!e) { /* a tap on empty paper (FR-039b): the row card, Type the one thing on it */
+	if (!e) { /* a tap on empty paper (FR-039b): the row card, Edit the one thing on it */
 		jr_row_card(c);
 		return;
 	}
@@ -739,7 +739,7 @@ static void jr_card(struct ctx *c)
 	} else {
 		if (reading) /* an entry with no reading has no Ask (FR-039) */
 			bx -= btn_rh(c, bx, by, JR_BTN, "Ask", 1, A_JR_ASK, 0, v->jr_entry) + 8;
-		bx -= btn_rh(c, bx, by, JR_BTN, "Type", reading ? 0 : 1, A_JR_TYPE, 0, v->jr_entry) + 8;
+		bx -= btn_rh(c, bx, by, JR_BTN, "Edit", reading ? 0 : 1, A_JR_TYPE, 0, v->jr_entry) + 8;
 		if (!ro) { /* Delete entry, left of the others (the board's pj-left) */
 			double dw = tw(c, &bf, "Delete entry") + 28;
 			double dx = x + 12;

@@ -116,7 +116,7 @@ static void journal_shots(struct store *s, const char *voice, int *cnt)
 	shot(s, voice, &v, "journal.card"), (*cnt)++;
 	v.jr_ask = true;
 	shot(s, voice, &v, "journal.card.confirm"), (*cnt)++;
-	/* typing into an entry (card: Type; spec 001 FR-012): its text as a text field with the caret, the keyboard up */
+	/* typing into an entry (card: Edit; spec 001 FR-012): its text as a text field with the caret, the keyboard up */
 	for (int land = 0; land < 2; land++) {
 		JV(.W = land ? 936 : 702, .H = land ? 662 : 896, .land = land);
 		shot(s, voice, &v, "tmp");

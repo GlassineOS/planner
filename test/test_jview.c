@@ -64,7 +64,7 @@ static unsigned char *grab(cairo_surface_t *sf, int x, int y, int w, int h, int 
 	return o;
 }
 
-/* typing into an entry (Type, text mode; spec 001 FR-012): the page shows the field as a text field with its
+/* typing into an entry (Edit, text mode; spec 001 FR-012): the page shows the field as a text field with its
  * caret, and what is typed or moved shows in the very next paint; the bar above the keyboard has its targets */
 static void test_typing(struct store *s, const struct look *L, cairo_t *cr, cairo_surface_t *sf, int day)
 {
@@ -179,7 +179,7 @@ static void test_pages(struct store *s, const struct look *L, cairo_t *cr)
 	view_journal_open(&v, day + 1);
 	view_layout(&v, s, L, cr);
 	CHECK(v.jr_page == 0 && v.jr_npg == 1 && !find(&v, A_JR_PAGE, -1));
-	/* the row card of a tap on empty paper: Type, and nothing to delete or ask; a tap outside closes it */
+	/* the row card of a tap on empty paper: Edit, and nothing to delete or ask; a tap outside closes it */
 	v.jr_entry = 0, v.jr_row_y = v.jr_new_y, v.ov = OV_ENTRY;
 	view_layout(&v, s, L, cr);
 	const struct vhit *ty = find(&v, A_JR_TYPE, -1);
@@ -257,7 +257,7 @@ int main(void)
 	s.jr_blank = true;
 	view_paint(&v, &s, &L, cr);
 	s.jr_blank = false;
-	/* an entry's card: Delete entry and Type, no Ask while that is the search part's */
+	/* an entry's card: Delete entry and Edit, no Ask while that is the search part's */
 	v.jr_entry = a->id, v.ov = OV_ENTRY, v.jr_ask = false;
 	view_layout(&v, &s, &L, cr);
 	CHECK(find(&v, A_JR_DEL, 2) && find(&v, A_JR_TYPE, -1) && !find(&v, A_JR_ASK, -1));
