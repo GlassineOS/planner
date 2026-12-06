@@ -412,6 +412,77 @@ static void test_one_event(const struct look *L, int today)
 }
 
 
+/* ---- a finger tap on a field never opens text mode (spec 001 FR-012): the field card, whose Edit does ----
+ * The planner's tap (wl.c tap_) as the view sees it: a tap that lands on no target answers by view_field_tap; with the
+ * card up every other tap is A_FIELD_OUT; Edit (A_FIELD_EDIT) closes the card and opens text mode for the field it names */
+static void test_field_card(struct store *s, const struct look *L, cairo_t *cr, int today)
+{
+	static const struct { enum pkind k; const char *t; } T[] = { { P_DAY, "day-lists" }, { P_WEEK, "week-columns" }, { P_MONTH, "month-grid" } };
+	for (int ti = 0; ti < 3; ti++)
+		for (int land = 0; land < 2; land++) {
+			struct period p = period_of(T[ti].k, today);
+			store_choose(s, p, p.start, T[ti].t);
+			struct view v = { .per = p, .today = today, .W = land ? 936 : 702, .H = land ? 650 : 884, .hidden_kind = -1 };
+			view_layout(&v, s, L, cr);
+			/* a field a finger tap reaches: on screen, under no target of the page */
+			const struct vfield *f = NULL;
+			double tx = 0, ty = 0;
+			for (int i = 0; i < v.nf && !f; i++) {
+				const struct vfield *c = &v.f[i];
+				double x = c->x + fmin(c->w / 2, 40), y = c->y + fmin(c->h / 2, 14);
+				if (c->k != F_FREE && y > view_bar_h() + 8 && y < v.H - 80 && x < v.W - 60 && view_field_at(&v, x, y) == c &&
+				    (!view_hit(&v, x, y) || view_hit(&v, x, y)->a == A_NONE))
+					f = c, tx = x, ty = y;
+			}
+			CHECK(f != NULL);
+			if (!f)
+				continue;
+			char name[sizeof v.fc_name];
+			snprintf(name, sizeof name, "%s", f->name);
+			int nent = s->n;
+			view_paint(&v, s, L, cr);
+			/* the tap: the card opens at that spot, no text mode, no keyboard (no bar above one) */
+			CHECK(view_field_tap(&v, tx, ty) != NULL && v.fc_on && v.ov == OV_NONE && v.tm == 0 && v.tm_name[0] == 0);
+			view_layout(&v, s, L, cr);
+			const struct vhit *ed = find(&v, A_FIELD_EDIT, -1), *out = find(&v, A_FIELD_OUT, -1);
+			CHECK(ed && out && ed->h >= 48 && !find(&v, A_TM_DONE, -1) && !find(&v, A_TM_NEATEN, -1));
+			if (!ed)
+				continue;
+			/* beside the tapped spot, wholly on the screen */
+			CHECK(v.pop_w > 0 && v.pop_x >= 0 && v.pop_x + v.pop_w <= v.W && v.pop_y >= view_bar_h() &&
+			      v.pop_y + v.pop_h <= v.H + v.scroll && fabs(v.pop_x - (tx - 24)) < v.W);
+			CHECK(view_hit(&v, ed->x + 4, ed->y + 4) == ed); /* Edit answers */
+			CHECK(view_hit(&v, v.W - 10, v.H - 10) == out && view_hit(&v, 20, 20) == out); /* every other tap closes it */
+			CHECK(nent == s->n);
+			view_paint(&v, s, L, cr);
+			/* a tap on the card itself neither closes it nor opens another */
+			const struct vhit *body = view_hit(&v, v.pop_x + 6, v.pop_y + 6);
+			CHECK(body && body->a == A_NONE);
+			/* a tap outside: the card goes, nothing on the page has changed */
+			CHECK(view_field_close(&v) && !v.fc_on && !view_field_close(&v));
+			view_layout(&v, s, L, cr);
+			CHECK(!find(&v, A_FIELD_EDIT, -1) && !find(&v, A_FIELD_OUT, -1) && v.tm == 0 && nent == s->n);
+			/* Edit: the card goes, and text mode is for the field it names */
+			CHECK(view_field_tap(&v, tx, ty) != NULL);
+			view_layout(&v, s, L, cr);
+			const struct vfield *nf = view_field_named(&v, v.fc_name);
+			CHECK(nf && !strcmp(nf->name, name));
+			CHECK(view_field_close(&v));
+			if (nf) {
+				v.tm = 1;
+				snprintf(v.tm_name, sizeof v.tm_name, "%s", nf->name);
+				view_layout(&v, s, L, cr);
+				CHECK(find(&v, A_TM_DONE, -1) && !find(&v, A_FIELD_EDIT, -1) && !v.fc_on);
+			}
+		}
+	/* a tap where there is no field opens nothing */
+	struct period p = period_of(P_DAY, today);
+	store_choose(s, p, p.start, "day-lists");
+	struct view v = { .per = p, .today = today, .W = 702, .H = 884, .hidden_kind = -1 };
+	view_layout(&v, s, L, cr);
+	CHECK(view_field_tap(&v, 5, 5) == NULL && !v.fc_on);
+}
+
 int main(void)
 {
 	setenv("GLASSINE_PLANNER_TODAY", SAMPLE_TODAY, 1);
@@ -1564,5 +1635,6 @@ int main(void)
 		store_free(&ls);
 	}
 	test_one_event(&L, today);
+	test_field_card(&s, &L, cr, today);
 	return t_done("view");
 }

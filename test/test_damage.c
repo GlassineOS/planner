@@ -100,6 +100,21 @@ static struct res cause(void (*mutate)(void), uint32_t tick)
 static void to_info(void) { V.ov = OV_INFO; }
 static void to_none(void) { V.ov = OV_NONE; }
 static void to_menu(void) { V.ov = OV_MENU; }
+/* the field card (spec 001 FR-012): a finger tap on the first field the page has under it */
+static bool fc_opened;
+static void to_fcard(void)
+{
+	fc_opened = false;
+	for (int i = 0; i < V.nf; i++) {
+		const struct vfield *f = &V.f[i];
+		double x = f->x + fmin(f->w / 2, 40), y = f->y + fmin(f->h / 2, 14);
+		if (f->k != F_FREE && y > view_bar_h() + 8 && y < V.H - 140 && view_field_at(&V, x, y) == f && view_field_tap(&V, x, y)) {
+			fc_opened = true;
+			return;
+		}
+	}
+}
+static void from_fcard(void) { V.fc_on = false; }
 static uint32_t card_id;
 static void to_card(void) { V.ov = OV_CARD, V.title = card_id; }
 static uint32_t tick_id;
@@ -142,6 +157,15 @@ static void run_view(const char *voice, enum pkind kind)
 	snprintf(w, sizeof w, "%s %s: menu to info", voice, kn);
 	expect(w, cause(to_info, 0), true);
 	V.ov = OV_NONE;
+	lay();
+	snprintf(w, sizeof w, "%s %s: field card opens", voice, kn);
+	struct res fr = cause(to_fcard, 0);
+	CHECK(fc_opened || kind != P_DAY); /* the day's fields always lie where a tap reaches */
+	expect(w, fr, fc_opened);
+	to_fcard();
+	snprintf(w, sizeof w, "%s %s: field card closes", voice, kn);
+	expect(w, cause(from_fcard, 0), fc_opened);
+	V.fc_on = false;
 	lay();
 	/* a card under an event's title (a day's agenda has them) */
 	card_id = V.nev ? V.ev[0].id : 0;

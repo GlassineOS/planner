@@ -983,6 +983,8 @@ static void title_of(const struct view *v, char *main, size_t nm, char *sub, siz
 
 static UiFont btn_font(const struct look *L);
 static double btn_r(struct ctx *c, double x, double y, const char *label, int style, enum act a, int arg, uint32_t id);
+static double btn_rh(struct ctx *c, double x, double y, double h, const char *label, int style, enum act a, int arg, uint32_t id);
+static void field_card(struct ctx *c);
 
 static void bar(struct ctx *c)
 {
@@ -3695,6 +3697,55 @@ static void title_card(struct ctx *c)
 	hit(c, 0, 0, v->W, v->H, A_CLOSE, 0, 0); /* a tap anywhere closes it */
 }
 
+/* ---- the field card (spec 001 FR-012; boards field.card): a finger tap on a field, then Edit ---- */
+
+#define FC_BTN 48.0
+
+/* under the tapped spot, or above it where there is no room; nothing outside it answers but the tap that closes it */
+static void field_card(struct ctx *c)
+{
+	const struct look *L = c->L;
+	struct view *v = c->v;
+	double CW = v->land ? 420 : 392, hgt = 108;
+	double x = fmax(POP_M, fmin(v->fc_x - 24, v->W - POP_M - CW));
+	double y = view_pop_y(v->scroll + BAR + POP_M, v->H + v->scroll - POP_M, v->fc_y - 20, v->fc_y + 20, hgt, 4, false);
+	v->pk_w = 0;
+	v->pop_x = x, v->pop_y = y, v->pop_w = CW, v->pop_h = hgt;
+	pop_frame(c, x, y, CW, hgt);
+	UiFont ff = fam(L->mono, 400, 0, 12);
+	tc(c, &ff, "Handwriting field · write with the pen, or type", x + 12, y + 8 + 16, 0, CW - 24, L->ink);
+	if (c->paint)
+		lk_rule(c->cr, x, y + 39, CW, 1.5, L->ink, 2);
+	btn_rh(c, x + CW - 12, y + 50, FC_BTN, "Edit", 1, A_FIELD_EDIT, 0, 0);
+	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
+	hit(c, 0, 0, v->W, v->H + v->scroll, A_FIELD_OUT, 0, 0); /* a tap outside closes it */
+}
+
+const struct vfield *view_field_named(const struct view *v, const char *name)
+{
+	for (int i = 0; i < v->nf; i++)
+		if (!strcmp(v->f[i].name, name))
+			return &v->f[i];
+	return NULL;
+}
+
+const struct vfield *view_field_tap(struct view *v, double x, double y)
+{
+	const struct vfield *f = view_field_at(v, x, y);
+	if (!f)
+		return NULL;
+	snprintf(v->fc_name, sizeof v->fc_name, "%s", f->name);
+	v->fc_x = x, v->fc_y = y + v->scroll, v->fc_on = true;
+	return f;
+}
+
+bool view_field_close(struct view *v)
+{
+	bool was = v->fc_on;
+	v->fc_on = false;
+	return was;
+}
+
 /* ---- Move: another day, week or month for an entry (from the hidden list) ---- */
 
 /* the month of the move sheet and of an entry's date picker (spec 003 FR-039a; boards hidden.move, journal.ask date): its
@@ -4428,6 +4479,8 @@ static void run_(struct ctx *c_)
 		if (!paint) {
 			if (v->tm)
 				tbar(&c);
+			if (v->fc_on)
+				field_card(&c);
 			if (v->ov == OV_MOVE)
 				sheet_move(&c);
 			else if (v->page_ask)
@@ -4442,6 +4495,8 @@ static void run_(struct ctx *c_)
 			sheet_move(&c);
 		else if (v->page_ask)
 			page_ask(&c);
+		if (v->fc_on)
+			field_card(&c);
 		if (v->tm)
 			text_fields(&c);
 		cairo_restore(cr);
@@ -4453,6 +4508,8 @@ static void run_(struct ctx *c_)
 		/* the overlays' targets first: they lie on top */
 		if (v->tm)
 			tbar(&c);
+		if (v->fc_on)
+			field_card(&c);
 		if (v->ov == OV_CARD || v->ov == OV_DELETE)
 			event_card(&c);
 		if (v->ov == OV_SCOPE)
@@ -4489,6 +4546,8 @@ static void run_(struct ctx *c_)
 		event_card(&c);
 	if (v->ov == OV_SCOPE)
 		scope_card(&c);
+	if (v->fc_on)
+		field_card(&c);
 	if (v->tm)
 		text_fields(&c);
 	cairo_restore(cr);
@@ -4554,6 +4613,7 @@ static unsigned long long geom_hash(const struct view *v)
 void view_snap(const struct view *v, struct vshot *s)
 {
 	s->plain = !v->tm && !v->search && !v->ed;
+	s->fc = v->fc_on;
 	s->ov = v->ov, s->per = v->per, s->t = v->t, s->scroll = v->scroll;
 	s->pop[0] = v->pop_x, s->pop[1] = v->pop_y, s->pop[2] = v->pop_w, s->pop[3] = v->pop_h;
 	s->geom = geom_hash(v);
@@ -4570,12 +4630,12 @@ int view_damage(const struct vshot *b, const struct view *v, uint32_t tick, stru
 	if (max < 2 || !b->plain || v->tm || v->search || v->ed || b->per.kind != v->per.kind || b->per.start != v->per.start ||
 	    b->t != v->t || b->scroll != 0 || v->scroll != 0)
 		return 0;
-	if (b->ov != v->ov && over_page(b->ov) && over_page(v->ov)) { /* a popover or card opened or closed */
+	if ((b->ov != v->ov || b->fc != v->fc_on) && over_page(b->ov) && over_page(v->ov)) { /* a popover or card opened or closed */
 		int n = 0;
 		r[n++] = (struct vrect){ 0, 0, v->W, view_bar_h() + 8 };
-		if (b->ov != OV_NONE)
+		if (b->ov != OV_NONE || b->fc)
 			r[n++] = (struct vrect){ b->pop[0] - 40, b->pop[1] - 40, b->pop[2] + 80, b->pop[3] + 80 };
-		if (v->ov != OV_NONE && max > n)
+		if ((v->ov != OV_NONE || v->fc_on) && max > n)
 			r[n++] = (struct vrect){ v->pop_x - 40, v->pop_y - 40, v->pop_w + 80, v->pop_h + 80 };
 		return n;
 	}
@@ -6254,6 +6314,7 @@ static void ed_run(struct ctx *c)
 void view_journal_open(struct view *v, int day)
 {
 	v->journal = true;
+	v->fc_on = false;
 	v->per = (struct period){ P_DAY, day };
 	v->whole = false;
 	v->ov = OV_NONE;
@@ -6274,6 +6335,7 @@ void view_journal_add_note(struct view *v, struct store *s, const struct entry *
 void view_journal_close(struct view *v)
 {
 	v->journal = false;
+	v->fc_on = false;
 	v->scroll = 0; /* the other views' bar lies in the page: left scrolled, it would be off the screen */
 }
 

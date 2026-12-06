@@ -1191,6 +1191,7 @@ static void choose_period(struct period p)
 	if (view_ask_close(&P.v)) /* turning the page: the note goes (FR-043b) */
 		P.ask_end_ms = 0;
 	P.v.whole = false; /* a period chosen: its own template again */
+	view_field_close(&P.v); /* a page turn closes the field card (FR-012) */
 	if (P.v.journal)
 		P.v.scroll = 0, P.v.jr_page = 0, P.v.jr_open_pg = -1; /* another date opens on its first page (FR-009a) */
 	P.v.per = p;
@@ -1422,8 +1423,8 @@ static void tap_(double x, double y, bool finger)
 		relayout_later();
 		return;
 	}
-	if (finger && !v->ed && (v->ov == OV_NONE || v->ov == OV_PAGE) && (!h || h->a == A_NONE)) {
-		/* a finger tap on a field opens its text mode (FR-012); the pen never does */
+	if (finger && !v->ed && !v->fc_on && (v->ov == OV_NONE || v->ov == OV_PAGE) && (!h || h->a == A_NONE)) {
+		/* a finger tap on a field opens its card (FR-012), never text mode; the pen opens neither */
 		const struct vfield *f = view_field_at(v, x, y);
 		if (f && v->journal) {
 			/* the journal never types from a tap (spec 003 FR-006, FR-039b): empty paper opens its row card, whose
@@ -1436,7 +1437,9 @@ static void tap_(double x, double y, bool finger)
 			return;
 		}
 		if (f) {
-			tm_open(f);
+			/* never text mode from a tap (spec 001 FR-012): the field card, at the spot, whose Edit opens it */
+			if (!field_ro(f) && view_field_tap(v, x, y))
+				relayout_later();
 			return;
 		}
 	}
@@ -1707,6 +1710,19 @@ static void tap_(double x, double y, bool finger)
 				tm_open(&v->f[i]);
 				break;
 			}
+		break;
+	case A_FIELD_EDIT: { /* the field card's Edit: text mode for the field it was opened at (FR-012) */
+		const struct vfield *ff = view_field_named(v, v->fc_name);
+		view_field_close(v);
+		if (ff)
+			tm_open(ff);
+		else
+			relayout_later();
+		break;
+	}
+	case A_FIELD_OUT: /* a tap anywhere else closes the card, and does nothing else */
+		view_field_close(v);
+		relayout_later();
 		break;
 	case A_JR_DEL:
 		if (h->arg == 2) { /* the card's Delete entry: asks */
@@ -2607,6 +2623,8 @@ static void tt_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t s)
 {
 	if (P.v.tm)
 		tm_close(); /* writing with the pen goes back to ink (FR-012) */
+	if (view_field_close(&P.v)) /* the pen put down closes the field card; the stroke then begins as writing (FR-012) */
+		relayout_later();
 	P.tool_down = true;
 	P.pen_down = true;
 	P.last_in_ms = now_ms();

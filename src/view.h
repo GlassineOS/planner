@@ -117,6 +117,9 @@ enum act {
 	/* the reply note (FR-041 to FR-046): Ask on the card (id: the entry); a result (id: the entry it opens); More; "Search the
 	 * words" (the planner's own search, FR-048); a tap anywhere else (it goes, and does nothing else) */
 	A_ASK_RES, A_ASK_MORE, A_ASK_WORDS, A_ASK_OUT,
+	/* the field card (spec 001 FR-012): A_FIELD_EDIT its Edit (text mode for the field it names), A_FIELD_OUT a tap anywhere
+	 * else (it closes, and does nothing else) */
+	A_FIELD_EDIT, A_FIELD_OUT,
 };
 struct vhit {
 	double x, y, w, h;
@@ -307,6 +310,12 @@ struct view {
 	double jr_pg[V_JPAGES];
 	int jr_npg, jr_page, jr_open_pg;
 	double jr_row_y;
+	/* the field card (spec 001 FR-012): a finger tap on a handwriting field of the day, week, month or an event's page
+	 * opens it, never text mode; fc_name: the field (view_field_tap), fc_x, fc_y: the spot tapped, page coordinates;
+	 * it lies over the page, whatever the overlay (the page's own, or none) */
+	bool fc_on;
+	char fc_name[PL_UID + 40];
+	double fc_x, fc_y;
 	/* OV_ASK: the note (FR-041). Not the person's ink, not in the store, in no entry: the page under it is the page
 	 * without it, byte for byte, when it is gone */
 	struct ask_note note;
@@ -344,6 +353,7 @@ const struct vhit *view_hit(const struct view *v, double x, double y);
  * screen; tick: the entry ticked (0 none). tests compare each against a whole paint, pixel by pixel */
 struct vshot {
 	bool plain; /* nothing but the page: no text mode, search, editor */
+	bool fc;    /* the field card is up */
 	enum overlay ov;
 	struct period per;
 	const struct tmpl *t;
@@ -357,6 +367,13 @@ void view_snap(const struct view *v, struct vshot *s);
 int view_damage(const struct vshot *before, const struct view *v, uint32_t tick, struct vrect *r, int max);
 /* the handwriting field at x, y on the screen, not under an overlay (NULL: none) */
 const struct vfield *view_field_at(const struct view *v, double x, double y);
+/* A finger tap at x, y on the screen (spec 001 FR-012): on a handwriting field it opens the field card at that spot, with
+ * Edit, and nothing else changes: no text mode, no keyboard. Returns the field (NULL: no field there, nothing opened).
+ * Edit is A_FIELD_EDIT (text mode is the planner's: the field is view_field_named(v, v->fc_name)); a tap anywhere
+ * else is A_FIELD_OUT. view_field_close: the card goes (a tap outside, the pen put down, a page turn); true if it was up */
+const struct vfield *view_field_tap(struct view *v, double x, double y);
+bool view_field_close(struct view *v);
+const struct vfield *view_field_named(const struct view *v, const char *name);
 /* the page's scroll that brings field f above the bar over the keyboard (whole rows) */
 double view_scroll_to(const struct view *v, const struct vfield *f);
 const struct vfield *view_field_of(const struct view *v, uint32_t entry);
