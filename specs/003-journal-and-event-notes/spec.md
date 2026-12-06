@@ -209,8 +209,8 @@ nothing is kept; it is changed only in the day view.
   every text field: the same writing region per field, the same pen path and tactile
   behaviour, ink always the person's own (001 FR-005–FR-011), the same text mode and the
   same editing of readings (001 FR-012–FR-016), the same opt-ins Neaten and Set in Autograph
-  (001 FR-011), and the same erasing. One thing differs, as it does for an event's title in a
-  period view: a finger tap never opens text mode directly. A tap on an entry opens its card
+  (001 FR-011), and the same erasing. One thing differs from a plain field: a finger tap never opens text mode directly (the
+  same holds for every field in the period views, 001 FR-012). A tap on an entry opens its card
   (FR-039) and a tap on empty paper opens the row card (FR-039b); text mode is "Edit" on
   the card, the only way into machine text in the journal (the cog's text mode for the whole
   view excepted, 001 FR-013). The pen writes and opens nothing. The journal adds no other

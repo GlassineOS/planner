@@ -108,9 +108,11 @@ to-dos and the "morning notes" as not shown. **When** the person taps the to-dos
 ### Scenario 5 – Correct a reading in text mode (Priority: P1)
 
 **Given** a to-do written as "call the bank about the card" that was read as "call the bonk
-about the card", **When** the person taps that field with a finger, **Then** the reading shows
-as an ordinary text field and the system on-screen keyboard opens, with the field's Neaten
-and Set-in-Autograph switches on the bar above it. **When** the person changes "bonk" to
+about the card", **When** the person taps that field with a finger, **Then** a small card
+opens at that spot with "Edit" and nothing on the page has changed and no keyboard is up.
+**When** the person taps "Edit", **Then** the reading shows as an ordinary text field and the
+system on-screen keyboard opens, with the field's Neaten and Set-in-Autograph switches on the
+bar above it. **When** the person changes "bonk" to
 "bank" and taps outside the field, **Then** it returns to ink mode and shows the person's ink
 for every word except "bank", which is set in Autograph, the person's font, in its place, and
 search finds the to-do under "bank".
@@ -205,9 +207,14 @@ it says that it needs the handwriting service and why, and doesn't start.
 
 ### Text mode
 
-- **FR-012**: A tap with a finger on a handwriting field opens that field's text mode (the
-  title of an event in an agenda opens its card instead, FR-018; its page's title opens text
-  mode); a tap outside the field leaves it. The pen writes and never opens text mode. In text mode a
+- **FR-012**: A tap with a finger on a handwriting field never opens text mode directly. It
+  opens a small card at the tapped spot (the field card), under it or above it where there is
+  no room, which holds "Edit"; "Edit" opens that field's text mode (the title of an event in
+  an agenda opens its card instead, FR-018; its page's title has the field card). The field
+  card looks and behaves as the journal's row card (003 FR-039b): a tap outside it, the pen
+  put down, a page turn or leaving the view closes it, in one refresh of its area, with
+  nothing on the page changed and no keyboard shown until "Edit". A tap outside a field in
+  text mode leaves it. The pen writes and never opens text mode or the card. In text mode a
   field shows its current text (FR-014) as an ordinary text field, edited with the system
   on-screen keyboard; the bar above the keyboard holds the field's Neaten and Set in
   Autograph switches (FR-011). Opening or leaving a field's text mode lays nothing out
@@ -338,7 +345,7 @@ it says that it needs the handwriting service and why, and doesn't start.
   room): the title as written, its time and day (and its calendar, spec 002 FR-003), Delete
   event and Open; a tap outside
   closes it. Open turns the screen into the event's page, whose bar holds only Back, to the
-  event's day: its title, written with the pen (a finger tap types it, FR-012), its day and
+  event's day: its title, written with the pen (a finger tap opens the field card, whose "Edit" types it, FR-012), its day and
   times, picked, its place (Where), notes and participants (With), written, and Repeat
   (never, daily, weekly, monthly, yearly) and Remind (none, at its start, 15 minutes, an
   hour or a day before), chosen. Every change is kept as it is made; there is no Save.
@@ -601,7 +608,10 @@ Host level:
   place, notes and participants, the times' − and +, the Repeat and Remind choices, and
   Delete event that asks; place, notes, participants, repeat and reminder are kept as the
   event's calendar properties and survive a restart;
-- a finger tap on a field opens its text mode and a tap outside leaves it, with no relayout;
+- a finger tap on a field in the day, week and month views opens the field card and no text
+  mode; "Edit" in it opens that field's text mode; a tap outside the card closes it with
+  nothing changed and no keyboard shown; a tap outside a field in text mode leaves it, with no
+  relayout; the pen never opens the card or text mode (host test);
 - without writing regions the planner refuses to start with its message;
 - offscreen renders of every shipped template in each voice.
 
