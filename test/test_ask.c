@@ -555,10 +555,10 @@ int main(void)
 		if (row) {
 			double room = v.H + v.scroll - (row->y1 + 6) - 14;
 			CHECK(v.note.h <= room + 0.5 || v.note_vis == 1);
-			if (above <= 1) /* the board's page: one earlier line at most; the always-shown header bar takes a row's worth of room */
-				CHECK(v.note_vis >= 4 && count(&v, A_ASK_RES) == v.note_vis && (v.note_vis == 8 || find(&v, A_ASK_MORE, -1)));
-			if (above == 1) /* the board's page: four or five, then More */
-				CHECK(v.note_vis == 4 || v.note_vis == 5);
+			if (above <= 1) /* the board's page: one earlier line at most */
+				CHECK(v.note_vis >= 5 && count(&v, A_ASK_RES) == v.note_vis && (v.note_vis == 8 || find(&v, A_ASK_MORE, -1)));
+			if (above == 1) /* the board's page exactly: five, then More */
+				CHECK_INT(v.note_vis, 5);
 		}
 		cairo_surface_destroy(sf);
 		store_free(&s);
