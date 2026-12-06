@@ -14,5 +14,8 @@ RUNTIME=${CONTAINER:-$(command -v docker || command -v podman)}
 	cp -r /src /work
 	rm -rf /work/out
 	chown -R tester /work
-	exec su tester -c "cd /work && dbus-run-session -- make -s check-search"
+	mkdir -p /work/out/xdg/dbus-1/services
+	chown -R tester /work
+	# the bus watches this folder: the test puts a slow-starting service in it (the activation wait)
+	exec su tester -c "cd /work && XDG_DATA_HOME=/work/out/xdg dbus-run-session -- make -s check-search"
 '

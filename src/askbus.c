@@ -25,8 +25,12 @@
 #define T_QUERY 8000
 #define T_SUBMIT 30000
 #define T_SHORT 5000
+#define T_ACTIVATE 25000 /* the bus's own default: a service that exits when idle is started by the call, and given this long */
+#define IDLE_GAP_US (10 * G_USEC_PER_SEC) /* after this long without an answer the service may have exited: the next call may start it */
 
-enum { ST_OK, ST_GONE, ST_REFUSED, ST_ABORT, ST_UNKNOWN };
+/* ST_GONE: definitely not there (no bus, no activatable service, no model). ST_FAILED: it is (or may be) there and the
+ * call did not work (no answer in time, a refusal the planner does not know): not "gone" (spec 003 FR-048) */
+enum { ST_OK, ST_GONE, ST_REFUSED, ST_ABORT, ST_UNKNOWN, ST_FAILED };
 enum { R_QUERY, R_JOB, R_FINISH, R_RESUB };
 enum { Q_QUERY, Q_JOB, Q_FINISH };
 
@@ -68,6 +72,7 @@ struct ask {
 	guint own;
 	bool made;
 	gint64 tried;
+	gint64 last_ok;            /* when a call last got its answer (0: none since the connection was made) */
 	char appid[128], path[160];
 	char err[200];             /* the service's last words of refusal (the thread's) */
 	/* the planner's thread's */
@@ -148,6 +153,7 @@ static GDBusConnection *wk_bus(struct ask *A)
 		A->bus = NULL;
 		A->made = false;
 		A->reg = A->own = 0;
+		A->last_ok = 0;
 	}
 	gint64 now = g_get_monotonic_time();
 	if (A->tried && now - A->tried < 2 * G_USEC_PER_SEC)
@@ -156,6 +162,7 @@ static GDBusConnection *wk_bus(struct ask *A)
 	GError *err = NULL;
 	char *addr = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, NULL, &err);
 	if (!addr) {
+		fprintf(stderr, "glassine-planner: search: no session bus: %s\n", err ? err->message : "?");
 		g_clear_error(&err);
 		return NULL;
 	}
@@ -163,6 +170,7 @@ static GDBusConnection *wk_bus(struct ask *A)
 								G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, NULL, &err);
 	g_free(addr);
 	if (!A->bus) {
+		fprintf(stderr, "glassine-planner: search: cannot connect to the session bus: %s\n", err ? err->message : "?");
 		g_clear_error(&err);
 		return NULL;
 	}
@@ -177,20 +185,43 @@ static GDBusConnection *wk_bus(struct ask *A)
 	return A->bus;
 }
 
-static int classify(GError *e)
+/* what a failed call means. The bus names GLib knows (ServiceUnknown, NoReply, Spawn*) come as a GDBusError, the
+ * service's own (org.glassine.Search1.Error.*) as remote errors. *retry: worth one more try (the service was being
+ * started, or went away as it was asked) */
+static int classify(GError *e, bool *retry)
 {
-	if (e && g_dbus_error_is_remote_error(e)) {
+	*retry = false;
+	if (!e)
+		return ST_FAILED;
+	if (g_error_matches(e, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN)) {
+		/* "was not provided by any .service files" / "not activatable": nothing starts it. Anything else (an
+		 * activation that failed, the name released as the call went) may pass */
+		if (strstr(e->message, "not provided by any .service") || strstr(e->message, "not activatable"))
+			return ST_GONE;
+		*retry = true;
+		return ST_FAILED;
+	}
+	if (g_error_matches(e, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) || g_error_matches(e, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY) ||
+	    g_error_matches(e, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT) || g_error_matches(e, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT) ||
+	    g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CLOSED) || g_error_matches(e, G_DBUS_ERROR, G_DBUS_ERROR_DISCONNECTED) ||
+	    (e->domain == G_DBUS_ERROR && e->code >= G_DBUS_ERROR_SPAWN_EXEC_FAILED && e->code <= G_DBUS_ERROR_SPAWN_FAILED)) {
+		*retry = true;
+		return ST_FAILED;
+	}
+	if (g_dbus_error_is_remote_error(e)) {
 		char *n = g_dbus_error_get_remote_error(e);
-		int st = ST_GONE;
+		int st = ST_FAILED; /* a refusal the planner does not know is not "the service is not there" */
 		if (n && !strcmp(n, "org.glassine.Search1.Error.UnknownCollection"))
 			st = ST_UNKNOWN;
 		else if (n && (!strcmp(n, "org.glassine.Search1.Error.InvalidArgument") ||
 			       !strcmp(n, "org.glassine.Search1.Error.TextTooLarge")))
 			st = ST_REFUSED;
+		else if (n && !strcmp(n, "org.glassine.Search1.Error.ModelUnavailable"))
+			st = ST_GONE; /* a service that cannot answer is as none (FR-048) */
 		g_free(n);
 		return st;
 	}
-	return ST_GONE; /* no service, no bus, no answer in time: the service is not there (Scenario 7) */
+	return ST_FAILED;
 }
 
 static int wk_call(struct ask *A, const char *method, GVariant *params, GVariant **out, int ms)
@@ -199,18 +230,52 @@ static int wk_call(struct ask *A, const char *method, GVariant *params, GVariant
 	if (!b) {
 		g_variant_ref_sink(params);
 		g_variant_unref(params);
-		return ST_GONE;
+		return ST_GONE; /* no bus (logged by wk_bus) */
 	}
-	GError *err = NULL;
-	GVariant *r = g_dbus_connection_call_sync(b, BUS_NAME, BUS_PATH, BUS_IFACE, method, params, NULL, G_DBUS_CALL_FLAGS_NONE, ms, NULL,
-						  &err);
-	int st = r ? ST_OK : classify(err);
-	snprintf(A->err, sizeof A->err, "%s", err ? err->message : "");
-	g_clear_error(&err);
+	g_variant_ref_sink(params);
+	int st = ST_FAILED;
+	/* the service exits when idle and the bus starts it with the call: the first call after the connection was
+	 * made, or after a quiet while, is given the time a start takes; and one try more if it went the way of a start */
+	for (int attempt = 0; attempt < 2; attempt++) {
+		gint64 now = g_get_monotonic_time();
+		bool cold = !A->last_ok || now - A->last_ok > IDLE_GAP_US;
+		int tmo = cold && ms < T_ACTIVATE ? T_ACTIVATE : ms;
+		GError *err = NULL;
+		GVariant *r = g_dbus_connection_call_sync(b, BUS_NAME, BUS_PATH, BUS_IFACE, method, params, NULL, G_DBUS_CALL_FLAGS_NONE, tmo,
+							  NULL, &err);
+		bool retry = false;
+		if (r) {
+			A->last_ok = g_get_monotonic_time();
+			A->err[0] = 0;
+			if (out)
+				*out = r;
+			else
+				g_variant_unref(r);
+			g_variant_unref(params);
+			return ST_OK;
+		}
+		st = classify(err, &retry);
+		snprintf(A->err, sizeof A->err, "%s", err ? err->message : "");
+		char *name = !err ? NULL : g_dbus_error_is_remote_error(err) ? g_dbus_error_get_remote_error(err) : g_dbus_error_encode_gerror(err);
+		fprintf(stderr, "glassine-planner: search: %s failed after %d ms (try %d, %s): %s: %s\n", method,
+			(int)((g_get_monotonic_time() - now) / 1000), attempt + 1, st == ST_GONE ? "gone" : st == ST_FAILED ? "failed" : "refused",
+			name ? name : "?", A->err);
+		g_free(name);
+		bool closed = err && (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CLOSED) || g_dbus_connection_is_closed(b));
+		g_clear_error(&err);
+		A->last_ok = 0;
+		if (!retry || attempt)
+			break;
+		if (closed && !(b = wk_bus(A))) { /* the bus itself went: a new connection or none */
+			st = ST_GONE;
+			break;
+		}
+		if (ms > T_SHORT)
+			ms = T_SHORT; /* the first try had its time; the second is for a start that was in the way */
+	}
 	if (out)
-		*out = r;
-	else if (r)
-		g_variant_unref(r);
+		*out = NULL;
+	g_variant_unref(params);
 	return st;
 }
 
@@ -256,8 +321,9 @@ static void wk_job(struct ask *A, struct res *r, struct ask_plan *p)
 {
 	r->plan = p;
 	r->status = ST_OK;
-	if (wk_make(A) != ST_OK) {
-		r->status = ST_GONE;
+	int mk = wk_make(A);
+	if (mk != ST_OK) {
+		r->status = mk;
 		return;
 	}
 	int i = 0;
@@ -326,8 +392,11 @@ static void wk_query(struct ask *A, struct res *r, const struct req *q)
 	r->seq = q->seq;
 	r->status = ST_GONE;
 	for (int tries = 0; tries < 2; tries++) {
-		if (wk_make(A) != ST_OK)
+		int mk = wk_make(A);
+		if (mk != ST_OK) {
+			r->status = mk;
 			return;
+		}
 		GVariant *out = NULL;
 		int st = wk_call(A, "Query", g_variant_new("(ssu@a{sv})", ASK_COLLECTION, q->question, (guint)ASK_MAX,
 							   g_variant_new_array(G_VARIANT_TYPE("{sv}"), NULL, 0)), &out, T_QUERY);
@@ -362,8 +431,11 @@ static void wk_finish(struct ask *A, struct res *r)
 {
 	r->status = ST_GONE;
 	GVariant *out = NULL;
-	if (wk_call(A, "IndexState", g_variant_new("(s)", ASK_COLLECTION), &out, T_SHORT) != ST_OK)
+	int is = wk_call(A, "IndexState", g_variant_new("(s)", ASK_COLLECTION), &out, T_SHORT);
+	if (is != ST_OK) {
+		r->status = is;
 		return;
+	}
 	GVariant *d = g_variant_get_child_value(out, 0);
 	get_state(d, &r->st);
 	g_variant_unref(d);
@@ -686,7 +758,8 @@ int ask_dispatch(struct ask *A, struct store *s, struct ask_note *note)
 					}
 				} else {
 					memset(note, 0, sizeof *note);
-					note->seq = seq, note->asked = A->asked, note->how = AH_MISSING, note->shown = ASK_PAGE;
+					note->seq = seq, note->asked = A->asked, note->how = r->status == ST_FAILED ? AH_FAILED : AH_MISSING,
+					note->shown = ASK_PAGE;
 					note->foot_day = 0;
 				}
 				snprintf(note->question, sizeof note->question, "%s", A->question);

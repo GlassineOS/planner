@@ -58,6 +58,7 @@ static struct {
 	int finish_refusals;  /* FinishReread: the first n times the documents are still being read */
 	int state_waiting;    /* IndexState says so this many times */
 	bool kill_on_query;
+	bool weird_on_query;  /* an error the planner does not know */
 	struct ask *on_first_chunk; /* the person starts to write while the first chunk is accepted */
 	long long query_delay_ms;
 	long long fake_read;  /* -1: the number of documents */
@@ -196,7 +197,7 @@ static void on_call(GDBusConnection *c, const char *sender, const char *path, co
 		SS.nquery++;
 		snprintf(SS.last_query, sizeof SS.last_query, "%s", text);
 		long long delay = SS.query_delay_ms;
-		bool kill = SS.kill_on_query;
+		bool kill = SS.kill_on_query, weird = SS.weird_on_query;
 		GArray *sc = g_array_new(FALSE, FALSE, sizeof(double));
 		GPtrArray *ord = g_ptr_array_new();
 		/* by words: the best first (the asked entry's own text is the best answer: it is returned too) */
@@ -237,6 +238,10 @@ static void on_call(GDBusConnection *c, const char *sender, const char *path, co
 		g_mutex_unlock(&SS.lock);
 		if (delay)
 			g_usleep(delay * 1000);
+		if (weird) {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.glassine.Search1.Error.SomethingNew", "an error from a newer service");
+			return;
+		}
 		if (kill) {
 			g_dbus_method_invocation_return_dbus_error(inv, "org.glassine.Search1.Error.ModelUnavailable", "no model installed");
 			return;
@@ -326,7 +331,7 @@ static void ss_reset(void)
 	SS.nchunk = 0, SS.reread_submits = 0, SS.nremoved = 0;
 	SS.last_query[0] = 0;
 	SS.finish_refusals = SS.state_waiting = 0;
-	SS.kill_on_query = false, SS.on_first_chunk = NULL, SS.query_delay_ms = 0, SS.fake_read = -1, SS.give_nothing = false;
+	SS.kill_on_query = SS.weird_on_query = false, SS.on_first_chunk = NULL, SS.query_delay_ms = 0, SS.fake_read = -1, SS.give_nothing = false;
 	SS.fixed_hit[0] = 0;
 	g_mutex_unlock(&SS.lock);
 }
@@ -504,6 +509,15 @@ int main(int argc, char **argv)
 	g_mutex_init(&SS.lock);
 	SS.docs = g_ptr_array_new_with_free_func(sdoc_free);
 	SS.fake_read = -1;
+	if (argc > 2 && !strcmp(argv[1], "serve")) {
+		/* what the bus starts when the planner calls a service that is not running: it takes its time to come up
+		 * (the model loading), serves for a while and exits, as the real one does when idle */
+		g_usleep(atoi(argv[2]) * 1000);
+		ss_start();
+		g_usleep(10 * G_USEC_PER_SEC);
+		ss_stop();
+		return 0;
+	}
 	ss_start();
 	CHECK(SS.owned);
 
@@ -636,7 +650,58 @@ int main(int argc, char **argv)
 		ask_begin(A, &S, q->id, &e);
 		pump(3000, true, false);
 		CHECK_INT(NOTE.how, AH_RESULTS);
+		/* an error the planner does not know: the service is there, so it is not "isn't there" */
+		SS.weird_on_query = true;
+		got_note = false;
+		ask_begin(A, &S, q->id, &e);
+		pump(3000, true, false);
+		CHECK_INT(NOTE.how, AH_FAILED);
+		SS.weird_on_query = false;
 		gone();
+	}
+
+	/* ---- a service the bus starts with the call, slower than the old 5 s (it exits when idle): the first call waits for it ---- */
+	{
+		ss_reset();
+		ss_stop();
+		const char *xdg = getenv("XDG_DATA_HOME");
+		char exe[512], dirp[600], file[700];
+		ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+		exe[n > 0 ? n : 0] = 0;
+		snprintf(dirp, sizeof dirp, "%s/dbus-1/services", xdg ? xdg : "");
+		snprintf(file, sizeof file, "%s/org.glassine.Search1.service", dirp);
+		FILE *f = xdg && *xdg && n > 0 ? fopen(file, "w") : NULL;
+		if (f) { /* the test's own XDG_DATA_HOME (test/search.sh): the bus watches it */
+			fprintf(f, "[D-BUS Service]\nName=org.glassine.Search1\nExec=%s serve 7000\n", exe);
+			fclose(f);
+			g_usleep(500000);
+			fresh();
+			struct entry *q = write_entry(day, "where did I put the hinges for the garden shed?", 9000, 0);
+			struct ask_env e = env(0, false, 0, false);
+			got_note = false;
+			long long t0 = ms();
+			CHECK(ask_begin(A, &S, q->id, &e) != 0);
+			pump(20000, true, false);
+			long long took = ms() - t0;
+			CHECK(took > 6000); /* it did wait for the start */
+			CHECK(got_note && NOTE.how != AH_MISSING && NOTE.how != AH_FAILED);
+			gone();
+			unlink(file);
+			g_usleep(11 * G_USEC_PER_SEC); /* the started one exits */
+		} else
+			printf("(no XDG_DATA_HOME for the bus: the slow start is not tried)\n");
+		/* nothing activatable and nothing running: "isn't there", at once */
+		fresh();
+		struct entry *q = write_entry(day, "something to ask about?", 100, 0);
+		struct ask_env e = env(0, false, 0, false);
+		got_note = false;
+		long long t0 = ms();
+		CHECK(ask_begin(A, &S, q->id, &e) != 0);
+		pump(10000, true, false);
+		CHECK_INT(NOTE.how, AH_MISSING);
+		CHECK(ms() - t0 < 3000);
+		gone();
+		ss_start();
 	}
 
 	/* ---- batches at the interval, never while writing (FR-047, SC-006) ---- */

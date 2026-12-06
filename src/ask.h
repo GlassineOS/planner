@@ -123,7 +123,8 @@ enum ask_how {
 	AH_RESULTS, /* related things */
 	AH_NOTHING, /* the service answered nothing (related) */
 	AH_EMPTY,   /* the index is empty */
-	AH_MISSING  /* no service (or one that cannot answer) */
+	AH_MISSING, /* no service (or one that cannot answer a question: no model) */
+	AH_FAILED   /* the service is there and did not answer (no answer in time, an error the planner does not know) */
 };
 struct ask_row {
 	uint32_t id;           /* the entry (looked up in the store, FR-045) */
