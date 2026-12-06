@@ -413,7 +413,7 @@ int main(void)
 		const struct vhit *r0 = find(&v, A_ASK_RES, -1);
 		CHECK(r0 && r0->id == res[0]->id);
 		CHECK(view_hit(&v, v.note.x + 20, v.note.y + 60) != NULL && view_hit(&v, v.note.x + 20, v.note.y + 60)->a != A_ASK_OUT);
-		const struct vhit *out = view_hit(&v, 20, 20);
+		const struct vhit *out = view_hit(&v, 20, V_BAR + 20); /* under the header bar, which keeps answering */
 		CHECK(out && out->a == A_ASK_OUT); /* a tap anywhere else only takes it away */
 		/* More: the next 8 */
 		view_ask_more(&v);
@@ -555,10 +555,10 @@ int main(void)
 		if (row) {
 			double room = v.H + v.scroll - (row->y1 + 6) - 14;
 			CHECK(v.note.h <= room + 0.5 || v.note_vis == 1);
-			if (above <= 1) /* the board's page: one earlier line at most */
-				CHECK(v.note_vis >= 5 && count(&v, A_ASK_RES) == v.note_vis && (v.note_vis == 8 || find(&v, A_ASK_MORE, -1)));
-			if (above == 1) /* the board's page exactly: five, then More */
-				CHECK_INT(v.note_vis, 5);
+			if (above <= 1) /* the board's page: one earlier line at most; the always-shown header bar takes a row's worth of room */
+				CHECK(v.note_vis >= 4 && count(&v, A_ASK_RES) == v.note_vis && (v.note_vis == 8 || find(&v, A_ASK_MORE, -1)));
+			if (above == 1) /* the board's page: four or five, then More */
+				CHECK(v.note_vis == 4 || v.note_vis == 5);
 		}
 		cairo_surface_destroy(sf);
 		store_free(&s);

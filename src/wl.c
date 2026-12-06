@@ -1192,7 +1192,7 @@ static void choose_period(struct period p)
 		P.ask_end_ms = 0;
 	P.v.whole = false; /* a period chosen: its own template again */
 	if (P.v.journal)
-		P.v.scroll = 0;
+		P.v.scroll = 0, P.v.jr_page = 0, P.v.jr_open_pg = -1; /* another date opens on its first page (FR-009a) */
 	P.v.per = p;
 	P.v.ov = OV_NONE;
 	relayout_later();
@@ -1425,6 +1425,16 @@ static void tap_(double x, double y, bool finger)
 	if (finger && !v->ed && (v->ov == OV_NONE || v->ov == OV_PAGE) && (!h || h->a == A_NONE)) {
 		/* a finger tap on a field opens its text mode (FR-012); the pen never does */
 		const struct vfield *f = view_field_at(v, x, y);
+		if (f && v->journal) {
+			/* the journal never types from a tap (spec 003 FR-006, FR-039b): empty paper opens its row card, whose
+			 * Type opens text mode; under the header bar nothing answers */
+			if (y >= V_BAR && f->k == F_NEW) {
+				double top = f->y + floor((y + v->scroll - f->y) / 40.0) * 40.0;
+				v->jr_entry = 0, v->jr_ask = false, v->jr_pick = 0, v->jr_row_y = top, v->ov = OV_ENTRY;
+				relayout_later();
+			}
+			return;
+		}
 		if (f) {
 			tm_open(f);
 			return;
@@ -1518,6 +1528,11 @@ static void tap_(double x, double y, bool finger)
 		view_journal_close(v);
 		choose_period(period_of(h->arg, v->per.kind == (enum pkind)h->arg ? v->per.start : (v->today >= v->per.start && v->today <= period_end(v->per) ? v->today : v->per.start))); break;
 	case A_JR_CTL: v->jr_ctl = true; relayout_later(); break;
+	case A_JR_PAGE: /* a page mark of the header bar (FR-009a): the card, the tools and the reply note go with the page */
+		view_journal_pen(v);
+		view_jr_turn(v, h->arg);
+		relayout_later();
+		break;
 	case A_JR_HIDE: v->jr_ctl = v->jr_list = false; relayout_later(); break;
 	case A_JR_PAPER:
 		P.s.jr_blank = h->arg == 1;
@@ -1565,7 +1580,7 @@ static void tap_(double x, double y, bool finger)
 		break;
 	case A_JR_NEW: { /* the empty paper after the last entry: the pen goes on from there (FR-005) */
 		v->jr_ctl = v->jr_list = false;
-		view_jr_scroll(v, v->jr_new_y - 120);
+		view_jr_show(v, v->jr_new_y);
 		relayout_later();
 		break;
 	}
@@ -1573,7 +1588,11 @@ static void tap_(double x, double y, bool finger)
 	case A_JR_LIST: v->jr_list = !v->jr_list; relayout_later(); break;
 	case A_JR_GO: /* a line of the day's entries: that entry, the controls away */
 		v->jr_list = v->jr_ctl = false;
-		v->scroll = view_jr_scroll_to(v, h->id);
+		{
+			double ry = view_jr_scroll_to(v, h->id);
+			if (ry >= 0)
+				view_jr_show(v, ry);
+		}
 		relayout_later();
 		break;
 	case A_JR_DATE: v->ov = OV_MOVE, v->move = 0, v->back = OV_NONE, v->move_at = v->per.start; relayout_later(); break;
@@ -1681,9 +1700,9 @@ static void tap_(double x, double y, bool finger)
 	case A_ASK_OUT: /* a tap anywhere else takes it away and does nothing else (FR-043c) */
 		ask_gone();
 		break;
-	case A_JR_TYPE:
+	case A_JR_TYPE: /* an entry's card (id), or the row card (id 0): text mode for the entry, or for the open row */
 		for (int i = 0; i < v->nf; i++)
-			if (v->f[i].k == F_ENTRY && v->f[i].entry == h->id) {
+			if (h->id ? v->f[i].k == F_ENTRY && v->f[i].entry == h->id : v->f[i].k == F_NEW) {
 				v->ov = OV_NONE;
 				tm_open(&v->f[i]);
 				break;
@@ -2428,6 +2447,13 @@ static void finger_up(double x, double y)
 			relayout_later();
 			return;
 		}
+	}
+	if (P.v.journal && P.v.ov == OV_NONE && !P.v.tm && fabs(y - P.ty) >= 60 && fabs(y - P.ty) > 2 * fabs(x - P.tx) && P.v.jr_npg > 1) {
+		/* a swipe of a finger down or up turns the page; it writes nothing (FR-009a) */
+		view_journal_pen(&P.v);
+		if (view_jr_turn(&P.v, y < P.ty ? 1 : -1))
+			relayout_later();
+		return;
 	}
 	if (fabs(x - P.tx) < 12 && fabs(y - P.ty) < 12)
 		tap(x, y, true);
