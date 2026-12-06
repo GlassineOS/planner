@@ -168,6 +168,10 @@ struct pl_hand {
 /* the header bar's height (logical px): 60, and taller by as much as its title and its
  * subtitle grow with the text size (GlassineOS/shell spec 012), as the last layout found */
 double view_bar_h(void);
+/* where a popup of height h lies vertically in [top, bot] (below the header bar, above the screen's foot): clamped; or
+ * beside an item spanning [a0, a1] (gap away, below it, above it when above_first): the side where it fits, else clamped */
+double view_pop_clamp(double top, double bot, double y, double h);
+double view_pop_y(double top, double bot, double a0, double a1, double h, double gap, bool above_first);
 #define V_BAR view_bar_h()
 #define V_PAD 12 /* the page's inset */
 #define V_HITS 600 /* the days of a year: a target per day */

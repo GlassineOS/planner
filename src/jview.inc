@@ -550,11 +550,9 @@ static double jr_chip(struct ctx *c, double x, double y, const char *ic, const c
  * and the date's month take the same place) */
 static void jr_card_pos(struct view *v, const struct jgeom *g, const struct jrow *row, double CW, double hgt, double *px, double *py)
 {
-	double x = g->tx - 6, y = row ? row->y1 + 4 : v->H / 3;
-	if (row && y + hgt > v->H - 8) /* no room below: above its first line */
-		y = row->y0 - hgt - 8;
+	double x = g->tx - 6, top = v->scroll + V_BAR + POP_M, bot = v->H + v->scroll - POP_M;
 	*px = fmax(8, fmin(x, v->W - 8 - CW));
-	*py = fmax(8, fmin(y, v->H + v->scroll - 8 - hgt));
+	*py = row ? view_pop_y(top, bot, row->y0 - 4, row->y1, hgt, 4, false) : view_pop_clamp(top, bot, v->H / 3, hgt);
 }
 
 /* the time picker (board journal.ask time; the event page's − and + steppers, at touch size): the hour by 1, the minute by 5,
@@ -569,7 +567,7 @@ static void jr_time_pick(struct ctx *c, const struct entry *e, double cx, double
 		x = cx + CW + 14, y = cy;
 	else if (y + JR_TIME_H > v->H + v->scroll - 8)
 		y = cy - JR_TIME_H - 8;
-	y = fmax(8, y);
+	y = view_pop_clamp(v->scroll + V_BAR + POP_M, v->H + v->scroll - POP_M, y, JR_TIME_H);
 	v->pk_x = x, v->pk_y = y, v->pk_w = CW, v->pk_h = JR_TIME_H;
 	pop_frame(c, x, y, CW, JR_TIME_H);
 	UiFont qf = fpx(L->h1, 17), vf = fam(L->mono, 600, 0, 24);
@@ -609,7 +607,7 @@ static void jr_date_pick(struct ctx *c, const struct entry *e, double cx, double
 	const struct look *L = c->L;
 	struct view *v = c->v;
 	double hgt = 216 + rows * 46;
-	cy = fmax(8, fmin(cy, v->H + v->scroll - 8 - hgt));
+	cy = view_pop_clamp(v->scroll + V_BAR + POP_M, v->H + v->scroll - POP_M, cy, hgt);
 	v->pk_x = cx, v->pk_y = cy, v->pk_w = CW, v->pk_h = hgt;
 	v->pop_x = cx, v->pop_y = cy, v->pop_w = CW, v->pop_h = hgt;
 	pop_frame(c, cx, cy, CW, hgt);
@@ -643,10 +641,8 @@ static void jr_row_card(struct ctx *c)
 {
 	const struct look *L = c->L;
 	struct view *v = c->v;
-	double CW = v->land ? 420 : 392, hgt = 108, x = JR_TX - 6, y = v->jr_row_y + JR_PITCH + 4;
-	double bot = v->H + v->scroll - 8;
-	if (y + hgt > bot)
-		y = fmax(v->jr_row_y - hgt - 4, v->scroll + V_BAR + 8);
+	double CW = v->land ? 420 : 392, hgt = 108, x = JR_TX - 6;
+	double y = view_pop_y(v->scroll + V_BAR + POP_M, v->H + v->scroll - POP_M, v->jr_row_y, v->jr_row_y + JR_PITCH, hgt, 4, false);
 	v->pk_w = 0;
 	v->pop_x = x, v->pop_y = y, v->pop_w = CW, v->pop_h = hgt;
 	pop_frame(c, x, y, CW, hgt);
@@ -842,7 +838,7 @@ static void note_lay(struct ctx *c, struct nlay *g)
 		if (v->jr[i].id == n->asked)
 			row = &v->jr[i];
 	for (int pass = 0; pass < 2; pass++) {
-		g->y = (row ? row->y1 : v->H / 3.0) + 6;
+		g->y = fmax(v->scroll + V_BAR + POP_M, (row ? row->y1 : v->H / 3.0) + 6); /* never under the bar */
 		g->room = (v->H + v->scroll) - g->y - 14; /* the page area below the asked entry (H is the page, the status bar not in it) */
 		double want = fmax(NT_MIN_ROOM, 0.8 * (v->H - V_BAR)); /* room for the results the note holds, as far as the screen allows */
 		if (!row || g->room >= want || c->paint || pass)

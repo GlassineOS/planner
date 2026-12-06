@@ -2478,6 +2478,27 @@ static void page(struct ctx *c)
 
 /* ---- the (i) popover and the cog's menu (planner.css .pl-pop, .pl-mi) ---- */
 
+/* Where a popup lies up and down, in one place for every popup (the bar is always shown: nothing may lie under it).
+ * [top, bot] is the area it may take: below the header bar and above the screen's foot (in page coordinates when
+ * the page scrolls: scroll + V_BAR, scroll + H). pop_clamp keeps a popup of height h inside it (a taller one
+ * keeps its top); pop_y places one that belongs to an item spanning [a0, a1], gap away from it: on the preferred
+ * side (below, above with above_first) when it fits there, else on the other side, else clamped */
+#define POP_M 8.0
+double view_pop_clamp(double top, double bot, double y, double h)
+{
+	return fmax(top, fmin(y, bot - h));
+}
+
+double view_pop_y(double top, double bot, double a0, double a1, double h, double gap, bool above_first)
+{
+	double below = a1 + gap, above = a0 - gap - h;
+	double want = above_first ? above : below, other = above_first ? below : above;
+	if (want < top || want + h > bot)
+		if (other >= top && other + h <= bot)
+			want = other;
+	return view_pop_clamp(top, bot, want, h);
+}
+
 static void pop_frame(struct ctx *c, double x, double y, double w, double h)
 {
 	const struct look *L = c->L;
@@ -3140,7 +3161,7 @@ static void jr_place_card(struct ctx *c)
 	if (to)
 		snprintf(name, sizeof name, "%s", to->name), href = to->href;
 	int n = jr_cal_pending(c->s, href);
-	double w = fmin(v->W - 32, 420), h = 170, x = (v->W - w) / 2, y = (v->H - h) / 2;
+	double w = fmin(v->W - 32, 420), h = 170, x = (v->W - w) / 2, y = view_pop_clamp(BAR + POP_M, v->H - POP_M, (v->H - h) / 2, h);
 	pop_frame(c, x, y, w, h);
 	char q[200];
 	if (n == 1)
@@ -3660,8 +3681,8 @@ static void title_card(struct ctx *c)
 		double r, b;
 		field_extent(&e->f, &r, &b);
 		double fx = f ? f->x : 16, fy = f ? f->y : v->H / 3, fw = f ? f->w : v->W - 32;
-		double w = fmin(v->W - 16, fmax(fw, r + 20)), h = fmin(v->H - 16, b + 16), x = fmin(fx, v->W - 8 - w),
-		       y = fmax(8, fmin(fy, v->H - 8 - h));
+		double w = fmin(v->W - 16, fmax(fw, r + 20)), h = fmin(v->H - BAR - 2 * POP_M, b + 16), x = fmin(fx, v->W - 8 - w),
+		       y = view_pop_clamp(BAR + POP_M, v->H - POP_M, fy, h);
 		pop_frame(c, x, y, w, h);
 		if (c->paint) {
 			cairo_save(c->cr);
@@ -5058,10 +5079,9 @@ static void event_card(struct ctx *c)
 	double qh = ask ? 20 + 8 : 0, inkh = fmax(30, (bt - top) * k + 4), roh = ro ? nlh * 1.35 + 15 : 0,
 	       nqh = nask ? 30 : 0, bh = nask ? 158 : 60, hgt = 8 + qh + inkh + 8 + 31 + roh + nth + nqh + bh;
 	double x = ve ? ve->tx : v->W - 8 - CW, y = ve ? ve->y + ve->th + 6 : v->H / 3;
-	if (ve && y + hgt > v->H - 8) /* no room below: above the title */
-		y = ve->y - 6 - hgt;
 	x = fmax(8, fmin(x, v->W - 8 - CW));
-	y = fmax(BAR + 4, fmin(y, v->H - 8 - hgt));
+	y = ve ? view_pop_y(BAR + POP_M, v->H - POP_M, ve->y, ve->y + ve->th, hgt, 6, false) /* under the title, above it where there is no room */
+	       : view_pop_clamp(BAR + POP_M, v->H - POP_M, y, hgt);
 	v->pop_x = x, v->pop_y = y, v->pop_w = CW, v->pop_h = hgt;
 	if (ask)
 		xout_paint(c);
@@ -5196,10 +5216,9 @@ static void scope_card(struct ctx *c)
 	double flh = 0, fw = ui_text_w(&c->g, &ff, t, &flh), facth = fw > CW - 24 ? 2 * flh * 1.3 + 14 : 31;
 	double hgt = 8 + 28 + inkh + 8 + facth + noteh + 10 + acth + 12;
 	double x = ve ? ve->tx : v->W - 8 - CW, y = ve ? ve->y + fmax(ve->h, ve->th) + 6 : v->H / 3;
-	if (ve && y + hgt > v->H - 8)
-		y = ve->y - 6 - hgt;
 	x = fmax(8, fmin(x, v->W - 8 - CW));
-	y = fmax(BAR + 4, fmin(y, v->H - 8 - hgt));
+	y = ve ? view_pop_y(BAR + POP_M, v->H - POP_M, ve->y, ve->y + fmax(ve->h, ve->th), hgt, 6, false)
+	       : view_pop_clamp(BAR + POP_M, v->H - POP_M, y, hgt);
 	v->pop_x = x, v->pop_y = y, v->pop_w = CW, v->pop_h = hgt;
 	if (v->sc_kind == SC_DELETE)
 		xout_paint(c);
@@ -5658,7 +5677,7 @@ static void page_ask(struct ctx *c)
 	const struct look *L = c->L;
 	struct view *v = c->v;
 	struct entry *e = store_get(c->s, v->title);
-	double w = v->W - 2 * 40, x = 40, y = BAR + 200, h = 196;
+	double w = v->W - 2 * 40, x = 40, h = 196, y = view_pop_clamp(v->scroll + BAR + POP_M, v->scroll + v->H - POP_M, v->scroll + BAR + 200, h);
 	v->pop_x = x, v->pop_y = y, v->pop_w = w, v->pop_h = h;
 	pop_frame(c, x, y, w, h);
 	UiFont hf = fpx(L->h1, 20), bf = L->body, sf = fpx(L->body, 13);
@@ -6144,6 +6163,7 @@ static void ed_dialog(struct ctx *c)
 	double hh = ui_text_wrap(&mg, &hf, title, 0, 0, w - 40, 2, 1.2, L->ink), bh = ui_text_wrap(&mg, &bf, body, 0, 0, w - 40, 3, 1.45, L->ink),
 	       sfh = ui_text_wrap(&mg, &sf, soft, 0, 0, w - 40, 4, 1.45, L->soft);
 	double h = 18 + hh + 8 + bh + 8 + sfh + 16 + 40 + 18;
+	y = view_pop_clamp(BAR + POP_M, v->H - POP_M, y, h);
 	if (!c->paint)
 		v->pop_x = x, v->pop_y = y, v->pop_w = w, v->pop_h = h;
 	pop_frame(c, x, y, w, h);
