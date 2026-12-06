@@ -801,6 +801,8 @@ static const char *note_small(const struct view *v, const struct ask_note *n, ch
 {
 	if (n->how == AH_MISSING)
 		return "Without it the paper can’t look by meaning.";
+	if (n->how == AH_FAILED)
+		return "Ask again in a moment; the planner goes on as before.";
 	if (n->how == AH_EMPTY) {
 		static const char *const S[4] = {
 			"The planner hands its entries over once a day; something written today may be found tomorrow.",
@@ -821,7 +823,7 @@ static const char *note_small(const struct view *v, const struct ask_note *n, ch
 
 static const char *note_msg(const struct ask_note *n)
 {
-	return n->how == AH_MISSING ? "The search service isn’t there." : n->how == AH_EMPTY ? "Nothing is in the index yet." : "Nothing related found.";
+	return n->how == AH_MISSING ? "The search service isn’t there." : n->how == AH_FAILED ? "The search service didn’t answer." : n->how == AH_EMPTY ? "Nothing is in the index yet." : "Nothing related found.";
 }
 
 /* where the note lies and what it shows of its contents. In the layout pass the page may move for room

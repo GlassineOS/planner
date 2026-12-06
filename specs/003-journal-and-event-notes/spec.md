@@ -156,7 +156,10 @@ device" again, **Then** the entries stay on the device and nothing more is sent.
 
 **Given** a system whose search service isn't there or whose index is still empty, **When**
 the person taps "Ask" on an entry's card, **Then** the reply note says so in one line and
-offers a keyword search over the same entries.
+offers a keyword search over the same entries. **Given** a service that is there but is
+started by the call (it exits when idle) or does not answer, **Then** the planner waits for
+the start and shows nothing until the answer comes, and says "isn't there" only when
+there is none.
 
 ### Scenario 10 – The paper in portrait and landscape (Priority: P3)
 
@@ -460,7 +463,14 @@ nothing is kept; it is changed only in the day view.
   index was last brought up to date, in its foot, as the date of the newest entry it knows.
 - **FR-048**: **Keyword fallback.** The same "Ask" without the service, with an empty index
   or with the service answering nothing gives a reply note that says so in one line and
-  offers search of 001 FR-050 over the same text.
+  offers search of 001 FR-050 over the same text. "Without the service" means that none
+  exists: no session bus, no running or startable service, or one that cannot answer a
+  question (no model). A service that exits when idle is started by the call: the planner
+  gives the start the time the bus allows (25 s) and tries once more before it reports, and
+  the reply note shows nothing meanwhile (FR-041). A service that is there and does not
+  answer in time, or answers with an error the planner does not know, gives its own line
+  ("The search service didn't answer."), never "isn't there". Every failed call is written to
+  the planner's standard error with the bus's error name and message.
 
 ### Settings
 
