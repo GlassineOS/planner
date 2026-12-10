@@ -108,9 +108,9 @@ are not counted as hidden entries, and are still synced and shown in other apps.
 the deletion arrives, **Then** the page says "This event was deleted elsewhere." with Keep it (it is
 written again, as it is on the page) and Close.
 
-### Scenario 10 – Outside entries in a handwriting font or another hand (Priority: P3)
+### Scenario 10 – Outside entries in a handwriting font, another hand or the person's hand (Priority: P3)
 
-**Given** the person picked Patrick Hand for outside entries in the planner's settings, **When**
+**Given** the person picked Patrick Hand for their work calendar in the planner's settings, **When**
 "team call" arrives from their phone, **Then** the day agenda shows its title in that font, upright
 and even, in the pen colour, plainly not their hand, where their own events are their ink. The same
 holds with Another hand, the title then written in a neat, upright hand. **When** they write
@@ -119,8 +119,12 @@ change "call" to "meeting" in text mode, **Then** "meeting" is shown as the pers
 are (001 FR-014) and "team" stays in the font. **When** they pick Typed again, **Then** the
 outside words are typed in the voice's text face in one refresh of each view.
 
+**Given** the person picked My hand for their own calendar and Another hand for a shared one, **When**
+"dentist" arrives in their own calendar and "team call" in the shared one, **Then** "dentist" is
+written in their hand, from their nicest writing, and "team call" in a hand plainly not theirs.
+
 **Given** the handwriting generator isn't installed, **When** the person opens the planner's
-settings, **Then** Another hand is shown as unavailable with one sentence why, and Typed and the
+settings, **Then** Another hand and My hand are shown as unavailable with one sentence why, and Typed and the
 fonts can be picked.
 
 ### Scenario 11 – Where new entries go (Priority: P2)
@@ -149,12 +153,13 @@ and events still go where they went.
   moves the entry there with its ink, its reading and its edits. A repeating event moves as a
   whole series.
 - **FR-004**: The planner's settings (001 FR-053) list the calendars with a Show switch each, all
-  on at first, the "New entries go to" row (FR-002), and one line saying that calendars are added
+  on at first, and how each one's words are shown (FR-016), the "New entries go to" row (FR-002), and one line saying that calendars are added
   in Settings, which opens Settings' accounts page. When the settings don't fit one page they take
   pages, turned with ‹ and › beside Close; turned, they show in two columns. Hiding a calendar changes only the planner's views: its entries are still in the
   store, synced and shown by other apps, and are not counted or listed as hidden entries (001
   FR-028). Showing it again brings them back in one refresh.
-- **FR-005**: Views don't mark entries by calendar beyond FR-003: no colours or patterns.
+- **FR-005**: Views don't mark entries by calendar beyond FR-003 and the way the person chose to show
+  each calendar's words (FR-016): no colours or patterns.
 
 ### Outside entries
 
@@ -181,26 +186,30 @@ and events still go where they went.
 - **FR-015**: When an entry whose card or page is open is changed elsewhere, the card or page shows
   the new version at once; when it is deleted elsewhere, the page says so with Keep it and Close
   (Scenario 9), and a card closes.
-- **FR-016**: **Outside entries.** The planner's settings (001 FR-053) have an "Outside entries"
-  row right after Calendars, naming the current choice with a sample. Its sheet, "Show their
-  words", offers Typed (the default), a handwriting font from the shipped set (Patrick Hand, the
-  default font, and Itim), and Another hand. Each choice shows the sample as it would show it: one
-  made-up event title, picked at random from a fixed list each time the sheet opens. With a font,
-  outside words are set in it, upright and even, in the pen colour. With Another hand, the planner
-  hands each outside field's text to its writing region as text from elsewhere (handwriting 007
-  FR-026), and its words are shown written in the device's other hand (handwriting 007 FR-027).
-  Either is the same for every calendar (FR-005: no marking by calendar). Another hand is offered
-  only while the system announces it available (handwriting 007 FR-004); otherwise it can't be
-  picked and says in one sentence why ("Another hand needs the handwriting generator, which isn't
-  installed."). When Another hand stops being available, outside entries are typed from the next
-  drawing of each view; a font, once chosen, stays chosen when the generator arrives.
-- **FR-017**: Only the outside text is in the font or the other hand, which is plainly not the
-  person's hand: a word the person changes or adds in text mode is theirs from then on and shown as
-  001 FR-014 says; ink they write is their ink; a word keeps the font or the other hand until the
+- **FR-016**: **Outside entries.** How a calendar's words are shown is chosen per calendar: each
+  calendar's line in the planner's settings (FR-004) names its choice with a sample, and a tap opens
+  its sheet, "Show their words", which offers Typed (the default, also for a calendar added later), a
+  handwriting font from the shipped set (Patrick Hand, the default font, and Itim), Another hand and
+  My hand. Each choice shows the sample as it would show it: one made-up event title, picked at random
+  from a fixed list each time the sheet opens. With a font, outside words are set in it, upright and
+  even, in the pen colour. With Another hand or My hand, the planner hands each outside field's text
+  to its writing region as text from elsewhere (handwriting 007 FR-026), and its words are shown
+  written in the device's other hand (handwriting 007 FR-027) or in the person's own hand, from their
+  nicest writing (handwriting 007 FR-006a). Another hand is offered only while the system announces
+  it available, My hand only while the person's style is ready (handwriting 007 FR-004); otherwise
+  the choice can't be picked and says in one sentence why ("Another hand needs the handwriting
+  generator, which isn't installed.", "My hand needs your style, which isn't ready yet: write a few
+  more prompts."). When either stops being available, that calendar's outside entries are typed from
+  the next drawing of each view; the choice stays and applies again when it is available. A font,
+  once chosen, stays chosen when the generator arrives.
+- **FR-017**: Only the outside text is in the font, the other hand or the person's hand (a font and the
+  other hand are plainly not the person's hand; their own hand is still generated ink, marked as such,
+  handwriting 007 FR-028): a word the person changes or adds in text mode is theirs from then on and shown as
+  001 FR-014 says; ink they write is their ink; a word keeps the font or the hand until the
   person changes it, also after the planner is closed and opened. Set in Autograph (001 FR-011)
   changes only the person's read ink, never the outside words. Read-only and cancelled outside
   entries (FR-020, FR-011a) are shown the same way.
-- **FR-018**: With Another hand, outside text is written in the other hand once, when it arrives or changes, and kept
+- **FR-018**: With Another hand or My hand, outside text is written in that hand once, when it arrives or changes, and kept
   (handwriting 007 FR-030): drawing, scrolling and opening a period never make it again. Text not
   ready when its widget is drawn is shown typed and replaced at most once, in one refresh of only
   that widget, never while the pen writes (FR-014). The entry's text, search and what other apps see
@@ -275,7 +284,7 @@ and events still go where they went.
 | iCalendar repeat rules, exceptions and time zones (RFC 5545) | consumed | — | — |
 | Settings' accounts page, opened by its page argument | consumed | 1 | GlassineOS/shell spec 014 FR-001 |
 | Interleaf and the voices | consumed | current | `GlassineOS/ui` |
-| Text from elsewhere in another hand, and its availability | consumed | draft | `GlassineOS/handwriting` spec 007 (FR-004, FR-026, FR-027, FR-030) |
+| Text from elsewhere in another hand or the person's, and its availability | consumed | draft | `GlassineOS/handwriting` spec 007 (FR-004, FR-006a, FR-026, FR-027, FR-030) |
 
 ## Device scope and risk
 
@@ -304,13 +313,14 @@ Host level, against a store with several calendars (a stand-in, or pim 001's tes
 - an outside change arriving during a stroke shows only after the pause; a deletion while the page is
   open shows the notice;
 - with a font: outside words in it, the person's edits and ink as with Typed, the stored text byte
-  for byte the same; with Another hand and a stand-in generator: outside words come in the other hand, the person's
+  for byte the same; with Another hand or My hand and a stand-in generator: outside words come in that hand, two
+  calendars with different choices each in their own, the person's
   text-mode edits and ink as with Typed, the mark kept through closing and opening; with the
   generator unavailable, the row's sentence and typed outside words; the entry's stored text is byte
   for byte the same with either choice;
 - offscreen renders of the scope cards, the read-only card, the event page with Calendar, "Also:" and
   another zone, the planner's calendar settings with "New entries go to" and its sheet, and the
-  Outside entries sheet with each font, in each voice;
+  a calendar's "Show their words" sheet with each font, in each voice;
 - "New entries go to": a pick sets the store's default, which other clients read, and a new entry
   of that kind goes there.
 
@@ -359,8 +369,9 @@ Hardware: refresh counts when a sync brings changes into an open week, supervise
 - **The same appointment in two calendars**: two events, side by side in lanes; nothing merges them.
 - **A title of mixed origin** (outside words, the person's ink and the person's typed edits): each
   part is shown as its own (FR-017), in reading order on the title's line.
-- **The handwriting generator is removed with Another hand chosen**: outside entries are typed from
-  the next drawing of each view; the choice stays and applies again when it comes back.
+- **The handwriting generator is removed with Another hand or My hand chosen** (or, for My hand, the
+  person's samples are erased): those calendars' outside entries are typed from the next drawing of
+  each view; the choice stays and applies again when it is available.
 
 ## Assumptions
 
@@ -387,8 +398,9 @@ Hardware: refresh counts when a sync brings changes into an open week, supervise
 Needed in GlassineOS/ui `designs/planner` before implementation: the scope card after a drag, after
 writing, and on the delete card (three and two choices); the read-only card and page; an outside
 event typed in the day agenda next to a handwritten one; the same in another hand, with the person's
-ink and an edited word in its title; the planner's settings with the "Outside entries" row and its
-sheet (Typed, the fonts, Another hand available and unavailable) and the "New entries go to" row and
+ink and an edited word in its title; the same in the person's hand; the planner's settings with each
+calendar's line naming its choice, and its sheet (Typed, the fonts, Another hand and My hand available
+and unavailable) and the "New entries go to" row and
 sheet, on two pages; an outside event's page with Calendar,
 "Also:" and the other zone's times; the "deleted elsewhere" notice; the planner's settings with the
 calendar list and the line to Settings. Each in portrait and landscape.
