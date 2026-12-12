@@ -16,10 +16,23 @@ static UiFont font(const char *fam, int w, int it, float px, int sc, float ls, i
 	return (UiFont){ fam, w, it, px, sc, ls, tcase };
 }
 
+static bool pencil; /* boxes and rules drawn by hand, GlassineOS/ui's (Scrapbook) */
+
+static int voice_of(const char *n)
+{
+	return !n                        ? V_WHITE :
+	       !strcmp(n, "editorial")   ? V_EDITORIAL :
+	       !strcmp(n, "stationery")  ? V_STATIONERY :
+	       !strcmp(n, "scrapbook")   ? V_SCRAPBOOK :
+					   V_WHITE;
+}
+
 void look_init(struct look *L, const char *voice)
 {
 	memset(L, 0, sizeof *L);
-	L->voice = voice && !strcmp(voice, "editorial") ? V_EDITORIAL : voice && !strcmp(voice, "stationery") ? V_STATIONERY : V_WHITE;
+	L->voice = voice_of(voice);
+	pencil = L->voice == V_SCRAPBOOK;
+	L->caps = L->voice == V_EDITORIAL || L->voice == V_STATIONERY;
 	L->uv = ui_voice_find(voice);
 	ui_flex_look(L->uv, &L->fx);
 	/* the E-ink scheme (web/tokens.css: eink, stationery-eink) */
@@ -69,6 +82,27 @@ void look_init(struct look *L, const char *voice)
 		L->bar_rule = 3;
 		L->tick_shape = 1;
 		L->ev_bar = 1;
+		break;
+	case V_SCRAPBOOK:
+		L->text = "Nunito";
+		L->head = "Shantell Sans";
+		L->label = font(L->head, 600, 0, 14.5f, 0, 0.01f, UI_CASE_NONE);
+		L->wlabel = font(L->head, 700, 0, 14, 0, 0, UI_CASE_NONE);
+		L->tag = font(L->text, 400, 0, 13, 0, 0, UI_CASE_NONE);
+		L->h1 = font(L->head, 700, 0, 22, 0, 0, UI_CASE_NONE);
+		L->sub = font(L->text, 400, 0, 13, 0, 0, UI_CASE_NONE);
+		L->num = font(L->head, 700, 0, 16, 0, 0, UI_CASE_NONE);
+		L->more = font(L->head, 500, 0, 13, 0, 0, UI_CASE_NONE);
+		L->ui_r = 13;
+		L->card_r = 18;
+		L->wg_r = 18;
+		L->edge = 2;
+		L->wg_edge = L->ink;
+		L->row_w = 1, L->row_c = L->rule, L->row_dash = 0;
+		L->bar_rule = 1.5;
+		L->tick_shape = 0;
+		/* scrapbook-eink: the bar is kraft card */
+		L->bar_bg = RGB(0xdddddd);
 		break;
 	default:
 		L->text = L->head = "EB Garamond";
@@ -174,6 +208,11 @@ void lk_fill(cairo_t *cr, ui_col c)
 /* an inset keyline (CSS inset box-shadow): lw inside the box */
 void lk_stroke_box(cairo_t *cr, double x, double y, double w, double h, double r, double lw, ui_col c)
 {
+	if (pencil && lw >= 1) {
+		UiGc g = { cr, 1, NULL };
+		ui_stroke_rrect(&g, x, y, w, h, fmin(r, fmin(w, h) / 2), lw, c, 2);
+		return;
+	}
 	cairo_save(cr);
 	if (fractional(cr)) {
 		snap_box(cr, &x, &y, &w, &h);
@@ -203,6 +242,11 @@ void lk_rule(cairo_t *cr, double x, double y, double w, double lw, ui_col c, int
 {
 	if (lw <= 0 || w <= 0)
 		return;
+	if (pencil) {
+		UiGc g = { cr, 1, NULL };
+		ui_hline(&g, x, y, w, lw, c, 4);
+		return;
+	}
 	cairo_save(cr);
 	src(cr, c);
 	double k = 1;

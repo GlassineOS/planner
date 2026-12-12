@@ -439,7 +439,7 @@ static void set_today(const char *d)
 	setenv("GLASSINE_PLANNER_TODAY", d, 1);
 }
 
-static const char *const VOICES[] = { "white", "editorial", "stationery" };
+static const char *const VOICES[] = { "white", "editorial", "stationery", "scrapbook" };
 static const int SZ[HW_KINDS][2][2] = { { { 250, 232 }, { 410, 330 } }, { { 262, 252 }, { 420, 430 } },
 					{ { 250, 232 }, { 410, 424 } }, { { 262, 252 }, { 330, 330 } } };
 
@@ -457,7 +457,7 @@ static void test_renders(void)
 			put_sample(cs == 0);
 		for (int i = 0; i < HW_KINDS; i++)
 			MODS[i].m->wake(MODS[i].inst, 1);
-		for (int v = 0; v < 3; v++)
+		for (int v = 0; v < 4; v++)
 			for (int k = 0; k < HW_KINDS; k++)
 				for (int sz = 0; sz < 2; sz++) {
 					if (k == HW_MONTH && cs == 1)

@@ -2519,6 +2519,10 @@ static void pop_frame(struct ctx *c, double x, double y, double w, double h)
 		cairo_rectangle(cr, x, y, w, h);
 		lk_fill(cr, L->paper);
 		lk_stroke_box(cr, x, y, w, h, 0, 1, L->ink);
+	} else if (L->voice == V_SCRAPBOOK) { /* a pencil line round the paper */
+		lk_rect(cr, x, y, w, h, L->card_r);
+		lk_fill(cr, L->paper);
+		lk_stroke_box(cr, x, y, w, h, L->card_r, 2, L->ink);
 	} else { /* 0 0 0 1px ink, 0 3px 0 shade */
 		lk_rect(cr, x - 1, y + 2, w + 2, h + 2, L->card_r + 1);
 		lk_fill(cr, L->shade);
@@ -2776,12 +2780,10 @@ static void sheet_hidden(struct ctx *c)
 	UiFont h2 = fpx(L->h1, 21);
 	tc(c, &h2, "Not shown in this layout", 16, y + 14 + 20, 0, W - 140, L->ink);
 	UiFont bf = L->voice == V_WHITE ? fam(L->mono, 600, 0, 11.5f) : L->label;
-	if (L->voice != V_WHITE)
-		bf.px = L->voice == V_EDITORIAL ? 16 : 17;
-	bf.tcase = UI_CASE_UPPER;
-	bf.ls = 0.08f;
-	if (L->voice != V_WHITE)
-		bf.tcase = UI_CASE_LOWER, bf.smallcaps = 1;
+	if (L->voice == V_WHITE)
+		bf.tcase = UI_CASE_UPPER, bf.ls = 0.08f;
+	else if (L->caps)
+		bf.px = L->voice == V_EDITORIAL ? 16 : 17, bf.ls = 0.08f;
 	double bw = tw(c, &bf, "Close") + 28;
 	box(c, W - 16 - bw, y + 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
 	tc(c, &bf, "Close", W - 16 - bw / 2, y + 34, 1, 0, L->ink);
@@ -4996,7 +4998,7 @@ void view_paint_refused(const struct look *L, cairo_t *cr, double W, double H, s
 	UiFont h = fpx(L->h1, 30);
 	double hh = ui_text_wrap(&g, &h, "The planner needs handwriting", x, y, W - 112, 3, 1.2, L->ink);
 	y += hh + 18;
-	UiFont b = fam(L->text, 400, 0, L->voice == V_WHITE ? 17 : L->voice == V_EDITORIAL ? 18.5f : 20);
+	UiFont b = fam(L->text, 400, 0, !L->caps ? 17 : L->voice == V_EDITORIAL ? 18.5f : 20);
 	y += ui_text_wrap(&g, &b,
 			  "This system has no handwriting service. Everything in the planner is written with the pen, and the "
 			  "planner can’t read what you write without it.",

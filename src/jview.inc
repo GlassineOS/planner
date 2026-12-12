@@ -536,7 +536,7 @@ static double jr_chip(struct ctx *c, double x, double y, const char *ic, const c
 {
 	const struct look *L = c->L;
 	UiFont bf = btn_font(L); /* the board's .pj-chip: White's button as it is, the others' in plain mono 600 16 px */
-	if (L->voice != V_WHITE)
+	if (L->caps)
 		bf.family = L->mono, bf.weight = 600, bf.px = 16, bf.italic = 0, bf.smallcaps = 0, bf.ls = 0, bf.tcase = UI_CASE_LOWER;
 	double w = 14 + 20 + 8 + tw(c, &bf, label) + 16;
 	box(c, x, y, w, JR_BTN, L->ui_r, open ? 0 : L->edge, L->ink, open ? L->ink : L->paper);
