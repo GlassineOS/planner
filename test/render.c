@@ -17,7 +17,7 @@
 #include "outside.h"
 #include "sample.h"
 
-static const char *VOICES[] = { "white", "editorial", "stationery" };
+static const char *VOICES[] = { "white", "editorial", "stationery", "scrapbook" };
 static double SC;      /* 0: as the design, one pixel each */
 static int TEXT;       /* 0: the text size not set */
 static char DIR[64] = "out/renders";
@@ -320,7 +320,7 @@ int main(int argc, char **argv)
 	store_init(&s, NULL);
 	sample_fill(&s);
 	int today = day_today(), n = 0;
-	for (int vi = 0; vi < 3; vi++) {
+	for (int vi = 0; vi < 4; vi++) {
 		for (int i = 0; i < pl_ntemplates; i++) {
 			const struct tmpl *t = pl_templates[i];
 			for (int land = 0; land < 2; land++) {
@@ -722,7 +722,7 @@ int main(int argc, char **argv)
 	/* outside entries (planner spec 002, board sync.outside): "team call" from a phone and the
 	 * all-day "Spring holiday" typed beside the handwritten ones, then words written after the
 	 * typed title with the pen */
-	for (int vi = 0; vi < 3; vi++)
+	for (int vi = 0; vi < 4; vi++)
 		for (int inked = 0; inked < 2; inked++)
 			for (int land = 0; land < 2; land++) {
 				struct store o;
@@ -766,7 +766,7 @@ int main(int argc, char **argv)
 	static const char *const SC_N[] = { "sync.scope.drag", "sync.scope.first", "sync.scope.write", "sync.scope.delete",
 					    "sync.scope.delete-first" };
 	static const char T11[] = "DTSTART:20270311T100000\r\nDTEND:20270311T110000\r\n";
-	for (int vi = 0; vi < 3; vi++)
+	for (int vi = 0; vi < 4; vi++)
 		for (int k = 0; k < 5; k++)
 			for (int land = 0; land < 2; land++) {
 				bool first = k == 1 || k == 4;
@@ -864,7 +864,7 @@ int main(int argc, char **argv)
 	static const char *const CN[] = { "sync.settings", "sync.settings.hidden", "sync.page", "sync.readonly.card", "sync.readonly",
 					      "sync.deleted", "sync.defaults", "sync.defaults.more", "sync.defaults.pick",
 					      "sync.hand.settings.typed", "sync.hand.settings.font", "sync.hand.entry.page", "sync.hand" };
-	for (int vi = 0; vi < 3; vi++)
+	for (int vi = 0; vi < 4; vi++)
 		for (int k = 0; k < 13; k++)
 			for (int land = 0; land < 2; land++) {
 				struct store o;
@@ -936,7 +936,7 @@ int main(int argc, char **argv)
 		unsetenv("GLASSINE_PLANNER_TZ");
 	/* a long outside title beside another event: its typed words wrapped to its lane (spec 001
 	 * FR-018 as board event.wrap shows it for ink) */
-	for (int vi = 0; vi < 3; vi++) {
+	for (int vi = 0; vi < 4; vi++) {
 		struct store o;
 		store_init(&o, NULL);
 		sample_fill(&o);
@@ -952,14 +952,14 @@ int main(int argc, char **argv)
 		n++;
 		store_free(&o);
 	}
-	for (int vi = 0; vi < 3; vi++) {
+	for (int vi = 0; vi < 4; vi++) {
 		struct store j;
 		store_init(&j, NULL);
 		sample_fill(&j);
 		journal_shots(&j, VOICES[vi], &n);
 		store_free(&j);
 	}
-	for (int vi = 0; vi < 3; vi++) {
+	for (int vi = 0; vi < 4; vi++) {
 		char p[128];
 		snprintf(p, sizeof p, "%s/tmp.%s.png", DIR, VOICES[vi]);
 		remove(p);

@@ -79,8 +79,8 @@ static bool dark_at(cairo_surface_t *sf, double x, double y)
  * the library's look is the planner's own in each voice. */
 static void by_hand(struct store *s)
 {
-	static const char *const voices[] = { "white", "editorial", "stationery" };
-	for (int vi = 0; vi < 3; vi++) {
+	static const char *const voices[] = { "white", "editorial", "stationery", "scrapbook" };
+	for (int vi = 0; vi < 4; vi++) {
 		struct look L;
 		look_init(&L, voices[vi]);
 		CHECK(L.fx.ink == L.ink && L.fx.paper == L.paper && L.fx.soft == L.soft);
@@ -180,11 +180,11 @@ static void by_hand(struct store *s)
  * and the editor took no tap at all. */
 static void dialogs_scaled(struct store *s, struct view *v0)
 {
-	static const char *const voices[] = { "white", "editorial", "stationery" };
+	static const char *const voices[] = { "white", "editorial", "stationery", "scrapbook" };
 	static const enum ed_overlay dlg[] = { EO_USED, EO_DISCARD, EO_RESTORE };
 	static const enum ed_op primary[] = { ED_EDIT_ALL, ED_DISCARD, ED_RESTORE_YES };
 	static const double sizes[][2] = { { 702, 884 }, { 702, 896 }, { 936, 662 }, { 600, 800 } };
-	for (int vi = 0; vi < 3; vi++)
+	for (int vi = 0; vi < 4; vi++)
 		for (int si = 0; si < 4; si++)
 			for (int scale = 1; scale <= 3; scale++)
 				for (int di = 0; di < 3; di++) {

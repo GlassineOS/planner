@@ -1237,13 +1237,13 @@ int main(void)
 	 * target inside the window, in every voice and in years whose rows each hold a six-week
 	 * month; the arrows on the scopes' row, and a range and a single day's choice listed */
 	{
-		static const char *VO[] = { "white", "editorial", "stationery" };
+		static const char *VO[] = { "white", "editorial", "stationery", "scrapbook" };
 		struct period d = period_of(P_DAY, today);
 		int nc0 = s.nc;
 		store_choose(&s, period_of(P_DAY, day_from_ymd(2027, 4, 12)), day_from_ymd(2027, 4, 23), "day-diary");
 		struct period d26 = period_of(P_DAY, day_from_ymd(2027, 3, 26));
 		store_choose(&s, d26, d26.start, "day-agenda");
-		for (int vi = 0; vi < 3; vi++) {
+		for (int vi = 0; vi < 4; vi++) {
 			struct look LT;
 			look_init(&LT, VO[vi]);
 			for (int off = 0; off < 12; off++) {
@@ -1308,7 +1308,7 @@ int main(void)
 				store_choose(&s, w20, w20.start, "week-lists");
 			} else
 				store_choose(&s, pp, pp.start, "month-goals");
-			for (int vi = 0; vi < 3; vi++) {
+			for (int vi = 0; vi < 4; vi++) {
 				struct look LT;
 				look_init(&LT, VO[vi]);
 				for (int off = 0; off < 12; off++) {
@@ -1454,10 +1454,10 @@ int main(void)
 	/* a wrapped text's lines lh apart at every scale, as at scale 1 (pango alone spaced
 	 * them lh times the scale apart: an empty line in a dialog's paragraph at scale 2): glassine-ui 1.5.1 spaces them so */
 	{
-		static const char *const voices[] = { "white", "editorial", "stationery" };
+		static const char *const voices[] = { "white", "editorial", "stationery", "scrapbook" };
 		static const double scales[] = { 1, 1.25, 1.6, 2, 3 };
 		static const double lhs[] = { 1.2, 1.35, 1.45 };
-		for (int vi = 0; vi < 3; vi++)
+		for (int vi = 0; vi < 4; vi++)
 			for (int si = 0; si < 5; si++)
 				for (int li = 0; li < 3; li++) {
 					struct look K;

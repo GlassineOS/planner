@@ -213,8 +213,8 @@ int main(void)
 	struct store s;
 	store_init(&s, NULL);
 	sample_fill(&s);
-	static const char *VOICES[] = { "white", "editorial", "stationery" };
-	for (int vi = 0; vi < 3; vi++) {
+	static const char *VOICES[] = { "white", "editorial", "stationery", "scrapbook" };
+	for (int vi = 0; vi < 4; vi++) {
 		const UiVoice *uv = ui_voice_find(VOICES[vi]);
 		long d0, d1, d2;
 		ui_metrics_set(0, 1, 0, 0);

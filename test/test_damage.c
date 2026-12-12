@@ -241,7 +241,7 @@ int main(void)
 	setenv("GLASSINE_PLANNER_NOW", "860", 1);
 	pl_caches_off = getenv("DAMAGE_NOCACHE") != NULL;
 	view_ink_cache(getenv("DAMAGE_INKCACHE") != NULL); /* (a cached ink mask and a fresh one differ by a sub-pixel) */
-	static const char *VOICES[] = { "white", "editorial", "stationery" };
+	static const char *VOICES[] = { "white", "editorial", "stationery", "scrapbook" };
 	for (int s = 0; s < 2; s++) {
 		store_init(&S, NULL);
 		synth = s;
@@ -249,7 +249,7 @@ int main(void)
 			synth_fill(&S, 600, 7);
 		else
 			sample_fill(&S);
-		for (int v = 0; v < 3; v++)
+		for (int v = 0; v < 4; v++)
 			for (enum pkind k = P_DAY; k <= P_MONTH; k++)
 				run_view(VOICES[v], k);
 		store_free(&S);

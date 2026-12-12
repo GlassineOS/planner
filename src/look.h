@@ -9,7 +9,7 @@
 #include <glassine-ui.h>
 #include <glassine-ui-flex.h>
 
-enum { V_WHITE, V_EDITORIAL, V_STATIONERY };
+enum { V_WHITE, V_EDITORIAL, V_STATIONERY, V_SCRAPBOOK };
 
 struct look {
 	int voice;
@@ -32,9 +32,11 @@ struct look {
 	double row_w; ui_col row_c; int row_dash;    /* --v-row-rule */
 	double bar_rule;   /* 1.5 single, 3 double (editorial), 0 (stationery: a gilt line) */
 	int tick_shape;    /* 0 rounded, 1 square, 2 round */
+	bool caps;         /* labels in small capitals (editorial, stationery) */
 	int ev_bar;        /* editorial: a 3 px bar inside the block's left edge */
 };
 
+/* the last look_init's voice also says how lk_stroke_box and lk_rule draw: Scrapbook's with the pencil */
 void look_init(struct look *L, const char *voice);
 /* the person's voice: $GLASSINE_PLANNER_VOICE, else the shell's choice
  * ($XDG_CONFIG_HOME or ~/.config, glassine-shell/theme), else white */
