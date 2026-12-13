@@ -105,6 +105,10 @@ $(O)/proto/%-protocol.c $(O)/proto/%-client-protocol.h: | $(O)
 $(O)/wl.o: src/wl.c src/*.h $(PROTO_H) $(UI_DEP) $(HW_DEP) | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) $(HW_CFLAGS) -I$(O)/proto $(shell $(PKG_CONFIG) --cflags $(WL_PKGS)) -c -o $@ $<
 
+# the seat's keyboard, pointer and touch as its capabilities come and go
+$(O)/seat.o: src/seat.c src/seat.h | $(O)
+	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags wayland-client) -c -o $@ $<
+
 $(O)/pim.o: src/pim.c src/pim.h src/store.h | $(O)
 	$(CC) $(CFLAGS) $(PIM_CFLAGS) -c -o $@ $<
 
@@ -112,8 +116,8 @@ $(O)/pim.o: src/pim.c src/pim.h src/store.h | $(O)
 $(O)/askbus.o: src/askbus.c src/ask.h src/store.h | $(O)
 	$(CC) $(CFLAGS) $(PIM_CFLAGS) -c -o $@ $<
 
-$(O)/glassine-planner: $(O)/wl.o $(O)/pim.o $(O)/askbus.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
-	$(CC) $(CFLAGS) -I$(O)/proto -o $@ $(O)/wl.o $(O)/pim.o $(O)/askbus.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) \
+$(O)/glassine-planner: $(O)/wl.o $(O)/seat.o $(O)/pim.o $(O)/askbus.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) | $(O)
+	$(CC) $(CFLAGS) -I$(O)/proto -o $@ $(O)/wl.o $(O)/seat.o $(O)/pim.o $(O)/askbus.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) \
 	    $(SCREEN_LIBS) $(HW_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(PIM_LIBS) $(LDLIBS) $(UI_RPATH)
 
 # the planner as a client of the person's store: needs glassine-pim on the session bus
@@ -204,6 +208,11 @@ $(O)/test_speed: test/test_speed.c $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CO
 check-speed: $(O)/test_speed
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_speed
 
+# the seat's objects against a compositor in the test's process that makes a gone capability's objects inert (part of check)
+$(O)/test_seat: test/test_seat.c test/seat_stub.c test/seat_stub.h $(O)/seat.o test/t.h | $(O)
+	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags wayland-client wayland-server) -o $@ test/test_seat.c test/seat_stub.c $(O)/seat.o \
+	    $(shell $(PKG_CONFIG) --libs wayland-client wayland-server)
+
 $(O)/test_winsize: test/test_winsize.c src/winsize.h test/t.h | $(O)
 	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
 
@@ -216,7 +225,7 @@ $(O)/render: test/render.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ
 $(O)/test_damage: test/test_damage.c $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_popup $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_winsize $(O)/test_speed $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
+check: $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_popup $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_winsize $(O)/test_seat $(O)/test_speed $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
 	./$(O)/test_store
 	./$(O)/test_journal
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_ask
@@ -238,6 +247,7 @@ check: $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_editor
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_scale
 	./$(O)/test_winsize
+	./$(O)/test_seat
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_speed
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_damage
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_outside
