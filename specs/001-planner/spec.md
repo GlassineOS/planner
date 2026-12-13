@@ -523,7 +523,15 @@ it says that it needs the handwriting service and why, and doesn't start.
 ### Look
 
 - **FR-060**: The planner draws in Interleaf in the voice the person chose for the system,
-  and changes voice with it.
+  and changes voice with it. Its colours are the voice's for the display it is on: greys on
+  e-ink; the voice's paper, ink and pen on a colour screen, the person's writing in the pen's
+  colour.
+- **FR-060a**: Its text is in the voice's font, or in Autograph, the person's own handwriting, when
+  they chose it in Settings and it is installed. A change shows on the running planner.
+- **FR-060b**: The voice's ornaments have a place beside the writing, never on it: a small sticker
+  after the month's or the week's name in the header, where it fits, and one in the corner of an empty
+  Home widget with room for it. The pages to write on have none and no watermark; a voice without
+  ornaments shows none.
 - **FR-061**: Nothing animates. Input is answered in place, a period change or template
   switch is one refresh, and a change inside a widget refreshes only that widget's area.
   Opening or closing the details popup, its cogwheel menu, a hidden-entries list or a

@@ -1134,6 +1134,11 @@ static void bar(struct ctx *c)
 		double w1 = fmin(ui_text_w(&c->g, &f1, main, &h1), maxw);
 		if (w1 + 34 < maxw)
 			jr_mark(c, tx + w1 + 20, cy, 7, v->per.start);
+	} else if (!v->journal) { /* elsewhere a small sticker of the voice's, where it fits: the page before and after have another */
+		double sx0 = tx + fmax(ui_text_w(&c->g, &f1, main, NULL), ui_text_w(&c->g, &f2, sub, NULL)) + 12, dw, dh;
+		unsigned pick = (unsigned)(v->per.kind == P_WEEK ? week_number(v->per.start) : v->per.start / 30);
+		if (ui_decoration_size(L->uv, UI_ACCENT_SMALL, pick, &dw, &dh) && sx0 + dw <= lim - 12)
+			ui_decoration(&c->g, UI_ACCENT_SMALL, pick, sx0, cy - dh / 2);
 	}
 	if (c->paint) {
 		ui_text(&c->g, &f1, main, tx, top, 0, maxw, fg, &h1);
@@ -4169,6 +4174,8 @@ static void year(struct ctx *c)
 	UiFont lf = fam(L->text, 400, 0, 14);
 	UiGc mg = c->g;
 	mg.paint = 0;
+	if (!pend && W > v->H && ui_text_w(&mg, &lf, lead, NULL) > W - 32) /* turned, the height is the choices': one line */
+		snprintf(lead, sizeof lead, "Each %s shows its template. A single %s’s own choice wins over a range.", kn, kn);
 	double lh = ui_text_wrap(&mg, &lf, lead, 16, 64, W - 32, 3, 1.4, L->soft);
 	if (c->paint)
 		ui_text_wrap(&c->g, &lf, lead, 16, 64, W - 32, 3, 1.4, L->soft);

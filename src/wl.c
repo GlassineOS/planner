@@ -3118,10 +3118,11 @@ static void load_metrics(void)
 static bool reload_metrics(void)
 {
 	double a[4], b[4];
+	int f = ui_font_get();
 	ui_metrics_get(&a[0], &a[1], &a[2], &a[3]);
-	load_metrics();
+	load_metrics(); /* (and the person's font, GlassineOS/ui spec 006) */
 	ui_metrics_get(&b[0], &b[1], &b[2], &b[3]);
-	return memcmp(a, b, sizeof a) != 0;
+	return memcmp(a, b, sizeof a) != 0 || f != ui_font_get();
 }
 
 static void reload_voice(void)
