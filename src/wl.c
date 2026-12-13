@@ -33,6 +33,7 @@
 #include "winsize.h"
 #include "trace.h"
 #include "regions.h"
+#include "seat.h"
 #include "glassine-ink-v1-client-protocol.h"
 #include "tablet-v2-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
@@ -74,8 +75,7 @@ static struct {
 	struct wl_shm *shm;
 	struct xdg_wm_base *wm;
 	struct wl_seat *seat;
-	struct wl_touch *touch;
-	struct wl_pointer *pointer;
+	struct seat_in in; /* its keyboard, pointer and touch, as its capabilities come and go (seat.h) */
 	struct zwp_tablet_manager_v2 *tabman;
 	struct wl_surface *surf;
 	struct xdg_surface *xs;
@@ -186,7 +186,6 @@ static struct {
 	struct zwp_text_input_manager_v3 *tim;
 	struct zwp_text_input_v3 *ti;
 	bool ti_in, ti_on;
-	struct wl_keyboard *kbd;
 	struct xkb_context *xkb;
 	struct xkb_keymap *km;
 	struct xkb_state *ks;
@@ -2501,7 +2500,8 @@ static void t_motion(void *d, struct wl_touch *t, uint32_t time, int32_t id, wl_
 	finger_motion(P.px, P.py);
 }
 static void t_frame(void *d, struct wl_touch *t) {}
-static void t_cancel(void *d, struct wl_touch *t)
+/* the finger (or the button) is gone without its up: a drag is put back where it was, nothing is tapped */
+static void in_cancel(void)
 {
 	P.touch_id = -1;
 	content_end(&P.said);
@@ -2514,6 +2514,10 @@ static void t_cancel(void *d, struct wl_touch *t)
 		P.v.drag = 0, P.v.drag_end = 0;
 		relayout_later();
 	}
+}
+static void t_cancel(void *d, struct wl_touch *t)
+{
+	in_cancel();
 }
 static void t_shape(void *d, struct wl_touch *t, int32_t id, wl_fixed_t a, wl_fixed_t b) {}
 static void t_orient(void *d, struct wl_touch *t, int32_t id, wl_fixed_t o) {}
@@ -2864,20 +2868,19 @@ static void ti_done(void *d, struct zwp_text_input_v3 *t, uint32_t serial)
 }
 static const struct zwp_text_input_v3_listener ti_listener = { ti_enter, ti_leave, ti_preedit, ti_commit, ti_delete, ti_done };
 
+/* a capability gone (seat.h): what the finger, the button or a held modifier was doing ends with it */
+static void in_gone(void *d, uint32_t cap)
+{
+	if (cap == WL_SEAT_CAPABILITY_TOUCH || cap == WL_SEAT_CAPABILITY_POINTER)
+		in_cancel();
+	else if (cap == WL_SEAT_CAPABILITY_KEYBOARD && P.ks)
+		xkb_state_update_mask(P.ks, 0, 0, 0, 0, 0, 0); /* no key release comes: no modifier stays held */
+}
+
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps)
 {
-	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !P.kbd) {
-		P.kbd = wl_seat_get_keyboard(s);
-		wl_keyboard_add_listener(P.kbd, &kbd_listener, NULL);
-	}
-	if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !P.touch) {
-		P.touch = wl_seat_get_touch(s);
-		wl_touch_add_listener(P.touch, &touch_listener, NULL);
-	}
-	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !P.pointer) {
-		P.pointer = wl_seat_get_pointer(s);
-		wl_pointer_add_listener(P.pointer, &pointer_listener, NULL);
-	}
+	P.in.kl = &kbd_listener, P.in.pl = &pointer_listener, P.in.tl = &touch_listener, P.in.gone = in_gone;
+	seat_in_caps(&P.in, s, caps);
 }
 static void seat_name(void *d, struct wl_seat *s, const char *n) {}
 static const struct wl_seat_listener seat_listener = { seat_caps, seat_name };
