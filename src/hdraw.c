@@ -149,7 +149,11 @@ static void empty(const struct hw_card *c, const char *a, const char *b, struct 
 					: (UiFont){ L->text, 400, 1, 14, 0, 0, UI_CASE_NONE };
 	double x = c->body.x + 12, y = c->body.y + 14, w = c->body.w - 24, h;
 	ui_text(c->g, &af, a, x, y, 0, w, L->ink, &h);
-	ui_text_wrap(c->g, &bf, b, x, y + h + 6, w, 3, 1.35, L->soft);
+	double bh = ui_text_wrap(c->g, &bf, b, x, y + h + 6, w, 3, 1.35, L->soft), dw, dh;
+	/* a sticker of the voice's in the empty corner, where there is room under the words */
+	if (ui_decoration_size(L->uv, UI_ACCENT_MEDIUM, (unsigned)c->kind, &dw, &dh) && y + h + 6 + bh + 12 + dh <= c->body.y + c->body.h - 8 &&
+	    dw + 24 <= c->body.w)
+		ui_decoration(c->g, UI_ACCENT_MEDIUM, (unsigned)c->kind, c->body.x + c->body.w - 12 - dw, c->body.y + c->body.h - 8 - dh);
 	area(c, c->body, L->ui_r, pl);
 }
 

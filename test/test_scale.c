@@ -183,6 +183,8 @@ static cairo_surface_t *page(struct store *s, const char *voice, long *dark)
 {
 	struct look L;
 	look_init(&L, voice);
+	/* every colour is the voice's, in the scheme of the display (FR-060) */
+	CHECK(L.paper == L.uv->paper && L.ink == L.uv->ink && L.soft == L.uv->inkSoft && L.rule == L.uv->rule && L.pen == L.uv->pen);
 	int today = day_today();
 	struct view v = { .per = period_of(P_DAY, today), .today = today, .W = 702, .H = 896 };
 	view_ink_cache(true);

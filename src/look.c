@@ -9,8 +9,6 @@
 
 #include "look.h"
 
-#define RGB(x) (0xff000000u | (x))
-
 static UiFont font(const char *fam, int w, int it, float px, int sc, float ls, int tcase)
 {
 	return (UiFont){ fam, w, it, px, sc, ls, tcase };
@@ -35,15 +33,16 @@ void look_init(struct look *L, const char *voice)
 	L->caps = L->voice == V_EDITORIAL || L->voice == V_STATIONERY;
 	L->uv = ui_voice_find(voice);
 	ui_flex_look(L->uv, &L->fx);
-	/* the E-ink scheme (web/tokens.css: eink, stationery-eink) */
-	L->paper = RGB(0xffffff);
-	L->ink = RGB(0x111111);
-	L->soft = RGB(0x444444);
-	L->rule = RGB(0xbbbbbb);
-	L->shade = RGB(0xbbbbbb);
-	L->highlight = RGB(0xcccccc);
-	L->pen = RGB(0x111111);
-	L->gilt = RGB(0xbbbbbb);
+	/* the voice in the scheme of this display: greys on e-ink, colour on a colour screen (GlassineOS/ui spec 006) */
+	const UiVoice *u = L->uv;
+	L->paper = u->paper;
+	L->ink = u->ink;
+	L->soft = u->inkSoft;
+	L->rule = u->rule;
+	L->shade = u->shade;
+	L->highlight = u->highlight;
+	L->pen = u->pen;
+	L->gilt = u->gilt;
 	L->bar_bg = L->paper;
 	L->bar_fg = L->ink;
 	L->mono = "IBM Plex Mono";
@@ -84,8 +83,7 @@ void look_init(struct look *L, const char *voice)
 		L->ev_bar = 1;
 		break;
 	case V_SCRAPBOOK:
-		L->text = "Nunito";
-		L->head = "Shantell Sans";
+		L->text = L->head = "Shantell Sans";
 		L->label = font(L->head, 600, 0, 14.5f, 0, 0.01f, UI_CASE_NONE);
 		L->wlabel = font(L->head, 700, 0, 14, 0, 0, UI_CASE_NONE);
 		L->tag = font(L->text, 400, 0, 13, 0, 0, UI_CASE_NONE);
@@ -101,8 +99,8 @@ void look_init(struct look *L, const char *voice)
 		L->row_w = 1, L->row_c = L->rule, L->row_dash = 0;
 		L->bar_rule = 1.5;
 		L->tick_shape = 0;
-		/* scrapbook-eink: the bar is kraft card */
-		L->bar_bg = RGB(0xdddddd);
+		/* the bar is kraft card */
+		L->bar_bg = u->kraft;
 		break;
 	default:
 		L->text = L->head = "EB Garamond";
@@ -121,8 +119,8 @@ void look_init(struct look *L, const char *voice)
 		L->row_w = 1, L->row_c = L->rule, L->row_dash = 0;
 		L->bar_rule = 0;
 		L->tick_shape = 2;
-		/* stationery-eink: the leather bar is ink, its type gilt */
-		L->bar_bg = RGB(0x111111);
+		/* the leather bar, its type gilt */
+		L->bar_bg = u->leather;
 		L->bar_fg = L->gilt;
 		break;
 	}
