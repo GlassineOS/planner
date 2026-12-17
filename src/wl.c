@@ -210,7 +210,7 @@ static void say_why(void)
 		return;
 	}
 	if (!P.running) {
-		fprintf(stderr, "glassine-planner: the compositor asked the window to close\n");
+		fprintf(stderr, "glassine-planner: the window was closed (by the compositor, or the Close of the refused screen)\n");
 		return;
 	}
 	int e = P.dpy ? wl_display_get_error(P.dpy) : 0;
@@ -877,8 +877,14 @@ static void draw(void)
 	double t1 = pl_trace ? pl_tr_now() : 0;
 	if (n < 0)
 		return;
-	for (int i = 0; i < 2; i++)
-		P.buf[i].need = frect_union(P.buf[i].need, box);
+	for (int i = 0; i < 2; i++) {
+		struct buffer *o = &P.buf[i];
+		if (o->b && (o->w != bw || o->h != bh))
+			o->fresh = true; /* another size (the output turned, the keyboard came or went): a box of this frame is no rect of it,
+					  * and when it is used at its own size again (the other one was still on screen) it is all to copy */
+		else
+			o->need = frect_union(o->need, box);
+	}
 	if (b->fresh)
 		b->need = (struct frect){ 0, 0, bw, bh };
 	uint32_t *px = b->px;

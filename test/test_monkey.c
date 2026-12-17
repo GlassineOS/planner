@@ -4,11 +4,29 @@
  * changes, and a paint after most of them, sometimes before the layout asked for ran (as the main loop's draw does).
  * Meant for a sanitizer build: it fails by crashing or by a sanitizer report.
  *   test_monkey [steps [seed]] */
+/* draw() and get_buffer() run as they are, with the compositor's calls that take the buffers made no-ops (the headers
+ * first, as wl.c includes them, so that these only replace the calls) */
+#include <wayland-client.h>
+#include "glassine-ink-v1-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
+#define wl_shm_create_pool(a, b, c) ((struct wl_shm_pool *)1)
+#define wl_shm_pool_create_buffer(a, b, c, d, e, f) ((struct wl_buffer *)1)
+#define wl_shm_pool_destroy(a) ((void)(a))
+#define wl_buffer_add_listener(a, b, c) ((void)0)
+#define wl_buffer_destroy(a) ((void)0)
+#define wl_surface_set_buffer_scale(a, b) ((void)0)
+#define wl_surface_attach(a, b, c, d) ((void)0)
+#define wl_surface_damage_buffer(a, b, c, d, e) ((void)0)
+#define wl_surface_commit(a) ((void)0)
+#define wp_viewport_set_destination(a, b, c) ((void)0)
 #define main planner_main
 #include "../src/wl.c"
 #undef main
 #include "sample.h"
 #include "synth.h"
+#include "t.h"
 
 static unsigned rs;
 static unsigned rnd(void)
@@ -93,12 +111,13 @@ static void set_cals(void)
 	}
 }
 
+/* draw() of wl.c; the compositor gives a buffer back some time after a commit (any time: it is busy till then) */
 static void paint_now(void)
 {
-	double S = scale_now();
-	int bw = ui_device_px(P.W, S), bh = ui_device_px(P.H, S);
-	struct frect runs[128], box;
-	frame_update(&P.fr, bw, bh, NULL, paint_page, NULL, runs, 128, &box);
+	for (int i = 0; i < 2; i++)
+		if (P.buf[i].busy && pick(3))
+			P.buf[i].busy = false;
+	draw();
 }
 
 static int hit_event(double *x, double *y)
@@ -147,7 +166,7 @@ static void op_aim(void)
 
 static void op_type(void)
 {
-	static const char *W[] = { "a", "hello ", "é", "☃", "x\xc3", "\xa9", "", "word and another word " };
+	static const char *W[] = { "a", "hello ", "é", "☃", "x", "ü", "", "word and another word " };
 	if (!P.v.tm && !P.v.search)
 		return;
 	if (pick(5) == 0)
@@ -272,11 +291,43 @@ static void op_nav(void)
 	t_up(NULL, NULL, 0, 0, 0);
 }
 
+/* The page changes size (the keyboard comes, the output turns) while one of the two shm buffers is still on screen, then
+ * goes back: the buffer that was not drawn into at the other size must not be given a rect of that frame to copy (it was:
+ * rows past both the frame and the buffer, wl.c draw()) */
+static void test_size_change_with_a_buffer_on_screen(void)
+{
+	P.out_scale = 1, P.frac = 0;
+	P.W = 702, P.H = 561;
+	P.dirty = true;
+	layout();
+	draw(); /* the first buffer, at the small size */
+	P.dirty = true;
+	draw(); /* it is on screen: the second, at the small size too */
+	CHECK(P.buf[0].b && P.buf[1].b && P.buf[0].h == 561 && P.buf[1].h == 561);
+	P.buf[0].busy = P.buf[1].busy = false; /* the compositor gave both back */
+	P.H = 936;
+	P.dirty = true;
+	layout();
+	draw(); /* the first one is made again, at the large size, and is on screen */
+	CHECK(P.buf[0].h == 936 && P.buf[0].busy && P.buf[1].h == 561);
+	CHECK(P.buf[1].fresh); /* the second is at the small size: all of it, when it is used */
+	P.H = 561;
+	P.dirty = true;
+	layout();
+	draw(); /* the first is still on screen: the second, at its own size, from the whole of this frame */
+	CHECK(P.buf[1].busy && !P.buf[1].fresh && P.buf[1].need.w == 0);
+	P.buf[0].busy = P.buf[1].busy = false;
+	P.W = 702, P.H = 936, P.out_scale = 2;
+	P.dirty = true;
+	layout();
+}
+
 int main(int argc, char **argv)
 {
 	int steps = argc > 1 ? atoi(argv[1]) : 3000;
 	rs = argc > 2 ? (unsigned)atoi(argv[2]) : 1;
-	char dir[] = "/tmp/planner-monkey-XXXXXX";
+	char dir[] = "out/monkey-XXXXXX"; /* (left behind: a run's store is kept for a look) */
+	mkdir("out", 0777);
 	if (!mkdtemp(dir))
 		return 2;
 	setenv("GLASSINE_PLANNER_DATA", dir, 1);
@@ -297,6 +348,7 @@ int main(int argc, char **argv)
 	P.configured = true, P.sized = true;
 	P.pen_up_ms = pick(2) ? 0 : now_ms();
 	layout();
+	test_size_change_with_a_buffer_on_screen();
 	paint_now();
 	for (int step = 0; step < steps; step++) {
 		if (getenv("MONKEY_V"))
@@ -325,5 +377,5 @@ int main(int argc, char **argv)
 	}
 	fprintf(stderr, "monkey: %d steps, seed %u: ok (%d events in the store)\n", steps, argc > 2 ? (unsigned)atoi(argv[2]) : 1u, P.s.n);
 	store_free(&P.s);
-	return 0;
+	return t_done("monkey");
 }
