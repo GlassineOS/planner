@@ -194,10 +194,32 @@ static struct {
 } P = { .out_scale = 1, .touch_id = -1, .running = true };
 
 /* SIGTERM and the like: out of the loop, what is only journalled saved */
-static volatile sig_atomic_t stop;
+static volatile sig_atomic_t stop, stop_sig;
 static void on_signal(int sig)
 {
 	stop = 1;
+	stop_sig = sig;
+}
+
+/* why the main loop ended, on stderr: a window that just goes (a signal from the session, the compositor
+ * closing the window or gone, a protocol error) left nothing in the log, and nothing else says which it was */
+static void say_why(void)
+{
+	if (stop) {
+		fprintf(stderr, "glassine-planner: ended by signal %d (%s)\n", (int)stop_sig, strsignal((int)stop_sig));
+		return;
+	}
+	if (!P.running) {
+		fprintf(stderr, "glassine-planner: the window was closed (by the compositor, or the Close of the refused screen)\n");
+		return;
+	}
+	int e = P.dpy ? wl_display_get_error(P.dpy) : 0;
+	if (e == EPROTO) {
+		const struct wl_interface *i = NULL;
+		uint32_t id = 0, code = wl_display_get_protocol_error(P.dpy, &i, &id);
+		fprintf(stderr, "glassine-planner: protocol error %u on %s@%u: the compositor ended the connection\n", code, i ? i->name : "?", id);
+	} else
+		fprintf(stderr, "glassine-planner: lost the connection to the compositor: %s\n", e ? strerror(e) : "no reason given");
 }
 
 static long long now_ms(void)
@@ -855,8 +877,14 @@ static void draw(void)
 	double t1 = pl_trace ? pl_tr_now() : 0;
 	if (n < 0)
 		return;
-	for (int i = 0; i < 2; i++)
-		P.buf[i].need = frect_union(P.buf[i].need, box);
+	for (int i = 0; i < 2; i++) {
+		struct buffer *o = &P.buf[i];
+		if (o->b && (o->w != bw || o->h != bh))
+			o->fresh = true; /* another size (the output turned, the keyboard came or went): a box of this frame is no rect of it,
+					  * and when it is used at its own size again (the other one was still on screen) it is all to copy */
+		else
+			o->need = frect_union(o->need, box);
+	}
 	if (b->fresh)
 		b->need = (struct frect){ 0, 0, bw, bh };
 	uint32_t *px = b->px;
@@ -3186,6 +3214,8 @@ static int resubmit_main(void)
 				       .idle_ms = ims ? atoll(ims) : 0, .charging = ask_charging(), .mode = 3 };
 		r = ask_serve(P.ask, &P.s, &env, &st, fs ? atoll(fs) : 60000, ms ? atoll(ms) : 900000);
 	} while (r == ASK_SERVE_WAIT && !stop);
+	if (stop)
+		fprintf(stderr, "glassine-planner: ended by signal %d (%s)\n", (int)stop_sig, strsignal((int)stop_sig));
 	pim_close(P.pim);
 	ask_close(P.ask);
 	store_free(&P.s);
@@ -3429,6 +3459,7 @@ int main(int argc, char **argv)
 				relayout_later();
 		}
 	}
+	say_why();
 	/* every change was kept when it was made (FR-024); what is only journalled goes into
 	 * planner.ics now (a save merges another instance's entries, never writes over them) */
 	if (P.save_due)
