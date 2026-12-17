@@ -125,7 +125,7 @@ static struct {
 	uint32_t drag;
 	int drag_s0, drag_e0, drag_mode; /* 1 move (its title), 2 its end, 3 its start (the handles) */
 	double drag_y0, drag_mpp;
-	struct hold hold; /* a finger held still on an event: the card that deletes it (FR-018) */
+	struct hold hold; /* a finger held still on an event: its card (FR-018) */
 	/* the scope card (spec 002 FR-032): the occurrence's times and day before the change (a
 	 * tap outside puts them back); an occurrence whose text the pen changes (asked at the
 	 * pause), and the one whose field was answered for (not asked again while it is written) */
@@ -2346,10 +2346,12 @@ static void finger_down(double x, double y)
 	const struct vhit *h = P.refused || P.v.tm ? NULL : view_hit(&P.v, x, y);
 	if (h && (h->a == A_EVENT || h->a == A_EV_TOP || h->a == A_EV_BOT) && P.v.ov == OV_NONE) {
 		/* an event: by its title it moves, by a handle at its "[" that end; held still it
-		 * asks to be deleted (FR-018; boards event.drag, event.delete) */
+		 * opens its card (FR-018; boards event.drag, event.open) */
 		struct entry *e = store_get(&P.s, h->id);
+		if (e)
+			hold_begin(&P.hold, e->id, x, y, now_ms());
 		if (e && store_read_only(&P.s, e))
-			e = NULL; /* a read-only calendar's: a drag doesn't move it, holding doesn't delete it (FR-020) */
+			e = NULL; /* a read-only calendar's: a drag doesn't move it (FR-020) */
 		double mpp = mpp_of(h->id);
 		if (e && mpp > 0) {
 			P.drag = e->id;
@@ -2358,12 +2360,10 @@ static void finger_down(double x, double y)
 			P.drag_mpp = mpp;
 			P.drag_mode = h->a == A_EV_BOT ? 2 : h->a == A_EV_TOP ? 3 : 1;
 		}
-		if (e)
-			hold_begin(&P.hold, e->id, x, y, now_ms());
 	}
 }
 
-/* the finger held still on an event: the card that asks (board event.delete) */
+/* the finger held still on an event: its card, as a tap opens it (FR-018; board event.open) */
 static void hold_due(void)
 {
 	if (!hold_fire(&P.hold, now_ms()))
@@ -2375,7 +2375,12 @@ static void hold_due(void)
 	}
 	P.drag = 0;
 	P.v.drag = 0;
-	delete_ask(e->id, false);
+	P.v.title = e->id;
+	P.v.ov = OV_CARD;
+	settle_done(&P.st);
+	layout();
+	P.dirty = true;
+	content_tap(&P.said);
 }
 
 static void finger_motion(double x, double y)

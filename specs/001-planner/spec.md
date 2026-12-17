@@ -305,8 +305,8 @@ it says that it needs the handwriting service and why, and doesn't start.
   ruled line of its own, so no title crosses a rule: inside the group the hour rules stay
   in the hour margin, as bold ticks for the hours and half hours at the new scale, with the
   hour labels in bold. The margin of those hours is shaded, with a break across it at both
-  ends and the scale at its foot ("2×"). A row has no end handles: a tap opens its card, a
-  hold or a strike-through asks to delete it, and its times change on its page. The day
+  ends and the scale at its foot ("2×"). A row has no end handles: a tap or a
+  hold opens its card, a strike-through asks to delete it, and its times change on its page. The day
   agenda never hides an event. Only an agenda whose hours can't grow (a widget at its set
   size beside others) keeps its scale: its rows that don't fit fold into one black bar
   inside the group with their number, their times and the first folded title in small ink
@@ -356,8 +356,9 @@ it says that it needs the handwriting service and why, and doesn't start.
   title as written, its time and day, Keep and Delete event, which opens in one refresh of
   its rectangle: after a pen stroke across the title that starts before its first letter
   and runs past its last (a stroke that starts inside the title or doesn't cross all of it
-  is writing, and the stroke itself is not kept), after a finger held still on the title or
-  an end handle for 0.5 s, or from Delete event on its card. The event page's Delete event
+  is writing, and the stroke itself is not kept), or from Delete event on its card. A finger
+  held still on the title or an end handle for 0.5 s opens the event's card, as a tap does.
+  The event page's Delete event
   asks the same in a dialog. Keep, or a tap outside, closes the card and the event is as it
   was; Delete event removes the brackets and the title, and the time is free again.
 - **FR-019**: Every handwriting field is free text. Writing a time or date into a field does
