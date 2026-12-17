@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* A finger held still (FR-018, board event.delete): on an event's title or one of its ends
- * for HOLD_MS, moving no more than HOLD_SLOP px from where it came down, it asks to delete
- * the event. Moving further first makes it a drag. No clock here: the caller passes the time
+/* A finger held still (FR-018, board event.open): on an event's title or one of its ends
+ * for HOLD_MS, moving no more than HOLD_SLOP px from where it came down, it opens
+ * the event's card. Moving further first makes it a drag. No clock here: the caller passes the time
  * in ms. */
 #ifndef PL_HOLD_H
 #define PL_HOLD_H
