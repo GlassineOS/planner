@@ -225,7 +225,14 @@ $(O)/render: test/render.c test/outside.h $(O)/sample.o $(SCREEN_OBJ) $(CORE_OBJ
 $(O)/test_damage: test/test_damage.c $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) $(SCREEN_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_popup $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_winsize $(O)/test_seat $(O)/test_speed $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
+# the planner's own handlers (wl.c, no compositor) under random taps, holds, drags, syncs, turns and scale changes: for a
+# sanitizer build (CFLAGS="-O1 -g -fsanitize=address,undefined"); its steps and seed: test_monkey [steps [seed]]
+$(O)/test_monkey: test/test_monkey.c src/wl.c $(O)/sample.o $(O)/synth.o $(O)/pim.o $(O)/askbus.o $(O)/seat.o $(PROTO_C) $(PROTO_H) $(SCREEN_OBJ) $(CORE_OBJ) test/t.h $(HW_DEP) | $(O)
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) $(HW_CFLAGS) -I$(O)/proto $(shell $(PKG_CONFIG) --cflags $(WL_PKGS) $(PIM_PKGS)) -Wno-unused-function -o $@ $< \
+	    $(O)/sample.o $(O)/synth.o $(O)/pim.o $(O)/askbus.o $(O)/seat.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) \
+	    $(SCREEN_LIBS) $(HW_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(PIM_LIBS) $(LDLIBS) $(UI_RPATH)
+
+check: $(O)/test_monkey $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_popup $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_winsize $(O)/test_seat $(O)/test_speed $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
 	./$(O)/test_store
 	./$(O)/test_journal
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_ask
@@ -251,6 +258,8 @@ check: $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_speed
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_damage
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_outside
+	for seed in 1 2 3; do FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_monkey 400 $$seed || exit 1; done
+	sh test/exitlog.sh $(O)/glassine-planner
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 1.6
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 2 150

@@ -265,6 +265,8 @@ static void ix_sort(struct ask_idx *x)
 
 const struct ask_ix *ask_idx_find(struct ask_idx *x, const char *key)
 {
+	if (!x->n) /* (bsearch takes no NULL base, and an index that holds nothing has none) */
+		return NULL;
 	ix_sort(x);
 	struct ask_ix k;
 	snprintf(k.key, sizeof k.key, "%s", key);
