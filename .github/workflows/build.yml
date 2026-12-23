@@ -28,7 +28,7 @@ jobs:
       # Ask and the index: the search client against a stand-in service on a private bus
       - name: make check-search on Alpine
         run: sh test/search.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: renders
