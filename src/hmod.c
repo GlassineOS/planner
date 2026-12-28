@@ -12,6 +12,7 @@
 #include <glassine-home/module.h>
 
 #include "hdraw.h"
+#include "i18n.h"
 
 #ifndef HW_KIND
 #error "build with -DHW_KIND=HW_TODAY, HW_WEEK, HW_TODO or HW_MONTH"
@@ -106,6 +107,17 @@ static bool m_preferred(void *p, double body_w, double *body_h)
 	return true;
 }
 
+/* The card's title in the device's language (the manifest's name is English); false: the name. */
+static bool m_title(void *p, char *buf, size_t len)
+{
+	const char *en = HW_KIND == HW_TODAY ? N_("Today") : HW_KIND == HW_WEEK ? N_("This week") : HW_KIND == HW_TODO ? N_("To-dos") : N_("Month");
+	const char *t = tr(en);
+	if (!strcmp(t, en))
+		return false;
+	snprintf(buf, len, "%s", t);
+	return true;
+}
+
 static struct ghm_action m_tap(void *p, double x, double y)
 {
 	struct inst *in = p;
@@ -153,6 +165,7 @@ static const struct ghm_module mod = {
 	.wake = m_wake,
 	.files = m_files,
 	.preferred = m_preferred,
+	.title = m_title,
 };
 
 __attribute__((visibility("default"))) const struct ghm_module *ghm_module_entry(void)

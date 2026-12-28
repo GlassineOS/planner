@@ -83,7 +83,7 @@ static void jr_date(const struct entry *e, char *o, size_t n)
 
 static const char *jr_slot_name(const char *slot, char *o, size_t n)
 {
-	snprintf(o, n, "%s", !strcmp(slot, "notes") ? "Notes" : slot);
+	snprintf(o, n, "%s", !strcmp(slot, "notes") ? _("Notes") : slot_word(slot));
 	if (o[0] >= 'a' && o[0] <= 'z')
 		o[0] = (char)(o[0] - 'a' + 'A');
 	return o;
@@ -133,15 +133,15 @@ static double jr_head(struct ctx *c, const struct jgeom *g, struct entry *ev, co
 	double hx = g->tx - 4, lx = hx + 2 + 18 + 10;
 	if (ev)
 		icon(c, JIC_LINK, hx + 2 + 9, y + 24, 18, L->soft);
-	double w1 = tw(c, &lf, "Note on");
-	tc(c, &lf, "Note on", ev ? lx : hx + 2, y + 24, 0, 0, L->soft);
+	double w1 = tw(c, &lf, _("Note on"));
+	tc(c, &lf, _("Note on"), ev ? lx : hx + 2, y + 24, 0, 0, L->soft);
 	double tx0 = (ev ? lx : hx + 2) + w1 + 10, endx = g->tx + g->tw - 4;
 	UiFont mf = fam(L->mono, 400, 0, 11.5f);
 	char when[40] = "";
 	if (ev && !ev->allday)
 		snprintf(when, sizeof when, "%02d:%02d–%02d:%02d", (ev->start / 60) % 24, ev->start % 60, (ev->end / 60) % 24, ev->end % 60);
 	else if (ev)
-		snprintf(when, sizeof when, "all day");
+		snprintf(when, sizeof when, "%s", _("all day"));
 	double ww = ev ? tw(c, &mf, when) : 0, ew = ev ? 14 : 0, room = endx - ew - ww - 10 - tx0;
 	if (ev && ev->f.ns) { /* the event's title as the person wrote it, in the line */
 		double r, b, top = ink_top(&ev->f), k = 0.8;
@@ -279,11 +279,11 @@ static double jr_slots(struct ctx *c, const struct jgeom *g, double y)
 			nmf = fam(L->mono, 600, 0, 11), nmf.tcase = UI_CASE_UPPER, nmf.ls = 0.08f;
 		tc(c, &nmf, nm, g->tx + 6, y + 17, 0, fw - 200, L->ink);
 		double nw = tw(c, &nmf, nm);
-		tc(c, &L->tag, "slot", g->tx + 6 + nw + 10, y + 17, 0, 0, L->soft);
+		tc(c, &L->tag, _("slot"), g->tx + 6 + nw + 10, y + 17, 0, 0, L->soft);
 		UiFont mf = fam(L->mono, 400, 0, 11);
-		double lw = tw(c, &mf, "changed in the day view");
+		double lw = tw(c, &mf, _("changed in the day view"));
 		icon(c, JIC_LOCK, g->tx - 6 + fw - 12 - lw - 8 - 7, y + 17, 14, L->soft);
-		tc(c, &mf, "changed in the day view", g->tx - 6 + fw - 12 - lw, y + 17, 0, 0, L->soft);
+		tc(c, &mf, _("changed in the day view"), g->tx - 6 + fw - 12 - lw, y + 17, 0, 0, L->soft);
 		for (int j = i; c->paint && j < n; j++)
 			if (!strcmp(e[j]->slot, e[i]->slot)) {
 				struct rw_place q = { 0 };
@@ -313,7 +313,7 @@ static void jr_margin(struct ctx *c, const struct jgeom *g)
 		double ey = y + 4 + i * 72;
 		char t[16];
 		if (e[i]->allday)
-			snprintf(t, sizeof t, "all day");
+			snprintf(t, sizeof t, "%s", C_("short", "all day"));
 		else
 			hm(t, sizeof t, e[i]->start);
 		UiFont mf = fam(L->mono, 500, 0, 11);
@@ -425,7 +425,7 @@ static void jr_tools(struct ctx *c)
 	UiFont bf = fam(L->text, 600, 0, 15); /* the strip's words as the board has them: plain, not capitals */
 	double x = 12;
 	/* Paper: Lined | Blank */
-	double lw = tw(c, &bf, "Lined") + 24, bw = tw(c, &bf, "Blank") + 24;
+	double lw = tw(c, &bf, _("Lined")) + 24, bw = tw(c, &bf, _("Blank")) + 24;
 	box(c, x, cy - 24, lw + bw, 48, L->ui_r, L->edge, L->ink, L->paper);
 	if (c->paint) {
 		cairo_save(c->cr);
@@ -436,23 +436,23 @@ static void jr_tools(struct ctx *c)
 		cairo_restore(c->cr);
 		lk_stroke_box(c->cr, x, cy - 24, lw + bw, 48, L->ui_r, L->edge, L->ink);
 	}
-	tc(c, &bf, "Lined", x + lw / 2, cy, 1, 0, c->s->jr_blank ? L->ink : L->paper);
-	tc(c, &bf, "Blank", x + lw + bw / 2, cy, 1, 0, c->s->jr_blank ? L->paper : L->ink);
+	tc(c, &bf, _("Lined"), x + lw / 2, cy, 1, 0, c->s->jr_blank ? L->ink : L->paper);
+	tc(c, &bf, _("Blank"), x + lw + bw / 2, cy, 1, 0, c->s->jr_blank ? L->paper : L->ink);
 	hitf(c, x, cy - 24, lw, 48, A_JR_PAPER, 0);
 	hitf(c, x + lw, cy - 24, bw, 48, A_JR_PAPER, 1);
 	x += lw + bw + 8;
 	/* New entry */
-	double nw = tw(c, &bf, "New entry") + 24 + 28;
+	double nw = tw(c, &bf, _("New entry")) + 24 + 28;
 	box(c, x, cy - 24, nw, 48, L->ui_r, L->edge, L->ink, L->paper);
 	icon(c, JIC_PLUS, x + 12 + 10, cy, 20, L->ink);
-	tc(c, &bf, "New entry", x + 12 + 28, cy, 0, 0, L->ink);
+	tc(c, &bf, _("New entry"), x + 12 + 28, cy, 0, 0, L->ink);
 	hitf(c, x, cy - 24, nw, 48, A_JR_NEW, 0);
 	x += nw + 8;
 	/* Events in the margin */
-	double ew = tw(c, &bf, "Events") + 24 + 28 + 48;
+	double ew = tw(c, &bf, _("Events")) + 24 + 28 + 48;
 	box(c, x, cy - 24, ew, 48, L->ui_r, L->edge, L->ink, L->paper);
 	icon(c, JIC_MARGIN, x + 12 + 10, cy, 20, L->ink);
-	tc(c, &bf, "Events", x + 12 + 28, cy, 0, 0, L->ink);
+	tc(c, &bf, _("Events"), x + 12 + 28, cy, 0, 0, L->ink);
 	tog(c, x + ew - 12 - 40, cy, v->jr_events);
 	hitf(c, x, cy - 24, ew, 48, A_JR_EVENTS, 0);
 	/* the day's entries, with their number, at the right */
@@ -483,7 +483,7 @@ static void jr_list(struct ctx *c)
 	double h = 48 + rows * 52 + 4, y = bot - h;
 	pop_frame(c, x, y, w, h);
 	v->jr_bot = y;
-	tc(c, &L->tag, "The day’s entries", x + 16, y + 24, 0, w - 80, L->soft);
+	tc(c, &L->tag, _("The day’s entries"), x + 16, y + 24, 0, w - 80, L->soft);
 	icon(c, JIC_CLOSE, x + w - 6 - 24, y + 24, 20, L->ink);
 	hitf(c, x + w - 54, y, 54, 48, A_JR_LIST, 0);
 	if (c->paint)
@@ -511,7 +511,7 @@ static void jr_list(struct ctx *c)
 		if (e[i]->kind == E_JOURNAL && e[i]->head[0]) {
 			char k[200], hd[160];
 			jr_heading(c->s, e[i], hd, sizeof hd);
-			snprintf(k, sizeof k, "note · %s", hd);
+			snprintf(k, sizeof k, _("note · %s"), hd);
 			UiFont kf = fam(L->mono, 400, 0, 11.5f);
 			tc(c, &kf, k, x + w - 16, ry + 26, 2, 140, L->soft);
 		}
@@ -572,12 +572,12 @@ static void jr_time_pick(struct ctx *c, const struct entry *e, double cx, double
 	pop_frame(c, x, y, CW, JR_TIME_H);
 	UiFont qf = fpx(L->h1, 17), vf = fam(L->mono, 600, 0, 24);
 	UiFont lf = L->voice == V_WHITE ? fam(L->mono, 400, 0, 12) : fam(L->text, 400, 1, 15); /* as the event page's from and to */
-	tc(c, &qf, "Begun at", x + 8, y + 18, 0, CW - 16, L->ink);
-	static const char *const LBL[2] = { "hour", "min" };
+	tc(c, &qf, _("Begun at"), x + 8, y + 18, 0, CW - 16, L->ink);
+	static const char *const LBL[2] = { N_("hour"), N_("min") };
 	double bx0 = x + (CW - 210) / 2;
 	for (int r = 0; r < 2; r++) {
 		double by = y + 36 + r * 58, bx = bx0;
-		tc(c, &lf, LBL[r], bx + 34, by + JR_BTN / 2, 2, 0, L->ink);
+		tc(c, &lf, tr(LBL[r]), bx + 34, by + JR_BTN / 2, 2, 0, L->ink);
 		bx += 34 + 8;
 		step_btn(c, "−", bx, by, 56, JR_BTN, A_JR_STEP, r * 2, e->id);
 		char vs[8];
@@ -585,18 +585,18 @@ static void jr_time_pick(struct ctx *c, const struct entry *e, double cx, double
 		tc(c, &vf, vs, bx + 56 + 8 + 20, by + JR_BTN / 2, 1, 0, L->ink);
 		step_btn(c, "+", bx + 56 + 8 + 40 + 8, by, 56, JR_BTN, A_JR_STEP, r * 2 + 1, e->id);
 	}
-	char fact[96], d[40];
+	char fact[120], d[40];
 	jr_date(e, d, sizeof d);
-	snprintf(fact, sizeof fact, "Set moves the entry to %02d:%02d · %s", v->jr_min / 60, v->jr_min % 60, d);
+	snprintf(fact, sizeof fact, _("Set moves the entry to %02d:%02d · %s"), v->jr_min / 60, v->jr_min % 60, d);
 	UiFont ff = fam(L->mono, 400, 0, 12);
 	tc(c, &ff, fact, x + 12, y + 166, 0, CW - 24, L->ink);
 	if (c->paint)
 		lk_rule(c->cr, x, y + 181, CW, 1.5, L->ink, 2);
-	btn_rh(c, x + CW - 12, y + 192, JR_BTN, "Set", 1, A_JR_SETTIME, 0, e->id);
+	btn_rh(c, x + CW - 12, y + 192, JR_BTN, _("Set"), 1, A_JR_SETTIME, 0, e->id);
 	UiFont bf = btn_font(L);
-	double w = tw(c, &bf, "Cancel") + 28;
+	double w = tw(c, &bf, _("Cancel")) + 28;
 	box(c, x + 12, y + 192, w, JR_BTN, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &bf, "Cancel", x + 12 + w / 2, y + 192 + JR_BTN / 2, 1, 0, L->ink);
+	tc(c, &bf, _("Cancel"), x + 12 + w / 2, y + 192 + JR_BTN / 2, 1, 0, L->ink);
 	hit(c, x + 12, y + 192, w, JR_BTN, A_JR_WHEN, 0, e->id);
 	hit(c, x, y, CW, JR_TIME_H, A_NONE, 0, 0);
 }
@@ -612,26 +612,26 @@ static void jr_date_pick(struct ctx *c, const struct entry *e, double cx, double
 	v->pop_x = cx, v->pop_y = cy, v->pop_w = CW, v->pop_h = hgt;
 	pop_frame(c, cx, cy, CW, hgt);
 	UiFont qf = fpx(L->h1, 17);
-	tc(c, &qf, "Move to another day", cx + 8, cy + 18, 0, CW - 16, L->ink);
+	tc(c, &qf, _("Move to another day"), cx + 8, cy + 18, 0, CW - 16, L->ink);
 	int yr, m, d;
 	day_to_ymd(v->move_at, &yr, &m, &d);
 	char name[48];
-	snprintf(name, sizeof name, "%s %d", MON[m - 1], yr);
+	day_text(name, sizeof name, _("%B %Y"), v->move_at);
 	struct mgrid mg = { .hx = cx + 26, .hw = CW - 52, .hy = cy + 34, .bh = JR_BTN, .gx = cx + 14, .gw = CW - 28, .gy = cy + 88, .rh = 46,
 			    .ringh = 44, .ringdy = 1, .ry = 25, .ty = 23, .nav = A_MOVE_NAV, .day = A_JR_DAY };
 	move_head(c, &mg, name);
 	move_days(c, &mg, yr, m, e->per.start);
 	double yy = cy + 113 + rows * 46;
-	char fact[96];
-	snprintf(fact, sizeof fact, "a tap on a day moves the entry there · %02d:%02d", jr_minute(e) / 60, jr_minute(e) % 60);
+	char fact[120];
+	snprintf(fact, sizeof fact, _("a tap on a day moves the entry there · %02d:%02d"), jr_minute(e) / 60, jr_minute(e) % 60);
 	UiFont ff = fam(L->mono, 400, 0, 12);
 	tc(c, &ff, fact, cx + 12, yy + 16, 0, CW - 24, L->ink);
 	if (c->paint)
 		lk_rule(c->cr, cx, yy + 31, CW, 1.5, L->ink, 2);
 	UiFont bf = btn_font(L);
-	double w = tw(c, &bf, "Cancel") + 28;
+	double w = tw(c, &bf, _("Cancel")) + 28;
 	box(c, cx + 12, yy + 42, w, JR_BTN, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &bf, "Cancel", cx + 12 + w / 2, yy + 42 + JR_BTN / 2, 1, 0, L->ink);
+	tc(c, &bf, _("Cancel"), cx + 12 + w / 2, yy + 42 + JR_BTN / 2, 1, 0, L->ink);
 	hit(c, cx + 12, yy + 42, w, JR_BTN, A_JR_WHEN, 0, e->id);
 	hit(c, cx, cy, CW, hgt, A_NONE, 0, 0);
 }
@@ -647,10 +647,10 @@ static void jr_row_card(struct ctx *c)
 	v->pop_x = x, v->pop_y = y, v->pop_w = CW, v->pop_h = hgt;
 	pop_frame(c, x, y, CW, hgt);
 	UiFont ff = fam(L->mono, 400, 0, 12);
-	tc(c, &ff, "Empty row · write with the pen, or type", x + 12, y + 8 + 16, 0, CW - 24, L->ink);
+	tc(c, &ff, _("Empty row · write with the pen, or type"), x + 12, y + 8 + 16, 0, CW - 24, L->ink);
 	if (c->paint)
 		lk_rule(c->cr, x, y + 39, CW, 1.5, L->ink, 2);
-	btn_rh(c, x + CW - 12, y + 50, JR_BTN, "Edit", 1, A_JR_TYPE, 0, 0);
+	btn_rh(c, x + CW - 12, y + 50, JR_BTN, _("Edit"), 1, A_JR_TYPE, 0, 0);
 	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
 	hit(c, 0, 0, v->W, v->H + v->scroll, A_JR_WHEN, 0, 0); /* a tap outside closes it */
 }
@@ -682,7 +682,7 @@ static void jr_card(struct ctx *c)
 		hit(c, 0, 0, v->W, v->H + v->scroll, A_JR_WHEN, 0, v->jr_entry); /* a tap outside leaves the entry as it was */
 		return;
 	}
-	char fact[160], d[40], tm[16];
+	char fact[240], d[40], tm[16];
 	if (e) {
 		jr_time(e, tm, sizeof tm);
 		jr_date(e, d, sizeof d);
@@ -690,7 +690,7 @@ static void jr_card(struct ctx *c)
 		if (e->kind == E_JOURNAL && e->head[0]) {
 			char hd[160];
 			jr_heading(c->s, e, hd, sizeof hd);
-			snprintf(fact + strlen(fact), sizeof fact - strlen(fact), " · note on %s", hd);
+			snprintf(fact + strlen(fact), sizeof fact - strlen(fact), _(" · note on %s"), hd);
 		}
 	} else
 		fact[0] = 0;
@@ -703,7 +703,7 @@ static void jr_card(struct ctx *c)
 	pop_frame(c, x, y, CW, hgt);
 	double yy = y + 8;
 	if (ask) {
-		tc(c, &qf, "Delete this entry?", x + 12, yy + 14, 0, CW - 24, L->ink);
+		tc(c, &qf, _("Delete this entry?"), x + 12, yy + 14, 0, CW - 24, L->ink);
 		yy += qh;
 		if (c->paint)
 			lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
@@ -734,17 +734,17 @@ static void jr_card(struct ctx *c)
 		lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
 	double by = ask ? yy + 10 : yy + 11, bx = x + CW - 12;
 	if (ask) {
-		bx -= btn_rh(c, bx, by, JR_BTN, "Delete entry", 1, A_JR_DEL, 1, v->jr_entry) + 8;
-		btn_rh(c, bx, by, JR_BTN, "Keep", 0, A_JR_DEL, 0, v->jr_entry);
+		bx -= btn_rh(c, bx, by, JR_BTN, _("Delete entry"), 1, A_JR_DEL, 1, v->jr_entry) + 8;
+		btn_rh(c, bx, by, JR_BTN, _("Keep"), 0, A_JR_DEL, 0, v->jr_entry);
 	} else {
 		if (reading) /* an entry with no reading has no Ask (FR-039) */
-			bx -= btn_rh(c, bx, by, JR_BTN, "Ask", 1, A_JR_ASK, 0, v->jr_entry) + 8;
-		bx -= btn_rh(c, bx, by, JR_BTN, "Edit", reading ? 0 : 1, A_JR_TYPE, 0, v->jr_entry) + 8;
+			bx -= btn_rh(c, bx, by, JR_BTN, _("Ask"), 1, A_JR_ASK, 0, v->jr_entry) + 8;
+		bx -= btn_rh(c, bx, by, JR_BTN, _("Edit"), reading ? 0 : 1, A_JR_TYPE, 0, v->jr_entry) + 8;
 		if (!ro) { /* Delete entry, left of the others (the board's pj-left) */
-			double dw = tw(c, &bf, "Delete entry") + 28;
+			double dw = tw(c, &bf, C_("card", "Delete entry")) + 28;
 			double dx = x + 12;
 			box(c, dx, by, dw, JR_BTN, L->ui_r, L->edge, L->ink, L->paper);
-			tc(c, &bf, "Delete entry", dx + dw / 2, by + JR_BTN / 2, 1, 0, L->ink);
+			tc(c, &bf, C_("card", "Delete entry"), dx + dw / 2, by + JR_BTN / 2, 1, 0, L->ink);
 			hit(c, dx, by, dw, JR_BTN, A_JR_DEL, 2, v->jr_entry);
 		}
 	}
@@ -788,38 +788,39 @@ static ui_col mix(ui_col a, ui_col b, double pa)
 
 static void jr_day_text(int day, char *o, size_t n)
 {
-	int y, m, d;
-	day_to_ymd(day, &y, &m, &d);
-	snprintf(o, n, "%s %d %.3s", DOW3[day_weekday(day)], d, MON[m - 1]);
+	day_text(o, n, _("%a %-d %b"), day);
 }
 
 static const char *note_small(const struct view *v, const struct ask_note *n, char *buf, size_t bn)
 {
 	if (n->how == AH_MISSING)
-		return "Without it the paper can’t look by meaning.";
+		return _("Without it the paper can’t look by meaning.");
 	if (n->how == AH_FAILED)
-		return "Ask again in a moment; the planner goes on as before.";
+		return _("Ask again in a moment; the planner goes on as before.");
 	if (n->how == AH_EMPTY) {
 		static const char *const S[4] = {
-			"The planner hands its entries over once a day; something written today may be found tomorrow.",
-			"The planner hands its entries over when it is idle or charging; something written today may be found later.",
-			"The planner hands its entries over every hour; something written just now may be found within the hour.",
-			"The planner hands its entries over when you ask; they were just handed over, and are being read."
+			N_("The planner hands its entries over once a day; something written today may be found tomorrow."),
+			N_("The planner hands its entries over when it is idle or charging; something written today may be found later."),
+			N_("The planner hands its entries over every hour; something written just now may be found within the hour."),
+			N_("The planner hands its entries over when you ask; they were just handed over, and are being read.")
 		};
-		return S[n->index_mode < 0 || n->index_mode > 3 ? 0 : n->index_mode];
+		return tr(S[n->index_mode < 0 || n->index_mode > 3 ? 0 : n->index_mode]);
 	}
 	if (n->foot_day) {
-		char d[24];
+		char d[48];
 		jr_day_text(n->foot_day, d, sizeof d);
-		snprintf(buf, bn, "Something written since %s may not be in the index yet.", d);
+		snprintf(buf, bn, _("Something written since %s may not be in the index yet."), d);
 	} else
-		snprintf(buf, bn, "Something written just now may not be in the index yet.");
+		snprintf(buf, bn, "%s", _("Something written just now may not be in the index yet."));
 	return buf;
 }
 
 static const char *note_msg(const struct ask_note *n)
 {
-	return n->how == AH_MISSING ? "The search service isn’t there." : n->how == AH_FAILED ? "The search service didn’t answer." : n->how == AH_EMPTY ? "Nothing is in the index yet." : "Nothing related found.";
+	return n->how == AH_MISSING  ? _("The search service isn’t there.")
+	       : n->how == AH_FAILED ? _("The search service didn’t answer.")
+	       : n->how == AH_EMPTY  ? _("Nothing is in the index yet.")
+				     : _("Nothing related found.");
 }
 
 /* where the note lies and what it shows of its contents. In the layout pass the page may move for room
@@ -914,9 +915,9 @@ static void note_foot(struct ctx *c, const struct nlay *g, double y)
 	if (!n->foot_day)
 		return;
 	const struct look *L = c->L;
-	char d[24], t[64];
+	char d[48], t[64];
 	jr_day_text(n->foot_day, d, sizeof d);
-	snprintf(t, sizeof t, "index up to %s", d);
+	snprintf(t, sizeof t, _("index up to %s"), d);
 	if (c->paint)
 		lk_rule(c->cr, g->x + NT_PAD_X, y + 4, g->cw, 1, L->soft, 1);
 	UiFont ff = typed_font(L, 13);
@@ -962,8 +963,8 @@ static void ask_note_run(struct ctx *c)
 		cairo_clip(cr);
 	}
 	if (n->how == AH_RESULTS) {
-		char lead[40];
-		snprintf(lead, sizeof lead, "%s", n->n == 1 ? "One thing is related:" : "Related, closest first:");
+		char lead[60];
+		snprintf(lead, sizeof lead, "%s", n->n == 1 ? _("One thing is related:") : _("Related, closest first:"));
 		tc(c, &lf, lead, x, y + 12, 0, g.cw, L->soft);
 		y += NT_LEAD;
 		for (int i = 0; i < g.vis; i++) {
@@ -972,7 +973,7 @@ static void ask_note_run(struct ctx *c)
 			if (i && c->paint)
 				lk_rule(cr, x, y, g.cw, 1, L->soft, 1);
 			y += i ? 1 : 0;
-			char dt[24], m[48];
+			char dt[48], m[96];
 			jr_day_text(r->day, dt, sizeof dt);
 			snprintf(m, sizeof m, "%s · %s", r->kind, dt);
 			tc(c, &mon, m, x, y + 6 + 9, 0, g.cw, L->soft);
@@ -1005,8 +1006,8 @@ static void ask_note_run(struct ctx *c)
 				lk_rule(cr, x, y, g.cw, 1, L->soft, 1);
 			UiFont gf = typed_font(L, 15);
 			gf.weight = 500;
-			double mw = tw(c, &gf, "More");
-			tc(c, &gf, "More", rx - 24, y + 17, 2, 0, L->ink);
+			double mw = tw(c, &gf, _("More"));
+			tc(c, &gf, _("More"), rx - 24, y + 17, 2, 0, L->ink);
 			(void)mw;
 			icon(c, IC_CHEV_R, rx - 9, y + 17, 18, L->ink);
 			if (!c->paint) {
@@ -1040,10 +1041,10 @@ static void ask_note_run(struct ctx *c)
 		y += 6;
 		/* "Search the words": the planner's own search over the same words (FR-048) */
 		UiFont bf = btn_font(L);
-		double bw = 18 + 8 + tw(c, &bf, "Search the words") + 28, bx = rx - bw, by = y + 8;
+		double bw = 18 + 8 + tw(c, &bf, _("Search the words")) + 28, bx = rx - bw, by = y + 8;
 		box(c, bx, by, bw, 48, L->ui_r, L->edge, L->ink, L->paper);
 		icon(c, IC_SEARCH, bx + 14 + 9, by + 24, 18, L->ink);
-		tc(c, &bf, "Search the words", bx + 14 + 18 + 8, by + 24, 0, 0, L->ink);
+		tc(c, &bf, _("Search the words"), bx + 14 + 18 + 8, by + 24, 0, 0, L->ink);
 		if (!c->paint) {
 			double hy0 = fmax(by, g.y), hy1 = fmin(by + 48, g.y + g.h);
 			if (hy1 > hy0)

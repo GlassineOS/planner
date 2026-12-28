@@ -5,12 +5,16 @@
 [Desktop Entry]
 Type=Application
 Name=Planner
+Name[de]=Planer
 GenericName=Planner
+GenericName[de]=Planer
 Comment=Days, weeks and months, written with the pen
+Comment[de]=Tage, Wochen und Monate, mit dem Stift geschrieben
 Exec=glassine-planner %f
 Icon=x-office-calendar
 Terminal=false
 Categories=Office;Calendar;
 Keywords=calendar;agenda;diary;todo;planner;
+Keywords[de]=Kalender;Termine;Tagebuch;Aufgaben;Planer;calendar;planner;
 StartupWMClass=glassine-planner
 SingleMainWindow=true

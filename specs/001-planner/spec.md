@@ -545,6 +545,9 @@ it says that it needs the handwriting service and why, and doesn't start.
   in the template editor, is motion: it is shown fast while the drag lasts, and the result of
   the drag brings the exact picture. What the writing changes says nothing, and a system
   whose panel takes no such advice shows the planner as before.
+- **FR-063**: The planner speaks the device's language where a translation of its interface
+  exists, else English; dates and times read as that language writes them. The person's writing
+  and what is stored are never changed by it.
 
 ## Contracts
 

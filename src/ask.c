@@ -5,6 +5,7 @@
  * and hands what came back to the planner's thread in a queue (an eventfd wakes its poll). The
  * planner's thread alone reads and changes the store. */
 #include "ask.h"
+#include "i18n.h"
 #include "journal.h"
 
 #include <ctype.h>
@@ -497,12 +498,12 @@ void ask_excerpt(struct store *s, struct entry *x, char *o, size_t n)
 		char hd[160];
 		jr_heading(s, x, hd, sizeof hd);
 		if (hd[0])
-			snprintf(t, sizeof t, "on %s · %s", hd, r);
+			snprintf(t, sizeof t, _("on %s · %s"), hd, r);
 		else
 			snprintf(t, sizeof t, "%s", r);
 	} else if (x->kind == E_EVENT) {
 		if (x->allday)
-			snprintf(t, sizeof t, "%s · all day", r);
+			snprintf(t, sizeof t, _("%s · all day"), r);
 		else
 			snprintf(t, sizeof t, "%s · %02d:%02d–%02d:%02d", r, (x->start / 60) % 24, x->start % 60, (x->end / 60) % 24, x->end % 60);
 	} else
@@ -530,7 +531,7 @@ void ask_excerpt(struct store *s, struct entry *x, char *o, size_t n)
 
 static const char *kind_label(const struct entry *x)
 {
-	return x->kind == E_EVENT ? "Event" : x->kind == E_TODO ? "To-do" : x->ev[0] ? "Note" : "Entry";
+	return x->kind == E_EVENT ? _("Event") : x->kind == E_TODO ? _("To-do") : x->ev[0] ? _("Note") : _("Entry");
 }
 
 void ask_note_build(struct store *s, const struct ask_hit *hit, int nhit, const struct ask_state *st, uint32_t asked, int foot_day,

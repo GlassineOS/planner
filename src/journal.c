@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "i18n.h"
 #include "journal.h"
 
 bool jr_is(const struct entry *x)
@@ -346,7 +347,7 @@ void jr_try_result(struct store *s, bool accepted, const char *why)
 	if (!accepted) {
 		struct pl_cal *c = (struct pl_cal *)store_cal(s, s->jtry);
 		if (c)
-			snprintf(c->jr_why, sizeof c->jr_why, "%s", why && *why ? why : "This server wouldn’t take a journal entry, so the journal can’t be kept there.");
+			snprintf(c->jr_why, sizeof c->jr_why, "%s", why && *why ? why : N_("This server wouldn’t take a journal entry, so the journal can’t be kept there."));
 		char prev[PL_HREF];
 		snprintf(prev, sizeof prev, "%s", s->jprev);
 		s->jtry[0] = 0;

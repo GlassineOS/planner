@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../src/i18n.h"
 #include "../src/view.h"
 #include "sample.h"
 #include "t.h"
@@ -635,7 +636,9 @@ int main(void)
 	/* the only notes widget for a slot with entries: removed, and it says the notes stay */
 	e.a.sel = nw;
 	CHECK_INT(editor_act(&e, ED_REMOVE, 0, NULL), ER_CHANGED);
-	CHECK_STR(e.notice, "Notes on 1 day stay stored, unchanged.");
+	char notice[128];
+	snprintf(notice, sizeof notice, _("Notes on %d day stay stored, unchanged."), 1); /* (in German in make check-german) */
+	CHECK_STR(e.notice, notice);
 	view_layout(&v, &s, &L, cr);
 	view_paint(&v, &s, &L, cr);
 	editor_act(&e, ED_ADD, 0, NULL); /* the next action: the notice goes */

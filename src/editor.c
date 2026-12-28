@@ -8,6 +8,7 @@
 #include <ctype.h>
 
 #include "editor.h"
+#include "i18n.h"
 
 static void reset(struct editor *e)
 {
@@ -227,8 +228,11 @@ static void removal_notice(struct editor *e, const struct tnode *s)
 	int n = editor_slot_days(e->data, slot, per);
 	if (!n)
 		return;
-	static const char *pn[] = { "day", "week", "month" };
-	snprintf(e->notice, sizeof e->notice, "Notes on %d %s%s stay stored, unchanged.", n, pn[per], n == 1 ? "" : "s");
+	const char *one = per == P_DAY ? _("Notes on %d day stay stored, unchanged.") : per == P_WEEK ? _("Notes on %d week stay stored, unchanged.")
+		       : _("Notes on %d month stay stored, unchanged.");
+	const char *many = per == P_DAY ? _("Notes on %d days stay stored, unchanged.") : per == P_WEEK ? _("Notes on %d weeks stay stored, unchanged.")
+			: _("Notes on %d months stay stored, unchanged.");
+	snprintf(e->notice, sizeof e->notice, n == 1 ? one : many, n);
 }
 
 void editor_turned_size(double W, double H, double *tw, double *th)

@@ -1,0 +1,2407 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Language: de\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/ask.c
+msgid "on %s · %s"
+msgstr "zu %s · %s"
+
+#: src/ask.c
+msgid "%s · all day"
+msgstr "%s · ganztägig"
+
+#: src/ask.c src/view.c
+msgid "Event"
+msgstr "Termin"
+
+#: src/ask.c
+msgid "To-do"
+msgstr "Aufgabe"
+
+#: src/ask.c
+msgid "Note"
+msgstr "Notiz"
+
+#: src/ask.c
+msgid "Entry"
+msgstr "Eintrag"
+
+#: src/editor.c
+msgid "Notes on %d day stay stored, unchanged."
+msgstr "Notizen zu %d Tag bleiben unverändert gespeichert."
+
+#: src/editor.c
+msgid "Notes on %d week stay stored, unchanged."
+msgstr "Notizen zu %d Woche bleiben unverändert gespeichert."
+
+#: src/editor.c
+msgid "Notes on %d month stay stored, unchanged."
+msgstr "Notizen zu %d Monat bleiben unverändert gespeichert."
+
+#: src/editor.c
+msgid "Notes on %d days stay stored, unchanged."
+msgstr "Notizen zu %d Tagen bleiben unverändert gespeichert."
+
+#: src/editor.c
+msgid "Notes on %d weeks stay stored, unchanged."
+msgstr "Notizen zu %d Wochen bleiben unverändert gespeichert."
+
+#: src/editor.c
+msgid "Notes on %d months stay stored, unchanged."
+msgstr "Notizen zu %d Monaten bleiben unverändert gespeichert."
+
+#: src/grid.c
+msgid "Agenda and lists"
+msgstr "Plan und Listen"
+
+#: src/grid.c
+msgid "The hours beside the mini month and the day’s to-dos; the week’s to-dos and notes underneath"
+msgstr "Die Stunden neben Monatsübersicht und Aufgaben des Tages; darunter Aufgaben und Notizen der Woche"
+
+#: src/grid.c src/view.c
+msgid "Today"
+msgstr "Heute"
+
+#: src/grid.c
+msgid "This week"
+msgstr "Diese Woche"
+
+#: src/grid.c src/jview.inc src/view.c
+msgid "Notes"
+msgstr "Notizen"
+
+#: src/grid.c
+msgid "Diary"
+msgstr "Tagebuch"
+
+#: src/grid.c
+msgid "Priorities and habits on top; the hours beside a morning and an evening slot"
+msgstr "Oben Prioritäten und Gewohnheiten; neben den Stunden je ein Feld für Morgen und Abend"
+
+#: src/grid.c src/view.c
+msgid "Priorities"
+msgstr "Prioritäten"
+
+#: src/grid.c src/view.c
+msgid "Habits"
+msgstr "Gewohnheiten"
+
+#: src/grid.c
+msgid "Morning"
+msgstr "Morgen"
+
+#: src/grid.c
+msgid "Evening"
+msgstr "Abend"
+
+#: src/grid.c
+msgid "Agenda only"
+msgstr "Nur Tagesplan"
+
+#: src/grid.c
+msgid "Only the hours: to-dos and notes are kept and counted as hidden"
+msgstr "Nur die Stunden: Aufgaben und Notizen bleiben erhalten und werden als ausgeblendet gezählt"
+
+#: src/grid.c
+msgid "Seven columns"
+msgstr "Sieben Spalten"
+
+#: src/grid.c
+msgid "A compact agenda per day over the week’s lists"
+msgstr "Ein knapper Tagesplan je Tag über den Listen der Woche"
+
+#: src/grid.c
+msgid "Spread"
+msgstr "Doppelseite"
+
+#: src/grid.c
+msgid "The days in short on the left, the week’s lists on the right"
+msgstr "Links die Tage in Kürze, rechts die Listen der Woche"
+
+#: src/grid.c
+msgid "Lists and notes"
+msgstr "Listen und Notizen"
+
+#: src/grid.c
+msgid "No hours: the week’s events are counted as hidden"
+msgstr "Keine Stunden: Die Termine der Woche werden als ausgeblendet gezählt"
+
+#: src/grid.c src/view.c
+msgid "Calendar"
+msgstr "Kalender"
+
+#: src/grid.c
+msgid "The month as a grid of days with their events, its lists beneath"
+msgstr "Der Monat als Raster der Tage mit ihren Terminen, darunter seine Listen"
+
+#: src/grid.c
+msgid "This month"
+msgstr "Dieser Monat"
+
+#: src/grid.c
+msgid "Goals"
+msgstr "Ziele"
+
+#: src/grid.c
+msgid "Priorities and habits for the month, a mini month and notes"
+msgstr "Prioritäten und Gewohnheiten des Monats, Monatsübersicht und Notizen"
+
+#: src/grid.c
+msgid "New day template"
+msgstr "Neue Tagesvorlage"
+
+#: src/grid.c
+msgid "New week template"
+msgstr "Neue Wochenvorlage"
+
+#: src/grid.c
+msgid "New month template"
+msgstr "Neue Monatsvorlage"
+
+#: src/grid.c
+msgid "%s, copy"
+msgstr "%s, Kopie"
+
+#: src/grid.c
+msgid "A copy of %s"
+msgstr "Kopie von %s"
+
+#: src/grid.c
+msgctxt "slot"
+msgid "notes"
+msgstr "Notizen"
+
+#: src/grid.c
+msgctxt "slot"
+msgid "morning"
+msgstr "Morgen"
+
+#: src/grid.c
+msgctxt "slot"
+msgid "evening"
+msgstr "Abend"
+
+#: src/hdraw.c src/i18n.c
+msgid "Mon"
+msgstr "Mo"
+
+#: src/hdraw.c src/i18n.c
+msgid "Tue"
+msgstr "Di"
+
+#: src/hdraw.c src/i18n.c
+msgid "Wed"
+msgstr "Mi"
+
+#: src/hdraw.c src/i18n.c
+msgid "Thu"
+msgstr "Do"
+
+#: src/hdraw.c src/i18n.c
+msgid "Fri"
+msgstr "Fr"
+
+#: src/hdraw.c src/i18n.c
+msgid "Sat"
+msgstr "Sa"
+
+#: src/hdraw.c src/i18n.c
+msgid "Sun"
+msgstr "So"
+
+#: src/hdraw.c src/view.c
+msgid "Mo"
+msgstr "Mo"
+
+#: src/hdraw.c src/view.c
+msgid "Tu"
+msgstr "Di"
+
+#: src/hdraw.c src/view.c
+msgid "We"
+msgstr "Mi"
+
+#: src/hdraw.c src/view.c
+msgid "Th"
+msgstr "Do"
+
+#: src/hdraw.c src/view.c
+msgid "Fr"
+msgstr "Fr"
+
+#: src/hdraw.c src/view.c
+msgid "Sa"
+msgstr "Sa"
+
+#: src/hdraw.c src/view.c
+msgid "Su"
+msgstr "So"
+
+#: src/hdraw.c src/view.c
+msgid "%a %-d %B"
+msgstr "%a, %-d. %B"
+
+#: src/hdraw.c src/view.c
+msgid "week %d"
+msgstr "KW %d"
+
+#: src/hdraw.c src/view.c
+msgid "today"
+msgstr "heute"
+
+#: src/hdraw.c
+msgid "this month"
+msgstr "diesen Monat"
+
+#: src/hdraw.c
+msgid "this week"
+msgstr "diese Woche"
+
+#: src/hdraw.c src/jview.inc src/view.c
+msgctxt "short"
+msgid "all day"
+msgstr "ganztg."
+
+#: src/hdraw.c src/view.c
+msgid "+%d more"
+msgstr "+%d weitere"
+
+#: src/hdraw.c
+msgid "Nothing planned today"
+msgstr "Heute ist nichts geplant"
+
+#: src/hdraw.c
+msgid "Tap to open the day in the planner"
+msgstr "Tippen öffnet den Tag im Planer"
+
+#: src/hdraw.c
+msgid "Nothing to do today"
+msgstr "Heute nichts zu tun"
+
+#: src/hdraw.c
+msgid "Nothing to do this month"
+msgstr "Diesen Monat nichts zu tun"
+
+#: src/hdraw.c
+msgid "Nothing to do this week"
+msgstr "Diese Woche nichts zu tun"
+
+#: src/hdraw.c
+msgid "Tap to open the month in the planner"
+msgstr "Tippen öffnet den Monat im Planer"
+
+#: src/hdraw.c
+msgid "Tap to open the week in the planner"
+msgstr "Tippen öffnet die Woche im Planer"
+
+#: src/i18n.c
+msgid "Sunday"
+msgstr "Sonntag"
+
+#: src/i18n.c src/view.c
+msgid "Monday"
+msgstr "Montag"
+
+#: src/i18n.c
+msgid "Tuesday"
+msgstr "Dienstag"
+
+#: src/i18n.c
+msgid "Wednesday"
+msgstr "Mittwoch"
+
+#: src/i18n.c
+msgid "Thursday"
+msgstr "Donnerstag"
+
+#: src/i18n.c
+msgid "Friday"
+msgstr "Freitag"
+
+#: src/i18n.c
+msgid "Saturday"
+msgstr "Samstag"
+
+#: src/i18n.c
+msgid "Jan"
+msgstr "Jan."
+
+#: src/i18n.c
+msgid "January"
+msgstr "Januar"
+
+#: src/i18n.c
+msgid "Feb"
+msgstr "Feb."
+
+#: src/i18n.c
+msgid "February"
+msgstr "Februar"
+
+#: src/i18n.c
+msgid "Mar"
+msgstr "März"
+
+#: src/i18n.c
+msgid "March"
+msgstr "März"
+
+#: src/i18n.c
+msgid "Apr"
+msgstr "Apr."
+
+#: src/i18n.c
+msgid "April"
+msgstr "April"
+
+#: src/i18n.c
+msgid "May"
+msgstr "Mai"
+
+#: src/i18n.c
+msgid "Jun"
+msgstr "Juni"
+
+#: src/i18n.c
+msgid "June"
+msgstr "Juni"
+
+#: src/i18n.c
+msgid "Jul"
+msgstr "Juli"
+
+#: src/i18n.c
+msgid "July"
+msgstr "Juli"
+
+#: src/i18n.c
+msgid "Aug"
+msgstr "Aug."
+
+#: src/i18n.c
+msgid "August"
+msgstr "August"
+
+#: src/i18n.c
+msgid "Sep"
+msgstr "Sept."
+
+#: src/i18n.c
+msgid "September"
+msgstr "September"
+
+#: src/i18n.c
+msgid "Oct"
+msgstr "Okt."
+
+#: src/i18n.c
+msgid "October"
+msgstr "Oktober"
+
+#: src/i18n.c
+msgid "Nov"
+msgstr "Nov."
+
+#: src/i18n.c
+msgid "November"
+msgstr "November"
+
+#: src/i18n.c
+msgid "Dec"
+msgstr "Dez."
+
+#: src/i18n.c
+msgid "December"
+msgstr "Dezember"
+
+#: src/journal.c
+msgid "This server wouldn’t take a journal entry, so the journal can’t be kept there."
+msgstr "Dieser Server hat einen Journaleintrag nicht angenommen, deshalb kann das Journal nicht dort liegen."
+
+#: src/jview.inc
+msgid "Note on"
+msgstr "Notiz zu"
+
+#: src/jview.inc
+msgid "all day"
+msgstr "ganztägig"
+
+#: src/jview.inc
+msgid "slot"
+msgstr "Rubrik"
+
+#: src/jview.inc
+msgid "changed in the day view"
+msgstr "in der Tagesansicht geändert"
+
+#: src/jview.inc
+msgid "Lined"
+msgstr "Liniert"
+
+#: src/jview.inc
+msgid "Blank"
+msgstr "Blanko"
+
+#: src/jview.inc
+msgid "New entry"
+msgstr "Neuer Eintrag"
+
+#: src/jview.inc src/view.c
+msgid "Events"
+msgstr "Termine"
+
+#: src/jview.inc
+msgid "The day’s entries"
+msgstr "Einträge des Tages"
+
+#: src/jview.inc
+msgid "note · %s"
+msgstr "Notiz · %s"
+
+#: src/jview.inc
+msgid "Begun at"
+msgstr "Begonnen um"
+
+#: src/jview.inc
+msgid "hour"
+msgstr "Std."
+
+#: src/jview.inc
+msgid "min"
+msgstr "Min."
+
+#: src/jview.inc
+msgid "Set moves the entry to %02d:%02d · %s"
+msgstr "neu: %02d:%02d · %s"
+
+#: src/jview.inc
+msgid "Set"
+msgstr "Übernehmen"
+
+#: src/jview.inc src/view.c
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: src/jview.inc src/view.c
+msgid "Move to another day"
+msgstr "Auf anderen Tag verschieben"
+
+#: src/jview.inc src/view.c
+msgid "%B %Y"
+msgstr "%B %Y"
+
+#: src/jview.inc
+msgid "a tap on a day moves the entry there · %02d:%02d"
+msgstr "Tippen auf einen Tag verschiebt den Eintrag dorthin · %02d:%02d"
+
+#: src/jview.inc
+msgid "Empty row · write with the pen, or type"
+msgstr "Leere Zeile · mit dem Stift schreiben oder tippen"
+
+#: src/jview.inc src/view.c
+msgid "Edit"
+msgstr "Bearbeiten"
+
+#: src/jview.inc
+msgid " · note on %s"
+msgstr " · Notiz zu %s"
+
+#: src/jview.inc
+msgid "Delete this entry?"
+msgstr "Diesen Eintrag löschen?"
+
+#: src/jview.inc
+msgid "Delete entry"
+msgstr "Eintrag löschen"
+
+#: src/jview.inc src/view.c
+msgid "Keep"
+msgstr "Behalten"
+
+#: src/jview.inc
+msgid "Ask"
+msgstr "Fragen"
+
+#: src/jview.inc
+msgctxt "card"
+msgid "Delete entry"
+msgstr "Löschen"
+
+#: src/jview.inc src/view.c
+msgid "%a %-d %b"
+msgstr "%a, %-d. %b"
+
+#: src/jview.inc
+msgid "Without it the paper can’t look by meaning."
+msgstr "Ohne ihn kann das Papier nicht nach Bedeutung suchen."
+
+#: src/jview.inc
+msgid "Ask again in a moment; the planner goes on as before."
+msgstr "Frag gleich noch einmal; der Planer läuft wie bisher weiter."
+
+#: src/jview.inc
+msgid "The planner hands its entries over once a day; something written today may be found tomorrow."
+msgstr "Der Planer übergibt seine Einträge einmal täglich; was heute geschrieben wurde, wird vielleicht erst morgen gefunden."
+
+#: src/jview.inc
+msgid "The planner hands its entries over when it is idle or charging; something written today may be found later."
+msgstr "Der Planer übergibt seine Einträge im Leerlauf oder beim Laden; was heute geschrieben wurde, wird vielleicht erst später gefunden."
+
+#: src/jview.inc
+msgid "The planner hands its entries over every hour; something written just now may be found within the hour."
+msgstr "Der Planer übergibt seine Einträge stündlich; eben Geschriebenes wird vielleicht erst innerhalb einer Stunde gefunden."
+
+#: src/jview.inc
+msgid "The planner hands its entries over when you ask; they were just handed over, and are being read."
+msgstr "Der Planer übergibt seine Einträge, wenn du fragst; sie wurden gerade übergeben und werden noch gelesen."
+
+#: src/jview.inc
+msgid "Something written since %s may not be in the index yet."
+msgstr "Seit %s Geschriebenes ist vielleicht noch nicht im Index."
+
+#: src/jview.inc
+msgid "Something written just now may not be in the index yet."
+msgstr "Eben Geschriebenes ist vielleicht noch nicht im Index."
+
+#: src/jview.inc
+msgid "The search service isn’t there."
+msgstr "Der Suchdienst fehlt."
+
+#: src/jview.inc
+msgid "The search service didn’t answer."
+msgstr "Der Suchdienst hat nicht geantwortet."
+
+#: src/jview.inc
+msgid "Nothing is in the index yet."
+msgstr "Noch ist nichts im Index."
+
+#: src/jview.inc
+msgid "Nothing related found."
+msgstr "Nichts Verwandtes gefunden."
+
+#: src/jview.inc
+msgid "index up to %s"
+msgstr "Index bis %s"
+
+#: src/jview.inc
+msgid "One thing is related:"
+msgstr "Eins ist verwandt:"
+
+#: src/jview.inc
+msgid "Related, closest first:"
+msgstr "Verwandtes, das Nächste zuerst:"
+
+#: src/jview.inc
+msgid "More"
+msgstr "Mehr"
+
+#: src/jview.inc
+msgid "Search the words"
+msgstr "Nach Wörtern suchen"
+
+#: src/store.c
+msgid "Typed"
+msgstr "Gesetzt"
+
+#: src/store.c
+msgid "Another hand"
+msgstr "Andere Handschrift"
+
+#: src/store.c
+msgid "Link"
+msgstr "Link"
+
+#: src/store.c
+msgid "Links"
+msgstr "Links"
+
+#: src/store.c
+msgid "Attachment"
+msgstr "Anhang"
+
+#: src/store.c
+msgid "Attachments"
+msgstr "Anhänge"
+
+#: src/store.c
+msgid "Categories"
+msgstr "Kategorien"
+
+#: src/store.c
+msgid "Place on a map"
+msgstr "Ort auf der Karte"
+
+#: src/store.c
+msgid "Contact"
+msgstr "Kontakt"
+
+#: src/store.c
+msgid "Contacts"
+msgstr "Kontakte"
+
+#: src/store.c
+msgid "Resources"
+msgstr "Ressourcen"
+
+#: src/store.c
+msgid "Comment"
+msgstr "Kommentar"
+
+#: src/store.c
+msgid "Comments"
+msgstr "Kommentare"
+
+#: src/store.c
+msgid "%s%d more reminder"
+msgstr "%s%d weitere Erinnerung"
+
+#: src/store.c
+msgid "%s%d more reminders"
+msgstr "%s%d weitere Erinnerungen"
+
+#: src/store.c
+msgid "Status"
+msgstr "Status"
+
+#: src/view.c
+msgid "On this device"
+msgstr "Auf diesem Gerät"
+
+#: src/view.c
+msgid "%d note"
+msgstr "%d Notiz"
+
+#: src/view.c
+msgid "%d notes"
+msgstr "%d Notizen"
+
+#: src/view.c
+msgid "%d %s note"
+msgstr "%d Notiz (%s)"
+
+#: src/view.c
+msgid "%d %s notes"
+msgstr "%d Notizen (%s)"
+
+#: src/view.c
+msgid "%d event"
+msgstr "%d Termin"
+
+#: src/view.c
+msgid "%d events"
+msgstr "%d Termine"
+
+#: src/view.c
+msgid "%d to-do"
+msgstr "%d Aufgabe"
+
+#: src/view.c
+msgid "%d to-dos"
+msgstr "%d Aufgaben"
+
+#: src/view.c
+msgid "%d priority"
+msgstr "%d Priorität"
+
+#: src/view.c
+msgid "%d priorities"
+msgstr "%d Prioritäten"
+
+#: src/view.c
+msgid "%d habit mark"
+msgstr "%d Gewohnheitsmarke"
+
+#: src/view.c
+msgid "%d habit marks"
+msgstr "%d Gewohnheitsmarken"
+
+#: src/view.c
+msgid "%A %-d"
+msgstr "%A, %-d."
+
+#: src/view.c
+msgid "%s · week %d"
+msgstr "%s · KW %d"
+
+#: src/view.c
+msgid "Week %d"
+msgstr "KW %d"
+
+#: src/view.c
+msgid "%d–%d %s"
+msgstr "%d.–%d. %s"
+
+#: src/view.c
+msgid "%d %s – %d %s"
+msgstr "%d. %s – %d. %s"
+
+#: src/view.c
+msgid "%d weeks"
+msgstr "%d Wochen"
+
+#: src/view.c
+msgid "Month"
+msgstr "Monat"
+
+#: src/view.c
+msgid "Week"
+msgstr "Woche"
+
+#: src/view.c
+msgid "Day"
+msgstr "Tag"
+
+#: src/view.c
+msgid "Journal"
+msgstr "Journal"
+
+#: src/view.c
+msgid "Back"
+msgstr "Zurück"
+
+#: src/view.c
+msgid "of the day"
+msgstr "des Tages"
+
+#: src/view.c
+msgid "of the week"
+msgstr "der Woche"
+
+#: src/view.c
+msgid "of the month"
+msgstr "des Monats"
+
+#: src/view.c
+msgid "To-do list"
+msgstr "Aufgaben"
+
+#: src/view.c
+msgid "slot · %s"
+msgstr "Rubrik · %s"
+
+#: src/view.c
+msgid "+ a habit"
+msgstr "+ Gewohnheit"
+
+#: src/view.c
+msgid "+%d more habits"
+msgstr "+%d weitere Gewohnheiten"
+
+#: src/view.c
+msgid "tap to show"
+msgstr "antippen"
+
+#: src/view.c
+msgid "%d events, %d folded"
+msgstr "%d Termine, %d eingeklappt"
+
+#: src/view.c
+msgid "Agenda"
+msgstr "Tagesplan"
+
+#: src/view.c
+msgid "↑ %d earlier"
+msgstr "↑ %d früher"
+
+#: src/view.c
+msgid "↓ %d later"
+msgstr "↓ %d später"
+
+#: src/view.c
+msgid "Search the planner"
+msgstr "Im Planer suchen"
+
+#: src/view.c
+msgid "More than %d found"
+msgstr "Mehr als %d gefunden"
+
+#: src/view.c
+msgid "%d found"
+msgstr "%d gefunden"
+
+#: src/view.c
+msgid "Nothing found"
+msgstr "Nichts gefunden"
+
+#: src/view.c src/wl.c
+msgid "Planner"
+msgstr "Planer"
+
+#: src/view.c
+msgid "This page"
+msgstr "Diese Seite"
+
+#: src/view.c
+msgid "chosen for this day"
+msgstr "für diesen Tag gewählt"
+
+#: src/view.c
+msgid "chosen for this week"
+msgstr "für diese Woche gewählt"
+
+#: src/view.c
+msgid "chosen for this month"
+msgstr "für diesen Monat gewählt"
+
+#: src/view.c
+msgid "from a range of days"
+msgstr "aus einem Zeitraum von Tagen"
+
+#: src/view.c
+msgid "from a range of weeks"
+msgstr "aus einem Zeitraum von Wochen"
+
+#: src/view.c
+msgid "from a range of months"
+msgstr "aus einem Zeitraum von Monaten"
+
+#: src/view.c
+msgid "for every day from a date on"
+msgstr "für jeden Tag ab einem Datum"
+
+#: src/view.c
+msgid "for every week from a date on"
+msgstr "für jede Woche ab einem Datum"
+
+#: src/view.c
+msgid "for every month from a date on"
+msgstr "für jeden Monat ab einem Datum"
+
+#: src/view.c
+msgid "the default for days"
+msgstr "Standard für Tage"
+
+#: src/view.c
+msgid "the default for weeks"
+msgstr "Standard für Wochen"
+
+#: src/view.c
+msgid "the default for months"
+msgstr "Standard für Monate"
+
+#: src/view.c
+msgid "Template"
+msgstr "Vorlage"
+
+#: src/view.c
+msgid "Not shown in this layout"
+msgstr "Hier nicht gezeigt"
+
+#: src/view.c
+msgid "Nothing hidden"
+msgstr "Nichts ausgeblendet"
+
+#: src/view.c
+msgid "Every entry of this day has a place in this layout."
+msgstr "Jeder Eintrag dieses Tages hat in diesem Layout Platz."
+
+#: src/view.c
+msgid "Every entry of this week has a place in this layout."
+msgstr "Jeder Eintrag dieser Woche hat in diesem Layout Platz."
+
+#: src/view.c
+msgid "Every entry of this month has a place in this layout."
+msgstr "Jeder Eintrag dieses Monats hat in diesem Layout Platz."
+
+#: src/view.c
+msgid "Text mode for this view"
+msgstr "Textmodus"
+
+#: src/view.c
+msgid "every field as text, with the keyboard"
+msgstr "alle Felder als Text, mit Tastatur"
+
+#: src/view.c
+msgid "Edit this template"
+msgstr "Vorlage bearbeiten"
+
+#: src/view.c
+msgid "add, move and resize widgets"
+msgstr "Widgets hinzufügen, verschieben, vergrößern"
+
+#: src/view.c
+msgid "Settings"
+msgstr "Einstellungen"
+
+#: src/view.c
+msgid "how ink is shown, the agenda’s hours"
+msgstr "Darstellung der Tinte, Stunden im Tagesplan"
+
+#: src/view.c
+msgid "%s · choose another, or plan ahead"
+msgstr "%s · andere wählen oder vorausplanen"
+
+#: src/view.c
+msgid "Close"
+msgstr "Schließen"
+
+#: src/view.c
+msgid "Kept as written. They show again in any day template that has a place for them; or delete one here."
+msgstr "Bleibt, wie geschrieben. Jede Tagesvorlage mit Platz dafür zeigt es wieder; oder lösche es hier."
+
+#: src/view.c
+msgid "Kept as written. They show again in any week template that has a place for them; or delete one here."
+msgstr "Bleibt, wie geschrieben. Jede Wochenvorlage mit Platz dafür zeigt es wieder; oder lösche es hier."
+
+#: src/view.c
+msgid "Kept as written. They show again in any month template that has a place for them; or delete one here."
+msgstr "Bleibt, wie geschrieben. Jede Monatsvorlage mit Platz dafür zeigt es wieder; oder lösche es hier."
+
+#: src/view.c
+msgid "To-dos"
+msgstr "Aufgaben"
+
+#: src/view.c
+msgid "Habit marks"
+msgstr "Gewohnheitsmarken"
+
+#: src/view.c
+msgid "%s notes"
+msgstr "Notizen · %s"
+
+#: src/view.c
+msgid "done"
+msgstr "erledigt"
+
+#: src/view.c
+msgid "Delete"
+msgstr "Löschen"
+
+#: src/view.c
+msgid "Move"
+msgstr "Verschieben"
+
+#: src/view.c
+msgid "Open"
+msgstr "Öffnen"
+
+#: src/view.c
+msgid "Text mode for this event"
+msgstr "Textmodus für diesen Termin"
+
+#: src/view.c
+msgid "Text mode for this to-do"
+msgstr "Textmodus für diese Aufgabe"
+
+#: src/view.c
+msgid "Text mode for this note"
+msgstr "Textmodus für diese Notiz"
+
+#: src/view.c
+msgid "Text mode for this entry"
+msgstr "Textmodus für diesen Eintrag"
+
+#: src/view.c
+msgid "Text mode for this priority"
+msgstr "Textmodus für diese Priorität"
+
+#: src/view.c
+msgid "Text mode for this habit"
+msgstr "Textmodus für diese Gewohnheit"
+
+#: src/view.c
+msgid "Text mode for the whole view: every field shows its text"
+msgstr "Textmodus für die ganze Ansicht: Jedes Feld zeigt seinen Text"
+
+#: src/view.c
+msgid "Back to ink"
+msgstr "Zurück zur Tinte"
+
+#: src/view.c
+msgid "Done"
+msgstr "Fertig"
+
+#: src/view.c
+msgid "Set in Autograph"
+msgstr "In Autograph setzen"
+
+#: src/view.c
+msgid "Neaten"
+msgstr "Glätten"
+
+#: src/view.c
+msgctxt "strength"
+msgid "Light"
+msgstr "leicht"
+
+#: src/view.c
+msgctxt "strength"
+msgid "Medium"
+msgstr "mittel"
+
+#: src/view.c
+msgctxt "strength"
+msgid "Strong"
+msgstr "stark"
+
+#: src/view.c
+msgid "read-only"
+msgstr "nur lesen"
+
+#: src/view.c
+msgid "events"
+msgstr "Termine"
+
+#: src/view.c
+msgid "to-dos"
+msgstr "Aufgaben"
+
+#: src/view.c
+msgid "notes"
+msgstr "Notizen"
+
+#: src/view.c
+msgid " and "
+msgstr " und "
+
+#: src/view.c
+msgid "on this device"
+msgstr "auf diesem Gerät"
+
+#: src/view.c
+msgid "pancake review"
+msgstr "Pfannkuchenrunde"
+
+#: src/view.c
+msgid "sock audit"
+msgstr "Sockenprüfung"
+
+#: src/view.c
+msgid "nap rehearsal"
+msgstr "Probeschläfchen"
+
+#: src/view.c
+msgid "duck parade"
+msgstr "Entenparade"
+
+#: src/view.c
+msgid "cake summit"
+msgstr "Kuchengipfel"
+
+#: src/view.c
+msgid "moon watch"
+msgstr "Mondschau"
+
+#: src/view.c
+msgid "kite meeting"
+msgstr "Drachentreffen"
+
+#: src/view.c
+msgid "snack council"
+msgstr "Keksrat"
+
+#: src/view.c
+msgid "To-dos and priorities"
+msgstr "Aufgaben und Prioritäten"
+
+#: src/view.c
+msgid "Notes and habit marks"
+msgstr "Notizen und Gewohnheitsmarken"
+
+#: src/view.c
+msgid "Once a day"
+msgstr "Einmal täglich"
+
+#: src/view.c
+msgid "Hourly"
+msgstr "Stündlich"
+
+#: src/view.c
+msgid "Only when I ask"
+msgstr "Nur auf Wunsch"
+
+#: src/view.c
+msgid "On idle or charging"
+msgstr "Im Leerlauf oder beim Laden"
+
+#: src/view.c
+msgid "10 min"
+msgstr "10 Min."
+
+#: src/view.c
+msgid "2 min"
+msgstr "2 Min."
+
+#: src/view.c
+msgid "5 min"
+msgstr "5 Min."
+
+#: src/view.c
+msgid "20 min"
+msgstr "20 Min."
+
+#: src/view.c
+msgid "30 min"
+msgstr "30 Min."
+
+#: src/view.c
+msgid "Move 1 entry or note to this device?"
+msgstr "1 Eintrag oder Notiz auf dieses Gerät verschieben?"
+
+#: src/view.c
+msgid "Move %d entries and notes to this device?"
+msgstr "%d Einträge und Notizen auf dieses Gerät verschieben?"
+
+#: src/view.c
+msgid "Move 1 entry or note to %s?"
+msgstr "1 Eintrag oder Notiz nach %s verschieben?"
+
+#: src/view.c
+msgid "Move %d entries and notes to %s?"
+msgstr "%d Einträge und Notizen nach %s verschieben?"
+
+#: src/view.c
+msgid "Their ink goes with them."
+msgstr "Ihre Tinte zieht mit um."
+
+#: src/view.c
+msgid "Show their words"
+msgstr "Ihre Wörter zeigen"
+
+#: src/view.c
+msgid "In a handwriting font"
+msgstr "In einer Handschrift-Schriftart"
+
+#: src/view.c
+msgid "in the voice’s text face"
+msgstr "in der Textschrift des Stils"
+
+#: src/view.c
+msgid "written by the handwriting generator, plainly not your hand"
+msgstr "vom Handschrift-Generator geschrieben, erkennbar nicht deine Hand"
+
+#: src/view.c
+msgid "written by the handwriting generator"
+msgstr "vom Handschrift-Generator geschrieben"
+
+#: src/view.c
+msgid "Another hand needs the handwriting generator, which isn’t installed."
+msgstr "„Andere Handschrift“ braucht den Handschrift-Generator, der nicht installiert ist."
+
+#: src/view.c
+msgid "Keep the journal"
+msgstr "Journal speichern"
+
+#: src/view.c
+msgid "the default · never synced"
+msgstr "Standard · wird nie abgeglichen"
+
+#: src/view.c
+msgid "This server keeps events and to-dos only. It says it doesn’t take journal entries, so the journal can’t be kept there."
+msgstr "Dieser Server speichert nur Termine und Aufgaben. Laut ihm nimmt er keine Journaleinträge an, deshalb kann das Journal nicht dort liegen."
+
+#: src/view.c
+msgid "This server doesn’t say what it keeps. The planner tries once with an entry when you pick it, and says why if it is refused."
+msgstr "Dieser Server sagt nicht, was er speichert. Wählst du ihn, versucht es der Planer einmal mit einem Eintrag und sagt bei Ablehnung, warum."
+
+#: src/view.c
+msgid "the default"
+msgstr "Standard"
+
+#: src/view.c
+msgid "a Sync now row appears here"
+msgstr "hier erscheint dann „Abgleichen“"
+
+#: src/view.c
+msgid "the default · when the device is idle or charging"
+msgstr "Standard · wenn das Gerät im Leerlauf ist oder lädt"
+
+#: src/view.c
+msgid "as soon as it is"
+msgstr "so bald wie möglich"
+
+#: src/view.c
+msgid "Kept on this device"
+msgstr "Auf diesem Gerät"
+
+#: src/view.c
+msgid "Kept %s"
+msgstr "In %s"
+
+#: src/view.c
+msgid "Bring the index up to date"
+msgstr "Index auf den neuesten Stand bringen"
+
+#: src/view.c
+msgid "Every hour"
+msgstr "Stündlich"
+
+#: src/view.c
+msgid "When the device is idle or charging"
+msgstr "Wenn das Gerät im Leerlauf ist oder lädt"
+
+#: src/view.c
+msgid "Now"
+msgstr "Jetzt"
+
+#: src/view.c
+msgid "Last brought up to date"
+msgstr "Zuletzt aktualisiert"
+
+#: src/view.c
+msgid "the newest entry it knows"
+msgstr "der neueste Eintrag, den er kennt"
+
+#: src/view.c
+msgid "none yet"
+msgstr "noch keiner"
+
+#: src/view.c
+msgid "to-dos and priorities"
+msgstr "Aufgaben und Prioritäten"
+
+#: src/view.c
+msgid "notes and habit marks"
+msgstr "Notizen und Gewohnheitsmarken"
+
+#: src/view.c
+msgid "Notes stay on this device; no synced calendar takes them."
+msgstr "Notizen bleiben auf diesem Gerät; kein abgeglichener Kalender nimmt sie."
+
+#: src/view.c
+msgid "To-dos stay on this device; no synced calendar takes them."
+msgstr "Aufgaben bleiben auf diesem Gerät; kein abgeglichener Kalender nimmt sie."
+
+#: src/view.c
+msgid "Events stay on this device; no synced calendar takes them."
+msgstr "Termine bleiben auf diesem Gerät; kein abgeglichener Kalender nimmt sie."
+
+#: src/view.c
+msgid "Only %s takes %s."
+msgstr "Nur %s nimmt %s."
+
+#: src/view.c
+msgid "Calendars"
+msgstr "Kalender"
+
+#: src/view.c
+msgid " · hidden here, still synced"
+msgstr " · hier ausgeblendet, wird abgeglichen"
+
+#: src/view.c
+msgid "New entries go to"
+msgstr "Neue Einträge gehen in"
+
+#: src/view.c
+msgid "Add a calendar in Settings"
+msgstr "Kalender in den Einstellungen hinzufügen"
+
+#: src/view.c
+msgid "accounts and their calendars are set up there; opens Settings › Accounts"
+msgstr "Konten und ihre Kalender werden dort eingerichtet; öffnet Einstellungen › Konten"
+
+#: src/view.c
+msgid "Open ›"
+msgstr "Öffnen ›"
+
+#: src/view.c
+msgid "Outside entries"
+msgstr "Fremde Einträge"
+
+#: src/view.c
+msgid "How their words are shown"
+msgstr "So werden ihre Wörter gezeigt"
+
+#: src/view.c
+msgid " · in the voice’s text face"
+msgstr " · in der Textschrift des Stils"
+
+#: src/view.c
+msgid " · written by the handwriting generator"
+msgstr " · vom Handschrift-Generator geschrieben"
+
+#: src/view.c
+msgid " · a handwriting font"
+msgstr " · eine Handschrift-Schriftart"
+
+#: src/view.c
+msgid "Paper"
+msgstr "Papier"
+
+#: src/view.c
+msgid "lined or blank, on every journal page"
+msgstr "liniert oder blanko, auf jeder Journalseite"
+
+#: src/view.c
+msgid "Blank ›"
+msgstr "Blanko ›"
+
+#: src/view.c
+msgid "Lined ›"
+msgstr "Liniert ›"
+
+#: src/view.c
+msgid "Where the journal is kept"
+msgstr "Speicherort des Journals"
+
+#: src/view.c
+msgid "entries and event notes · %s"
+msgstr "Einträge und Terminnotizen · %s"
+
+#: src/view.c
+msgid "never synced"
+msgstr "nie abgeglichen"
+
+#: src/view.c
+msgid "synced with it"
+msgstr "wird mit ihm abgeglichen"
+
+#: src/view.c
+msgid "On this device ›"
+msgstr "Auf diesem Gerät ›"
+
+#: src/view.c
+msgid "How often it syncs"
+msgstr "Wie oft abgeglichen wird"
+
+#: src/view.c
+msgid "only when the journal is kept in an account"
+msgstr "nur wenn das Journal in einem Konto liegt"
+
+#: src/view.c
+msgid "Search index"
+msgstr "Suchindex"
+
+#: src/view.c
+msgid "how often the planner hands its entries to the system’s search"
+msgstr "wie oft der Planer seine Einträge an die Systemsuche übergibt"
+
+#: src/view.c
+msgid "The paper’s reply closes after"
+msgstr "Antwort des Papiers schließt nach"
+
+#: src/view.c
+msgid "with no touch, or when the screen sleeps"
+msgstr "ohne Berührung oder wenn der Bildschirm schläft"
+
+#: src/view.c
+msgid "straighter lines, a steady slant, even sizes · %s"
+msgstr "geradere Linien, ruhige Neigung, gleiche Größen · %s"
+
+#: src/view.c
+msgid "Ink in every field"
+msgstr "Tinte in allen Feldern"
+
+#: src/view.c
+msgid "each word that was read, in your font"
+msgstr "jedes gelesene Wort, in deiner Schrift"
+
+#: src/view.c
+msgid "One field’s own choice wins"
+msgstr "Die Wahl eines Feldes gilt vor"
+
+#: src/view.c
+msgid "set it in that field’s text mode"
+msgstr "im Textmodus des Feldes einstellen"
+
+#: src/view.c
+msgid "per template; this one: %02d:00–%02d:00"
+msgstr "je Vorlage; bei dieser: %02d:00–%02d:00"
+
+#: src/view.c
+msgid "per template; this one has no agenda"
+msgstr "je Vorlage; diese hat keinen Tagesplan"
+
+#: src/view.c
+msgid "Hours shown"
+msgstr "Angezeigte Stunden"
+
+#: src/view.c
+msgid "Steps"
+msgstr "Schritte"
+
+#: src/view.c
+msgid "moving and stretching an event"
+msgstr "beim Verschieben und Verlängern eines Termins"
+
+#: src/view.c
+msgid "From the system"
+msgstr "Vom System"
+
+#: src/view.c
+msgid "First day of the week, date and time"
+msgstr "Wochenbeginn, Datum und Uhrzeit"
+
+#: src/view.c
+msgid "follow Settings › Language and region"
+msgstr "wie in Einstellungen › Sprache und Region"
+
+#: src/view.c
+msgid "Planner settings"
+msgstr "Einstellungen des Planers"
+
+#: src/view.c
+msgid "How often the journal syncs"
+msgstr "Wie oft das Journal abgeglichen wird"
+
+#: src/view.c
+msgid "Ink is always kept as written; these change only how it is shown."
+msgstr "Tinte bleibt immer wie geschrieben; hier änderst du nur die Darstellung."
+
+#: src/view.c
+msgid "How the words of entries you didn’t write here are shown: events and to-dos from your phone or a shared calendar. The same for every calendar; your own ink and words never change."
+msgstr "So erscheinen die Wörter von Einträgen, die du nicht hier geschrieben hast: Termine und Aufgaben vom Telefon oder aus einem geteilten Kalender. Gilt für alle Kalender; deine Tinte und Wörter ändern sich nie."
+
+#: src/view.c
+msgid "The calendar an entry you write here goes to, by its kind. Only calendars that take that kind are listed; read-only ones never are. Moving one entry: its page’s Calendar row."
+msgstr "In diesen Kalender kommt, was du hier neu schreibst, je nach Art. Aufgeführt sind nur Kalender, die die Art annehmen, nie schreibgeschützte. Einen Eintrag verschiebst du auf seiner Seite in der Zeile „Kalender“."
+
+#: src/view.c
+msgid "Journal entries and event notes are kept in one place. On this device they never leave it; in an account they sync with that account, as often as you say. Only accounts whose server takes journal entries are offered."
+msgstr "Journaleinträge und Terminnotizen liegen an einem Ort. Auf diesem Gerät verlassen sie es nie; in einem Konto werden sie damit abgeglichen, so oft du willst. Angeboten werden nur Konten, deren Server Journaleinträge annimmt."
+
+#: src/view.c
+msgid "Writing never waits for it: an entry written just now reaches the account at the next sync."
+msgstr "Schreiben wartet nie darauf: Eben Geschriebenes erreicht das Konto beim nächsten Abgleich."
+
+#: src/view.c
+msgid "How often the planner hands its entries to the system’s search, so that the paper can find them by meaning. Never while you write; an entry written today may be found tomorrow."
+msgstr "So oft übergibt der Planer seine Einträge an die Systemsuche, damit das Papier sie nach Bedeutung findet. Nie während du schreibst; was heute entsteht, wird vielleicht erst morgen gefunden."
+
+#: src/view.c
+msgid "Handwriting field · write with the pen, or type"
+msgstr "Handschriftfeld · mit dem Stift schreiben oder tippen"
+
+#: src/view.c
+msgid "Go to another day"
+msgstr "Zu einem anderen Tag"
+
+#: src/view.c
+msgid "Move to another week"
+msgstr "In andere Woche verschieben"
+
+#: src/view.c
+msgid "Move to another month"
+msgstr "In anderen Monat verschieben"
+
+#: src/view.c
+msgid "week %d · %d %s – %d %s"
+msgstr "KW %d · %d. %s – %d. %s"
+
+#: src/view.c
+msgid "New"
+msgstr "Neu"
+
+#: src/view.c
+msgid "Copy"
+msgstr "Kopie"
+
+#: src/view.c
+msgid "Plan ahead"
+msgstr "Vorausplanen"
+
+#: src/view.c
+msgid "%d %s to %d %s"
+msgstr "%d. %s bis %d. %s"
+
+#: src/view.c
+msgid "weeks %d to %d"
+msgstr "KW %d bis %d"
+
+#: src/view.c
+msgid "%s to %s"
+msgstr "%s bis %s"
+
+#: src/view.c
+msgid "from week %d on · from %s%s"
+msgstr "ab KW %d · ab %s%s"
+
+#: src/view.c
+msgid "from %s%s on"
+msgstr "ab %s%s"
+
+#: src/view.c
+msgid "%d %s%s to %d %s%s"
+msgstr "%d. %s%s bis %d. %s%s"
+
+#: src/view.c
+msgid "weeks %d–%d · %s"
+msgstr "KW %d–%d · %s"
+
+#: src/view.c
+msgid "%s%s to %s%s"
+msgstr "%s%s bis %s%s"
+
+#: src/view.c
+msgid "%d day"
+msgstr "%d Tag"
+
+#: src/view.c
+msgid "%d days"
+msgstr "%d Tage"
+
+#: src/view.c
+msgid "%d week"
+msgstr "%d Woche"
+
+#: src/view.c
+msgid "%d month"
+msgstr "%d Monat"
+
+#: src/view.c
+msgid "%d months"
+msgstr "%d Monate"
+
+#: src/view.c
+msgid "the default%s%s%s%s"
+msgstr "Standard%s%s%s%s"
+
+#: src/view.c
+msgid "%s only"
+msgstr "nur %s"
+
+#: src/view.c
+msgid "not used yet"
+msgstr "noch nicht genutzt"
+
+#: src/view.c
+msgid "Only %.60s"
+msgstr "Nur %.60s"
+
+#: src/view.c
+msgid "A range of days"
+msgstr "Zeitraum von Tagen"
+
+#: src/view.c
+msgid "A range of weeks"
+msgstr "Zeitraum von Wochen"
+
+#: src/view.c
+msgid "A range of months"
+msgstr "Zeitraum von Monaten"
+
+#: src/view.c
+msgid "From %s on"
+msgstr "Ab %s"
+
+#: src/view.c
+msgid "The default"
+msgstr "Standard"
+
+#: src/view.c
+msgid "Plan the days ahead"
+msgstr "Tage vorausplanen"
+
+#: src/view.c
+msgid "Plan the weeks ahead"
+msgstr "Wochen vorausplanen"
+
+#: src/view.c
+msgid "Plan the months ahead"
+msgstr "Monate vorausplanen"
+
+#: src/view.c
+msgid "Now the last day for %s."
+msgstr "Jetzt den letzten Tag für %s."
+
+#: src/view.c
+msgid "Now the last week for %s."
+msgstr "Jetzt die letzte Woche für %s."
+
+#: src/view.c
+msgid "Now the last month for %s."
+msgstr "Jetzt den letzten Monat für %s."
+
+#: src/view.c
+msgid "Tap the first and the last day for %s."
+msgstr "Tippe ersten und letzten Tag für %s an."
+
+#: src/view.c
+msgid "Tap the first and the last week for %s."
+msgstr "Tippe erste und letzte Woche für %s an."
+
+#: src/view.c
+msgid "Tap the first and the last month for %s."
+msgstr "Tippe ersten und letzten Monat für %s an."
+
+#: src/view.c
+msgid "Each day shows the template planned for it. A single day’s own choice wins over a range; change any day at any time, past days too."
+msgstr "Jeder Tag zeigt die für ihn geplante Vorlage. Die Wahl für einen einzelnen Tag gilt vor einem Zeitraum; ändern kannst du jeden Tag jederzeit, auch vergangene."
+
+#: src/view.c
+msgid "Each week shows the template planned for it. A single week’s own choice wins over a range; change any week at any time, past weeks too."
+msgstr "Jede Woche zeigt die für sie geplante Vorlage. Die Wahl für eine einzelne Woche gilt vor einem Zeitraum; ändern kannst du jede Woche jederzeit, auch vergangene."
+
+#: src/view.c
+msgid "Each month shows the template planned for it. A single month’s own choice wins over a range; change any month at any time, past months too."
+msgstr "Jeder Monat zeigt die für ihn geplante Vorlage. Die Wahl für einen einzelnen Monat gilt vor einem Zeitraum; ändern kannst du jeden Monat jederzeit, auch vergangene."
+
+#: src/view.c
+msgid "Each day shows its template. A single day’s own choice wins over a range."
+msgstr "Jeder Tag zeigt seine Vorlage. Die Wahl für einen einzelnen Tag gilt vor einem Zeitraum."
+
+#: src/view.c
+msgid "Each week shows its template. A single week’s own choice wins over a range."
+msgstr "Jede Woche zeigt ihre Vorlage. Die Wahl für eine einzelne Woche gilt vor einem Zeitraum."
+
+#: src/view.c
+msgid "Each month shows its template. A single month’s own choice wins over a range."
+msgstr "Jeder Monat zeigt seine Vorlage. Die Wahl für einen einzelnen Monat gilt vor einem Zeitraum."
+
+#: src/view.c
+msgctxt "monday"
+msgid "M"
+msgstr "M"
+
+#: src/view.c
+msgctxt "tuesday"
+msgid "T"
+msgstr "D"
+
+#: src/view.c
+msgctxt "wednesday"
+msgid "W"
+msgstr "M"
+
+#: src/view.c
+msgctxt "thursday"
+msgid "T"
+msgstr "D"
+
+#: src/view.c
+msgctxt "friday"
+msgid "F"
+msgstr "F"
+
+#: src/view.c
+msgctxt "saturday"
+msgid "S"
+msgstr "S"
+
+#: src/view.c
+msgctxt "sunday"
+msgid "S"
+msgstr "S"
+
+#: src/view.c
+msgid "that day only"
+msgstr "nur an dem Tag"
+
+#: src/view.c
+msgid "that week only"
+msgstr "nur in der Woche"
+
+#: src/view.c
+msgid "that month only"
+msgstr "nur in dem Monat"
+
+#: src/view.c
+msgid " · wins over the range"
+msgstr " · gilt vor dem Zeitraum"
+
+#: src/view.c
+msgid "every day from a date"
+msgstr "jeder Tag ab einem Datum"
+
+#: src/view.c
+msgid "every week from a date"
+msgstr "jede Woche ab einem Datum"
+
+#: src/view.c
+msgid "every month from a date"
+msgstr "jeder Monat ab einem Datum"
+
+#: src/view.c
+msgid "a range"
+msgstr "ein Zeitraum"
+
+#: src/view.c
+msgid "Remove"
+msgstr "Entfernen"
+
+#: src/view.c
+msgid "Change"
+msgstr "Ändern"
+
+#: src/view.c
+msgid "Template for %s"
+msgstr "Vorlage für %s"
+
+#: src/view.c
+msgid "Switching shows the same entries in another layout; nothing written changes."
+msgstr "Ein Wechsel zeigt dieselben Einträge in anderem Layout; Geschriebenes ändert sich nicht."
+
+#: src/view.c
+msgid "in use"
+msgstr "aktiv"
+
+#: src/view.c
+msgid "The planner needs handwriting"
+msgstr "Der Planer braucht die Handschrifterkennung"
+
+#: src/view.c
+msgid "This system has no handwriting service. Everything in the planner is written with the pen, and the planner can’t read what you write without it."
+msgstr "Dieses System hat keinen Handschriftdienst. Im Planer wird alles mit dem Stift geschrieben, und ohne den Dienst kann er nicht lesen, was du schreibst."
+
+#: src/view.c
+msgid "There is no keyboard-only planner. Install handwriting from Software, then open the planner again."
+msgstr "Den Planer gibt es nicht nur mit Tastatur. Installiere die Handschrifterkennung über Software und öffne den Planer dann erneut."
+
+#: src/view.c
+msgid "Day agenda"
+msgstr "Tagesplan"
+
+#: src/view.c
+msgid "Day agenda (compact)"
+msgstr "Tagesplan (kompakt)"
+
+#: src/view.c
+msgid "Habit tracker"
+msgstr "Gewohnheiten"
+
+#: src/view.c
+msgid "Mini month"
+msgstr "Monatsübersicht"
+
+#: src/view.c
+msgid "Week overview"
+msgstr "Wochenübersicht"
+
+#: src/view.c
+msgid "compresses · min 200 w"
+msgstr "staucht · mind. 200 breit"
+
+#: src/view.c
+msgid "compresses · min 84 w"
+msgstr "staucht · mind. 84 breit"
+
+#: src/view.c
+msgid "truncates · min 180 w"
+msgstr "kürzt · mind. 180 breit"
+
+#: src/view.c
+msgid "a named slot · min 200 w"
+msgstr "Rubrik · mind. 200 breit"
+
+#: src/view.c
+msgid "truncates · min 240 w"
+msgstr "kürzt · mind. 240 breit"
+
+#: src/view.c
+msgid "compresses · min 170 w"
+msgstr "staucht · mind. 170 breit"
+
+#: src/view.c
+msgid "truncates · min 260 w"
+msgstr "kürzt · mind. 260 breit"
+
+#: src/view.c
+msgid "ranked · min 180 w"
+msgstr "nach Rang · mind. 180 breit"
+
+#: src/view.c
+msgid "%A %-d %B"
+msgstr "%A, %-d. %B"
+
+#: src/view.c
+msgid "All day · %s"
+msgstr "Ganztägig · %s"
+
+#: src/view.c
+msgid "Read-only"
+msgstr "Nur lesen"
+
+#: src/view.c
+msgid "Delete this event?"
+msgstr "Diesen Termin löschen?"
+
+#: src/view.c
+msgid "Read-only · %s"
+msgstr "Nur lesen · %s"
+
+#: src/view.c
+msgid "This event has %d note"
+msgstr "%d Notiz zum Termin"
+
+#: src/view.c
+msgid "This event has %d notes"
+msgstr "%d Notizen zum Termin"
+
+#: src/view.c
+msgid "Delete event and its notes"
+msgstr "Samt Notizen löschen"
+
+#: src/view.c
+msgid "Delete event, keep notes"
+msgstr "Nur Termin löschen"
+
+#: src/view.c
+msgid "Delete event"
+msgstr "Termin löschen"
+
+#: src/view.c
+msgctxt "card"
+msgid "Add note"
+msgstr "Neue Notiz"
+
+#: src/view.c
+msgctxt "card"
+msgid "Delete event"
+msgstr "Löschen"
+
+#: src/view.c
+msgid "Change which events?"
+msgstr "Welche Termine ändern?"
+
+#: src/view.c
+msgid "This event"
+msgstr "Nur diesen Termin"
+
+#: src/view.c
+msgid "This and following events"
+msgstr "Diesen und folgende"
+
+#: src/view.c
+msgid "All events"
+msgstr "Alle Termine"
+
+#: src/view.c
+msgid "A tap outside: it goes back to %s."
+msgstr "Tippen daneben: zurück auf %s."
+
+#: src/view.c
+msgid "Keep writing; a tap outside changes this event only."
+msgstr "Schreib weiter; Tippen daneben ändert nur diesen Termin."
+
+#: src/view.c
+msgid "Which ones go:"
+msgstr "Welche entfallen:"
+
+#: src/view.c
+msgid "daily"
+msgstr "täglich"
+
+#: src/view.c
+msgid "weekly"
+msgstr "wöchentlich"
+
+#: src/view.c
+msgid "monthly"
+msgstr "monatlich"
+
+#: src/view.c
+msgid "yearly"
+msgstr "jährlich"
+
+#: src/view.c
+msgid "custom"
+msgstr "eigene Regel"
+
+#: src/view.c
+msgid ", its first"
+msgstr ", der erste"
+
+#: src/view.c
+msgid "repeating"
+msgstr "wiederholt"
+
+#: src/view.c
+msgid "All day · %s · %s"
+msgstr "Ganztägig · %s · %s"
+
+#: src/view.c
+msgid "%s–%s, was %s · %s · %s"
+msgstr "%s–%s, vorher %s · %s · %s"
+
+#: src/view.c
+msgid "Never"
+msgstr "Nie"
+
+#: src/view.c
+msgid "Daily"
+msgstr "Täglich"
+
+#: src/view.c
+msgid "Weekly"
+msgstr "Wöchentlich"
+
+#: src/view.c
+msgid "Monthly"
+msgstr "Monatlich"
+
+#: src/view.c
+msgid "Yearly"
+msgstr "Jährlich"
+
+#: src/view.c
+msgid "None"
+msgstr "Keine"
+
+#: src/view.c
+msgid "At start"
+msgstr "Zu Beginn"
+
+#: src/view.c
+msgid "15 min"
+msgstr "15 Min."
+
+#: src/view.c
+msgid "1 h"
+msgstr "1 Std."
+
+#: src/view.c
+msgid "1 day"
+msgstr "1 Tag"
+
+#: src/view.c
+msgid "Add note"
+msgstr "Notiz hinzufügen"
+
+#: src/view.c
+msgid "Title"
+msgstr "Titel"
+
+#: src/view.c
+msgid "When"
+msgstr "Wann"
+
+#: src/view.c
+msgid "Where"
+msgstr "Wo"
+
+#: src/view.c
+msgid "With"
+msgstr "Mit"
+
+#: src/view.c
+msgid "Repeat"
+msgstr "Wiederholen"
+
+#: src/view.c
+msgid "Remind"
+msgstr "Erinnern"
+
+#: src/view.c
+msgid "Also"
+msgstr "Außerdem"
+
+#: src/view.c
+msgid "Read-only · %s. This calendar can’t be changed here; the page shows everything it holds."
+msgstr "Nur lesen · %s. Dieser Kalender kann hier nicht geändert werden; die Seite zeigt alles, was er enthält."
+
+#: src/view.c
+msgid "This event was deleted elsewhere."
+msgstr "Dieser Termin wurde anderswo gelöscht."
+
+#: src/view.c
+msgid "Keep it"
+msgstr "Behalten"
+
+#: src/view.c
+msgid "%s · All day"
+msgstr "%s · Ganztägig"
+
+#: src/view.c
+msgid "to"
+msgstr "bis"
+
+#: src/view.c
+msgid "from"
+msgstr "von"
+
+#: src/view.c
+msgid "%d h %d min"
+msgstr "%d Std. %d Min."
+
+#: src/view.c
+msgid "%d h"
+msgstr "%d Std."
+
+#: src/view.c
+msgid "%d min"
+msgstr "%d Min."
+
+#: src/view.c
+msgid "%s–%s (%s–%s %s time)"
+msgstr "%s–%s (%s–%s Zeit in %s)"
+
+#: src/view.c
+msgid "%s · read-only"
+msgstr "%s · nur lesen"
+
+#: src/view.c
+msgid "Custom (set elsewhere)"
+msgstr "Eigene Regel (anderswo)"
+
+#: src/view.c
+msgid "kept as they are; the planner doesn’t change them"
+msgstr "bleibt erhalten; der Planer ändert es nicht"
+
+#: src/view.c
+msgid "This event, %s–%s on %s, leaves the planner, with its place, notes and participants."
+msgstr "Dieser Termin, %s–%s am %s, wird samt Ort, Notizen und Teilnehmern aus dem Planer gelöscht."
+
+#: src/view.c
+msgid "Nothing else changes."
+msgstr "Sonst ändert sich nichts."
+
+#: src/view.c
+msgid "used by no day yet"
+msgstr "noch für keinen Tag genutzt"
+
+#: src/view.c
+msgid "used by no week yet"
+msgstr "noch für keine Woche genutzt"
+
+#: src/view.c
+msgid "used by no month yet"
+msgstr "noch für keinen Monat genutzt"
+
+#: src/view.c
+msgid "the default · used by %s"
+msgstr "Standard · für %s genutzt"
+
+#: src/view.c
+msgid "used by %s"
+msgstr "für %s genutzt"
+
+#: src/view.c
+msgid "used by no day with entries"
+msgstr "für keinen Tag mit Einträgen genutzt"
+
+#: src/view.c
+msgid "used by no week with entries"
+msgstr "für keine Woche mit Einträgen genutzt"
+
+#: src/view.c
+msgid "used by no month with entries"
+msgstr "für keinen Monat mit Einträgen genutzt"
+
+#: src/view.c
+msgid "Save"
+msgstr "Speichern"
+
+#: src/view.c
+msgid "A day template · shown with this day’s entries · %s"
+msgstr "Tagesvorlage · mit den Einträgen dieses Tages · %s"
+
+#: src/view.c
+msgid "A week template · shown with this week’s entries · %s"
+msgstr "Wochenvorlage · mit den Einträgen dieser Woche · %s"
+
+#: src/view.c
+msgid "A month template · shown with this month’s entries · %s"
+msgstr "Monatsvorlage · mit den Einträgen dieses Monats · %s"
+
+#: src/view.c
+msgid "its name, written with the pen"
+msgstr "Name, mit dem Stift geschrieben"
+
+#: src/view.c
+msgid "Add widget"
+msgstr "Widget hinzufügen"
+
+#: src/view.c
+msgid "Turned"
+msgstr "Gedreht"
+
+#: src/view.c
+msgid "Upright"
+msgstr "Aufrecht"
+
+#: src/view.c
+msgid "tap a widget to select it · drag it, or the gap between two"
+msgstr "tippen wählt · ziehen bewegt"
+
+#: src/view.c
+msgid "empty: Add widget puts the first one in"
+msgstr "leer: Füge das erste Widget hinzu"
+
+#: src/view.c
+msgid "release over a widget’s edge to put it there"
+msgstr "am Rand eines Widgets loslassen"
+
+#: src/view.c
+msgid "release to set the sizes where the divider is"
+msgstr "loslassen setzt die Größen"
+
+#: src/view.c
+msgid "previewing turned"
+msgstr "Vorschau gedreht"
+
+#: src/view.c
+msgid "A new template starts empty: Add widget puts the first one here."
+msgstr "Eine neue Vorlage ist leer: „Widget hinzufügen“ setzt das erste hierher."
+
+#: src/view.c
+msgid "These widgets need %.0f px more than the page has%s."
+msgstr "Diese Widgets brauchen %.0f px mehr, als die Seite hat%s."
+
+#: src/view.c
+msgid " when the screen is turned"
+msgstr " bei gedrehtem Bildschirm"
+
+#: src/view.c
+msgid "Every widget keeps its minimum, so the template can’t be saved like this: remove a widget or put two side by side."
+msgstr "Jedes Widget behält seine Mindestgröße, so lässt sich die Vorlage nicht speichern: Entferne eines oder setze zwei nebeneinander."
+
+#: src/view.c
+msgid "Shipped"
+msgstr "Original"
+
+#: src/view.c
+msgid "Add a widget"
+msgstr "Widget hinzufügen"
+
+#: src/view.c
+msgid "It goes after the selected widget; move it elsewhere afterwards. Each one takes its minimum, then grows with its content and its weight."
+msgstr "Es kommt hinter das gewählte Widget; verschieben kannst du es danach. Jedes nimmt seine Mindestgröße und wächst dann mit Inhalt und Gewicht."
+
+#: src/view.c
+msgid "%s in this template"
+msgstr "%s in dieser Vorlage"
+
+#: src/view.c
+msgid "These change what the widget shows in this template only; no entry changes."
+msgstr "Ändert nur, was das Widget in dieser Vorlage zeigt; Einträge bleiben unverändert."
+
+#: src/view.c
+msgid "Hours"
+msgstr "Stunden"
+
+#: src/view.c
+msgid "First hour"
+msgstr "Erste Stunde"
+
+#: src/view.c
+msgid "− and + in whole hours"
+msgstr "− und + in ganzen Stunden"
+
+#: src/view.c
+msgid "Last hour"
+msgstr "Letzte Stunde"
+
+#: src/view.c
+msgid "events outside show as a count at the edge"
+msgstr "Termine außerhalb erscheinen als Zahl am Rand"
+
+#: src/view.c
+msgid "Size"
+msgstr "Größe"
+
+#: src/view.c
+msgid "Takes leftover space"
+msgstr "Nimmt freien Platz"
+
+#: src/view.c
+msgid "Its row, when the screen is turned"
+msgstr "Seine Zeile bei gedrehtem Bildschirm"
+
+#: src/view.c
+msgid "Its column, when the screen is turned"
+msgstr "Seine Spalte bei gedrehtem Bildschirm"
+
+#: src/view.c
+msgid "stays as it is, or becomes the other kind"
+msgstr "bleibt so oder wird zum Gegenstück"
+
+#: src/view.c
+msgid "Row"
+msgstr "Zeile"
+
+#: src/view.c
+msgid "Column"
+msgstr "Spalte"
+
+#: src/view.c
+msgid "For notes"
+msgstr "Für Notizen"
+
+#: src/view.c
+msgid "For lists"
+msgstr "Für Listen"
+
+#: src/view.c
+msgid "Period"
+msgstr "Zeitraum"
+
+#: src/view.c
+msgid "of the day, the week or the month"
+msgstr "des Tages, der Woche oder des Monats"
+
+#: src/view.c
+msgid "Slot"
+msgstr "Rubrik"
+
+#: src/view.c
+msgid "the slot’s name, shared by every template that uses it"
+msgstr "Name der Rubrik, gleich in allen Vorlagen, die sie nutzen"
+
+#: src/view.c
+msgid "Slot for these notes"
+msgstr "Rubrik für diese Notizen"
+
+#: src/view.c
+msgid "Notes are kept per slot. Every template that names a slot shows the same entries; a slot no widget shows keeps its entries, named in the (i)."
+msgstr "Notizen werden je Rubrik gespeichert. Jede Vorlage mit derselben Rubrik zeigt dieselben Einträge; eine Rubrik ohne Widget behält ihre Einträge, sie stehen im (i)."
+
+#: src/view.c
+msgid "Slots in use"
+msgstr "Genutzte Rubriken"
+
+#: src/view.c
+msgid "%d day holds entries"
+msgstr "%d Tag mit Einträgen"
+
+#: src/view.c
+msgid "%d days hold entries"
+msgstr "%d Tage mit Einträgen"
+
+#: src/view.c
+msgid "%d week holds entries"
+msgstr "%d Woche mit Einträgen"
+
+#: src/view.c
+msgid "%d weeks hold entries"
+msgstr "%d Wochen mit Einträgen"
+
+#: src/view.c
+msgid "%d month holds entries"
+msgstr "%d Monat mit Einträgen"
+
+#: src/view.c
+msgid "%d months hold entries"
+msgstr "%d Monate mit Einträgen"
+
+#: src/view.c
+msgid "no day holds entries"
+msgstr "kein Tag mit Einträgen"
+
+#: src/view.c
+msgid "no week holds entries"
+msgstr "keine Woche mit Einträgen"
+
+#: src/view.c
+msgid "no month holds entries"
+msgstr "kein Monat mit Einträgen"
+
+#: src/view.c
+msgid "A new slot"
+msgstr "Neue Rubrik"
+
+#: src/view.c
+msgid "write its name with the pen"
+msgstr "Namen mit dem Stift schreiben"
+
+#: src/view.c
+msgid "Read as you write; the widget shows that slot as soon as the name is read."
+msgstr "Wird beim Schreiben gelesen; sobald der Name erkannt ist, zeigt das Widget diese Rubrik."
+
+#: src/view.c
+msgid "Edit “%s” for every day?"
+msgstr "„%s“ für alle Tage ändern?"
+
+#: src/view.c
+msgid "Edit “%s” for every week?"
+msgstr "„%s“ für alle Wochen ändern?"
+
+#: src/view.c
+msgid "Edit “%s” for every month?"
+msgstr "„%s“ für alle Monate ändern?"
+
+#: src/view.c
+msgid "An edit changes every day that uses this template, past days included."
+msgstr "Eine Änderung betrifft jeden Tag mit dieser Vorlage, auch vergangene."
+
+#: src/view.c
+msgid "An edit changes every week that uses this template, past weeks included."
+msgstr "Eine Änderung betrifft jede Woche mit dieser Vorlage, auch vergangene."
+
+#: src/view.c
+msgid "An edit changes every month that uses this template, past months included."
+msgstr "Eine Änderung betrifft jeden Monat mit dieser Vorlage, auch vergangene."
+
+#: src/view.c
+msgid "Copy it first to keep the old arrangement for some days; give those days the copy. Nothing written on any day changes either way."
+msgstr "Kopiere sie vorher, um für manche Tage die alte Anordnung zu behalten, und gib diesen Tagen die Kopie. Geschriebenes ändert sich in keinem Fall."
+
+#: src/view.c
+msgid "Copy it first to keep the old arrangement for some weeks; give those weeks the copy. Nothing written on any week changes either way."
+msgstr "Kopiere sie vorher, um für manche Wochen die alte Anordnung zu behalten, und gib diesen Wochen die Kopie. Geschriebenes ändert sich in keinem Fall."
+
+#: src/view.c
+msgid "Copy it first to keep the old arrangement for some months; give those months the copy. Nothing written on any month changes either way."
+msgstr "Kopiere sie vorher, um für manche Monate die alte Anordnung zu behalten, und gib diesen Monaten die Kopie. Geschriebenes ändert sich in keinem Fall."
+
+#: src/view.c
+msgid "Edit for every day"
+msgstr "Für alle Tage ändern"
+
+#: src/view.c
+msgid "Edit for every week"
+msgstr "Für alle Wochen ändern"
+
+#: src/view.c
+msgid "Edit for every month"
+msgstr "Für alle Monate ändern"
+
+#: src/view.c
+msgid "Back to the shipped “%s”?"
+msgstr "„%s“ auf das Original zurücksetzen?"
+
+#: src/view.c
+msgid "Your arrangement is replaced by the one the planner came with, wherever the template is used, past days included."
+msgstr "Deine Anordnung wird durch die mitgelieferte ersetzt, überall, wo die Vorlage genutzt wird, auch an vergangenen Tagen."
+
+#: src/view.c
+msgid "Your arrangement is replaced by the one the planner came with, wherever the template is used, past weeks included."
+msgstr "Deine Anordnung wird durch die mitgelieferte ersetzt, überall, wo die Vorlage genutzt wird, auch in vergangenen Wochen."
+
+#: src/view.c
+msgid "Your arrangement is replaced by the one the planner came with, wherever the template is used, past months included."
+msgstr "Deine Anordnung wird durch die mitgelieferte ersetzt, überall, wo die Vorlage genutzt wird, auch in vergangenen Monaten."
+
+#: src/view.c
+msgid "Nothing written on any day changes; what the shipped arrangement doesn’t show is named in the (i). Copy it first to keep your arrangement as a template of its own."
+msgstr "Geschriebenes ändert sich an keinem Tag; was das Original nicht zeigt, steht im (i). Kopiere sie vorher, um deine Anordnung als eigene Vorlage zu behalten."
+
+#: src/view.c
+msgid "Nothing written on any week changes; what the shipped arrangement doesn’t show is named in the (i). Copy it first to keep your arrangement as a template of its own."
+msgstr "Geschriebenes ändert sich in keiner Woche; was das Original nicht zeigt, steht im (i). Kopiere sie vorher, um deine Anordnung als eigene Vorlage zu behalten."
+
+#: src/view.c
+msgid "Nothing written on any month changes; what the shipped arrangement doesn’t show is named in the (i). Copy it first to keep your arrangement as a template of its own."
+msgstr "Geschriebenes ändert sich in keinem Monat; was das Original nicht zeigt, steht im (i). Kopiere sie vorher, um deine Anordnung als eigene Vorlage zu behalten."
+
+#: src/view.c
+msgid "Leave without saving?"
+msgstr "Ohne Speichern verlassen?"
+
+#: src/view.c
+msgid "The changes to “%s” are dropped; the template stays as it was."
+msgstr "Die Änderungen an „%s“ werden verworfen; die Vorlage bleibt, wie sie war."
+
+#: src/view.c
+msgid "Nothing written on any day changes either way: the editor never touches an entry."
+msgstr "Geschriebenes ändert sich so oder so an keinem Tag: Der Editor fasst nie einen Eintrag an."
+
+#: src/view.c
+msgid "Nothing written on any week changes either way: the editor never touches an entry."
+msgstr "Geschriebenes ändert sich so oder so in keiner Woche: Der Editor fasst nie einen Eintrag an."
+
+#: src/view.c
+msgid "Nothing written on any month changes either way: the editor never touches an entry."
+msgstr "Geschriebenes ändert sich so oder so in keinem Monat: Der Editor fasst nie einen Eintrag an."
+
+#: src/view.c
+msgid "Copy first"
+msgstr "Erst kopieren"
+
+#: src/view.c
+msgid "Back to the shipped one"
+msgstr "Zurück zum Original"
+
+#: src/view.c
+msgid "Keep mine"
+msgstr "Meine behalten"
+
+#: src/view.c
+msgid "Discard changes"
+msgstr "Änderungen verwerfen"
+
+#: src/view.c
+msgid "Keep editing"
+msgstr "Weiter bearbeiten"

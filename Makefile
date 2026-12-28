@@ -23,10 +23,10 @@ PREFIX ?= /usr
 DESTDIR ?=
 
 O := out
-CORE := store ics tz rrule grid tfile editor settle content lanes hold rewrap journal ask place
+CORE := i18n store ics tz rrule grid tfile editor settle content lanes hold rewrap journal ask place
 CORE_OBJ := $(CORE:%=$(O)/%.o)
 # the part of the core that doesn't use GlassineOS/ui (test_pim in a container without it)
-BASE := store ics tz rrule settle content lanes hold rewrap journal ask place
+BASE := i18n store ics tz rrule settle content lanes hold rewrap journal ask place
 BASE_OBJ := $(BASE:%=$(O)/%.o)
 FLEX_OBJ := $(O)/grid.o $(O)/tfile.o $(O)/editor.o
 SCREEN := look view frame regions
@@ -142,6 +142,10 @@ check-pim: $(O)/test_pim
 $(O)/sample.o: test/sample.c test/sample.h src/store.h | $(O)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+# (holds src/i18n.c itself)
+$(O)/test_i18n: test/test_i18n.c src/i18n.c src/i18n.h test/t.h | $(O)
+	$(CC) $(CFLAGS) -o $@ $<
+
 $(O)/test_tz: test/test_tz.c $(CORE_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) -o $@ $< $(CORE_OBJ) $(LDLIBS) $(CORE_LIBS)
 
@@ -232,7 +236,9 @@ $(O)/test_monkey: test/test_monkey.c src/wl.c $(O)/sample.o $(O)/synth.o $(O)/pi
 	    $(O)/sample.o $(O)/synth.o $(O)/pim.o $(O)/askbus.o $(O)/seat.o $(PROTO_C) $(SCREEN_OBJ) $(CORE_OBJ) \
 	    $(SCREEN_LIBS) $(HW_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(PIM_LIBS) $(LDLIBS) $(UI_RPATH)
 
-check: $(O)/test_monkey $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_popup $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_winsize $(O)/test_seat $(O)/test_speed $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/render all
+check: $(O)/test_monkey $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/test_store $(O)/test_journal $(O)/test_tz $(O)/test_rrule $(O)/test_repeat $(O)/test_calendars $(O)/test_settle $(O)/test_lanes $(O)/test_content $(O)/test_view $(O)/test_jview $(O)/test_popup $(O)/test_editor $(O)/test_frame $(O)/test_regions $(O)/test_scale $(O)/test_winsize $(O)/test_seat $(O)/test_speed $(O)/test_outside $(O)/test_pimq $(O)/test_keep $(O)/test_i18n $(O)/render all
+	python3 tools/i18n check
+	./$(O)/test_i18n
 	./$(O)/test_store
 	./$(O)/test_journal
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_ask
@@ -264,6 +270,7 @@ check: $(O)/test_monkey $(O)/test_damage $(O)/test_ask $(O)/test_askbus $(O)/tes
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 1.6
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render 2 150
 	$(MAKE) check-home
+	$(MAKE) check-german
 
 # bench: what a view change costs (test/bench.c); not part of check
 $(O)/synth.o: test/synth.c test/synth.h src/store.h | $(O)
@@ -275,7 +282,18 @@ $(O)/bench: test/bench.c $(O)/sample.o $(O)/synth.o $(SCREEN_OBJ) $(CORE_OBJ) | 
 renders: $(O)/render
 	FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/render
 
+# The same in German (po/de.po), in out/de: what is stored reads the same (the tests of it compare
+# the English words), and the screens are rendered into out/de/out/renders*.
+GERMAN = LANG=de_DE.UTF-8 GLASSINE_LOCALE_FILE=/nonexistent GLASSINE_LOCALEDIR=$(CURDIR)/$(O)/de/locale
+check-german: $(O)/test_store $(O)/test_journal $(O)/test_editor $(O)/render $(O)/test_home
+	python3 tools/i18n compile $(O)/de/locale
+	$(GERMAN) ./$(O)/test_store
+	$(GERMAN) ./$(O)/test_journal
+	FONTCONFIG_FILE=$$(sh test/fonts.sh) $(GERMAN) ./$(O)/test_editor
+	export FONTCONFIG_FILE=$$(sh test/fonts.sh) $(GERMAN) && cd $(O)/de && ../render && ../render 1.6 && ../render 2 150 && ../test_home
+
 install: all
+	python3 tools/i18n compile $(DESTDIR)$(PREFIX)/share/locale
 	install -Dm755 $(O)/glassine-planner $(DESTDIR)$(PREFIX)/bin/glassine-planner
 	install -Dm644 data/org.glassine.Planner.desktop $(DESTDIR)$(PREFIX)/share/applications/org.glassine.Planner.desktop
 	sed 's|/usr/bin/glassine-planner|$(PREFIX)/bin/glassine-planner|g' data/org.glassine.Planner.service | install -Dm644 /dev/stdin $(DESTDIR)$(PREFIX)/share/dbus-1/services/org.glassine.Planner.service
@@ -285,7 +303,7 @@ install: all
 clean:
 	rm -rf $(O)
 
-.PHONY: all check check-pim check-search check-speed renders install clean
+.PHONY: all check check-german check-pim check-search check-speed renders install clean
 
 # ---- the planner's widgets for Home (spec 004): modules/<id>/widget.toml + module.so, one source built four times ----
 # glassine-home/module.h (Home's module interface, glassine-home-dev): test/home.sh finds it ($GLASSINE_HOME_INC,
