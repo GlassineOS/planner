@@ -29,6 +29,8 @@ int period_end(struct period p); /* its last day */
 struct period period_step(struct period p, int n);
 bool period_eq(struct period a, struct period b);
 const char *pkind_name(enum pkind k);
+/* strftime for a day, in the interface's words (i18n.h): fmt "%a %-d %b", translated where it is a sentence's */
+void day_text(char *out, size_t n, const char *fmt, int day);
 int pkind_parse(const char *s);
 
 /* ---- a handwriting field ---- */

@@ -9,6 +9,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "i18n.h"
 #include "trace.h"
 #include "view.h"
 #include "rewrap.h"
@@ -33,11 +34,25 @@ int pl_tr_out_n, pl_tr_out_kept, pl_tr_ev_n, pl_tr_list_n;
 #define TYPED_TOP 4.0
 #define MAXE 256
 
-static const char *DOW[] = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
-static const char *DOW2[] = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" };
+static const char *DOW2[] = { N_("Mo"), N_("Tu"), N_("We"), N_("Th"), N_("Fr"), N_("Sa"), N_("Su") };
 static const char *DOW3[] = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
 static const char *MON[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September",
 	"October", "November", "December" };
+/* (their translations are i18n.c's: tr() of these) */
+static const char *MON3[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+
+/* a sentence that names the period, one for each kind */
+static const char *by_kind(enum pkind k, const char *day, const char *week, const char *month)
+{
+	return k == P_DAY ? day : k == P_WEEK ? week : month;
+}
+
+/* a calendar's name and place: the device's own calendar's in the device's language, the others' as
+ * they are */
+static const char *cal_name(const struct pl_cal *k)
+{
+	return k->local && !strcmp(k->name, "On this device") ? _("On this device") : k->name;
+}
 
 struct ctx {
 	struct view *v;
@@ -863,9 +878,9 @@ static void shown(const struct tnode *n, enum pkind view, unsigned *mask, char s
 static const char *slot_label(const char *slot, int n, char *o, size_t len)
 {
 	if (!strcmp(slot, "notes"))
-		snprintf(o, len, "%d %s", n, n == 1 ? "note" : "notes");
+		snprintf(o, len, P_(n, "%d note", "%d notes"), n);
 	else
-		snprintf(o, len, "%d %s %s", n, slot, n == 1 ? "note" : "notes");
+		snprintf(o, len, P_(n, "%d %s note", "%d %s notes"), n, slot_word(slot));
 	return o;
 }
 
@@ -886,7 +901,7 @@ int view_hidden(struct store *s, const struct tmpl *t, struct period per, struct
 		}
 		if (k && n < max) {
 			out[n] = (struct hidden_group){ E_EVENT, "", k, "" };
-			snprintf(out[n].label, sizeof out[n].label, "%d %s", k, k == 1 ? "event" : "events");
+			snprintf(out[n].label, sizeof out[n].label, P_(k, "%d event", "%d events"), k);
 			n++;
 		}
 	}
@@ -894,7 +909,7 @@ int view_hidden(struct store *s, const struct tmpl *t, struct period per, struct
 		int k = store_list(s, E_TODO, per, NULL, e, MAXE);
 		if (k && n < max) {
 			out[n] = (struct hidden_group){ E_TODO, "", k, "" };
-			snprintf(out[n].label, sizeof out[n].label, "%d %s", k, k == 1 ? "to-do" : "to-dos");
+			snprintf(out[n].label, sizeof out[n].label, P_(k, "%d to-do", "%d to-dos"), k);
 			n++;
 		}
 	}
@@ -925,7 +940,7 @@ int view_hidden(struct store *s, const struct tmpl *t, struct period per, struct
 		int m = store_list(s, E_PRIO, per, NULL, e, MAXE);
 		if (m && n < max) {
 			out[n] = (struct hidden_group){ E_PRIO, "", m, "" };
-			snprintf(out[n].label, sizeof out[n].label, "%d %s", m, m == 1 ? "priority" : "priorities");
+			snprintf(out[n].label, sizeof out[n].label, P_(m, "%d priority", "%d priorities"), m);
 			n++;
 		}
 	}
@@ -933,7 +948,7 @@ int view_hidden(struct store *s, const struct tmpl *t, struct period per, struct
 		int m = store_list(s, E_MARK, per, NULL, e, MAXE);
 		if (m && n < max) {
 			out[n] = (struct hidden_group){ E_MARK, "", m, "" };
-			snprintf(out[n].label, sizeof out[n].label, "%d %s", m, m == 1 ? "habit mark" : "habit marks");
+			snprintf(out[n].label, sizeof out[n].label, P_(m, "%d habit mark", "%d habit marks"), m);
 			n++;
 		}
 	}
@@ -956,20 +971,20 @@ static void title_of(const struct view *v, char *main, size_t nm, char *sub, siz
 	int y, m, d;
 	day_to_ymd(v->per.start, &y, &m, &d);
 	if (v->per.kind == P_DAY) {
-		snprintf(main, nm, "%s %d", DOW[day_weekday(v->per.start)], d);
-		snprintf(sub, ns, "%s · week %d", MON[m - 1], week_number(v->per.start));
+		day_text(main, nm, _("%A %-d"), v->per.start);
+		snprintf(sub, ns, _("%s · week %d"), tr(MON[m - 1]), week_number(v->per.start));
 	} else if (v->per.kind == P_WEEK) {
 		int e = period_end(v->per), y2, m2, d2;
 		day_to_ymd(e, &y2, &m2, &d2);
-		snprintf(main, nm, "Week %d", week_number(v->per.start));
+		snprintf(main, nm, _("Week %d"), week_number(v->per.start));
 		if (m2 == m)
-			snprintf(sub, ns, "%d–%d %s", d, d2, MON[m - 1]);
+			snprintf(sub, ns, _("%d–%d %s"), d, d2, tr(MON[m - 1]));
 		else
-			snprintf(sub, ns, "%d %s – %d %s", d, MON[m - 1], d2, MON[m2 - 1]);
+			snprintf(sub, ns, _("%d %s – %d %s"), d, tr(MON[m - 1]), d2, tr(MON[m2 - 1]));
 	} else {
-		snprintf(main, nm, "%s", MON[m - 1]);
+		snprintf(main, nm, "%s", tr(MON[m - 1]));
 		int w = (day_weekday(v->per.start) + days_in_month(y, m) + 6) / 7;
-		snprintf(sub, ns, "%d weeks", w);
+		snprintf(sub, ns, _("%d weeks"), w);
 	}
 	if (y != (v->today >= 0 ? 0 : 0)) {
 		int ty, tm, td;
@@ -1034,14 +1049,14 @@ static void bar(struct ctx *c)
 	icon(c, IC_CHEV_R, x + 20, cy, 20, fg);
 	hit(c, x, cy - 20, 40, 40, A_NEXT, 0, 0);
 	UiFont lf = L->label;
-	double tdw = fmax(40, tw(c, &lf, "Today") + 20);
+	double tdw = fmax(40, tw(c, &lf, _("Today")) + 20);
 	x -= 6 + tdw;
 	bool here = v->today >= v->per.start && v->today <= period_end(v->per);
 	if (!here)
 		box(c, x, cy - 20, tdw, 40, L->ui_r, L->edge, fg, 0);
 	if (c->paint && here)
 		cairo_push_group(c->cr);
-	tc(c, &lf, "Today", x + tdw / 2, cy, 1, 0, fg);
+	tc(c, &lf, _("Today"), x + tdw / 2, cy, 1, 0, fg);
 	if (c->paint && here) {
 		cairo_pop_group_to_source(c->cr);
 		cairo_paint_with_alpha(c->cr, 0.75);
@@ -1052,11 +1067,11 @@ static void bar(struct ctx *c)
 	icon(c, IC_CHEV_L, x + 20, cy, 20, fg);
 	hit(c, x, cy - 20, 40, 40, A_PREV, 0, 0);
 	/* Month, Week, Day */
-	static const char *seg[] = { "Month", "Week", "Day", "Journal" };
+	static const char *seg[] = { N_("Month"), N_("Week"), N_("Day"), N_("Journal") };
 	static const int segk[] = { P_MONTH, P_WEEK, P_DAY, 3 }; /* 3: the journal (spec 003 FR-001) */
 	double sw[4], st = 0;
 	for (int i = 0; i < 4; i++) {
-		sw[i] = v->W < 640 ? fmax(40, tw(c, &lf, seg[i]) + 12) : fmax(58, tw(c, &lf, seg[i]) + 20); /* four now */
+		sw[i] = v->W < 640 ? fmax(40, tw(c, &lf, tr(seg[i])) + 12) : fmax(58, tw(c, &lf, tr(seg[i])) + 20); /* four now */
 		st += sw[i];
 	}
 	x -= 12 + st;
@@ -1097,7 +1112,7 @@ static void bar(struct ctx *c)
 			cairo_rectangle(c->cr, x, cy - 20, L->voice == V_EDITORIAL ? 1 : 1.5, 40);
 			lk_fill(c->cr, fg);
 		}
-		tc(c, &lf, seg[i], x + sw[i] / 2, cy, 1, 0, on ? bg : fg);
+		tc(c, &lf, tr(seg[i]), x + sw[i] / 2, cy, 1, 0, on ? bg : fg);
 		hit(c, x, cy - 20, sw[i], 40, A_VIEW, segk[i], 0);
 		x += sw[i];
 	}
@@ -1110,10 +1125,10 @@ static void bar(struct ctx *c)
 	double tx = 16;
 	if (view_whole_shown(v)) {
 		UiFont bf = btn_font(L);
-		double bw = tw(c, &bf, "Back") + 28 + 14;
+		double bw = tw(c, &bf, _("Back")) + 28 + 14;
 		box(c, 16, cy - 20, bw, 40, L->ui_r, L->edge, fg, 0);
 		icon(c, IC_CHEV_L, 16 + 15, cy, 16, fg);
-		tc(c, &bf, "Back", 16 + 24 + (bw - 24) / 2 - 2, cy, 1, 0, fg);
+		tc(c, &bf, _("Back"), 16 + 24 + (bw - 24) / 2 - 2, cy, 1, 0, fg);
 		hit(c, 16, cy - 20, bw, 40, A_WHOLE_BACK, 0, 0);
 		tx = 16 + bw + 12;
 	}
@@ -1187,7 +1202,7 @@ static void card_edge(struct ctx *c, struct wbox *b)
 
 static const char *of_the(enum pkind k)
 {
-	return k == P_DAY ? "of the day" : k == P_WEEK ? "of the week" : "of the month";
+	return k == P_DAY ? _("of the day") : k == P_WEEK ? _("of the week") : _("of the month");
 }
 
 /* rows that fit (FR-048): the empty row stays, done rows give way first, then the oldest open */
@@ -1220,7 +1235,7 @@ static void w_list(struct ctx *c, struct wbox *b, bool todo)
 	char tag[32];
 	snprintf(tag, sizeof tag, "%s", of_the(b->per.kind));
 	card(c, b);
-	head(c, b, b->n->title ? b->n->title : todo ? "To-do list" : "Priorities", tag, PL_HEAD);
+	head(c, b, b->n->title ? widget_title(b->n->title) : todo ? _("To-do list") : _("Priorities"), tag, PL_HEAD);
 	struct entry *e[MAXE];
 	int n = store_list(c->s, todo ? E_TODO : E_PRIO, b->per, NULL, e, MAXE);
 	int cap = (int)floor((b->h - PL_HEAD - PL_PAD + 3) / PL_ROW);
@@ -1289,7 +1304,7 @@ static void w_list(struct ctx *c, struct wbox *b, bool todo)
 	}
 	if (more) {
 		char m[24];
-		snprintf(m, sizeof m, "+%d more", more);
+		snprintf(m, sizeof m, _("+%d more"), more);
 		tc(c, &L->more, m, b->x + 10, y + 6 + 6, 0, 0, L->soft);
 		hit(c, b->x, y, b->w, PL_MORE, A_MORE, todo ? E_TODO : E_PRIO, 0);
 	}
@@ -1301,9 +1316,9 @@ static void w_notes(struct ctx *c, struct wbox *b)
 	const struct look *L = c->L;
 	const char *slot = b->n->slot ? b->n->slot : "notes";
 	char tag[48];
-	snprintf(tag, sizeof tag, "slot · %s", slot);
+	snprintf(tag, sizeof tag, _("slot · %s"), slot_word(slot));
 	card(c, b);
-	head(c, b, b->n->title ? b->n->title : "Notes", tag, PL_HEAD);
+	head(c, b, b->n->title ? widget_title(b->n->title) : _("Notes"), tag, PL_HEAD);
 	struct entry *e[8];
 	int n = store_list(c->s, E_NOTE, b->per, slot, e, 8);
 	double top = b->y + PL_HEAD;
@@ -1338,7 +1353,7 @@ static void w_habits(struct ctx *c, struct wbox *b)
 	const struct look *L = c->L;
 	struct view *v = c->v;
 	card(c, b);
-	head(c, b, b->n->title ? b->n->title : "Habits", of_the(b->per.kind), PL_HEAD);
+	head(c, b, b->n->title ? widget_title(b->n->title) : _("Habits"), of_the(b->per.kind), PL_HEAD);
 	int days[31], nd = 0;
 	if (b->per.kind == P_DAY)
 		days[nd++] = b->per.start;
@@ -1357,7 +1372,7 @@ static void w_habits(struct ctx *c, struct wbox *b)
 		if (b->per.kind == P_MONTH)
 			snprintf(t, sizeof t, "%s", d % 5 == 1 ? (snprintf(t, sizeof t, "%d", d), t) : "");
 		else
-			snprintf(t, sizeof t, "%s", b->per.kind == P_DAY ? "today" : DOW2[day_weekday(days[i])]);
+			snprintf(t, sizeof t, "%s", b->per.kind == P_DAY ? _("today") : tr(DOW2[day_weekday(days[i])]));
 		UiFont hf = days[i] == v->today ? fw(L->small, 700) : L->small;
 		tc(c, &hf, t, cx0 + cw * i + cw / 2, y + 11, 1, 0, days[i] == v->today ? L->ink : L->soft);
 	}
@@ -1375,7 +1390,7 @@ static void w_habits(struct ctx *c, struct wbox *b)
 		if (add) {
 			struct entry *any[1];
 			(void)any;
-			tc(c, &(UiFont){ L->mono, 400, 0, 12, 0, 0, UI_CASE_NONE }, "+ a habit", nx, y + 15, 0, 0, L->soft);
+			tc(c, &(UiFont){ L->mono, 400, 0, 12, 0, 0, UI_CASE_NONE }, _("+ a habit"), nx, y + 15, 0, 0, L->soft);
 			new_field(c, E_HABIT, b->per, NULL, nh + 1, "habit", nx, y, b->w - 20, 30, 30, 23);
 		} else {
 			entry_field(c, h[i], nx, y, nw, 30, 30, 23);
@@ -1405,7 +1420,7 @@ static void w_habits(struct ctx *c, struct wbox *b)
 	}
 	if (nh > shown_) {
 		char m[32];
-		snprintf(m, sizeof m, "+%d more habits", nh - shown_);
+		snprintf(m, sizeof m, _("+%d more habits"), nh - shown_);
 		tc(c, &L->more, m, b->x + 10, y + 12, 0, 0, L->soft);
 	}
 }
@@ -1426,11 +1441,11 @@ static void w_minimonth(struct ctx *c, struct wbox *b)
 	int rows = (lead + nd + 6) / 7;
 	bool large = b->n->large;
 	card(c, b);
-	head(c, b, MON[m - 1], "", PL_HEAD);
+	head(c, b, tr(MON[m - 1]), "", PL_HEAD);
 	double gx = b->x + 8, gw = b->w - 16, cw = gw / 7;
 	double top = b->y + PL_HEAD;
 	for (int i = 0; i < 7; i++)
-		tc(c, &L->small, DOW2[i], gx + cw * i + cw / 2, top + 11, 1, 0, L->soft);
+		tc(c, &L->small, tr(DOW2[i]), gx + cw * i + cw / 2, top + 11, 1, 0, L->soft);
 	double ry = top + 22, rh = (b->y + b->h - 6 - ry) / rows;
 	struct period wk = period_of(P_WEEK, v->per.start);
 	for (int i = 0; i < nd; i++) {
@@ -1488,7 +1503,7 @@ static void w_weekov(struct ctx *c, struct wbox *b)
 	struct view *v = c->v;
 	struct period wk = period_of(P_WEEK, v->per.start);
 	char t[24];
-	snprintf(t, sizeof t, "Week %d", week_number(wk.start));
+	snprintf(t, sizeof t, _("Week %d"), week_number(wk.start));
 	card(c, b);
 	head(c, b, t, "", PL_HEAD);
 	double rh = floor((b->h - PL_HEAD - PL_PAD) / 7), y = b->y + PL_HEAD;
@@ -1497,7 +1512,7 @@ static void w_weekov(struct ctx *c, struct wbox *b)
 		day_to_ymd(day, &yy, &m, &d);
 		rule(c, b->x, y + rh - L->row_w, b->w);
 		double dx = b->x + 10;
-		double w1 = tb(c, &(UiFont){ L->mono, 500, 0, 11, 0, 0, UI_CASE_NONE }, DOW3[i], dx, y + 2 + 4 + 14, 0, 0, L->soft);
+		double w1 = tb(c, &(UiFont){ L->mono, 500, 0, 11, 0, 0, UI_CASE_NONE }, tr(DOW3[i]), dx, y + 2 + 4 + 14, 0, 0, L->soft);
 		char n[4];
 		snprintf(n, sizeof n, "%d", d);
 		UiFont nf = fam(L->head, 600, 0, 16);
@@ -1513,7 +1528,7 @@ static void w_weekov(struct ctx *c, struct wbox *b)
 		for (int k = 0; k < ne && k < cap; k++) {
 			char when[16];
 			if (e[k]->allday)
-				snprintf(when, sizeof when, "all day");
+				snprintf(when, sizeof when, "%s", C_("short", "all day"));
 			else
 				hm(when, sizeof when, e[k]->start);
 			double ex = b->x + 10 + 54 + 8;
@@ -1523,7 +1538,7 @@ static void w_weekov(struct ctx *c, struct wbox *b)
 		}
 		if (ne > cap) {
 			char mm[16];
-			snprintf(mm, sizeof mm, "+%d more", ne - cap);
+			snprintf(mm, sizeof mm, _("+%d more"), ne - cap);
 			tc(c, &L->small, mm, b->x + b->w - 10, y + 12, 2, 0, L->soft);
 		}
 		hit(c, b->x, y, 10 + 54, rh, A_DAY, day, 0);
@@ -1963,8 +1978,8 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 			lk_rule(c->cr, tx, yy[i] + gh - 1.5, fw, 1.5, L->ink, 2);
 		double ink_h = placed ? pl.h * k : bt * k;
 		if (typed) {
-			double tr, tb;
-			field_extent(&tf, &tr, &tb);
+			double er, tb;
+			field_extent(&tf, &er, &tb);
 			ink_h = tb * k;
 		}
 		if (when[0] && c->paint) {
@@ -2043,7 +2058,7 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 		lk_rect(c->cr, bx, by, bw, bh, 3);
 		lk_fill(c->cr, L->ink);
 		char t[24], w[24], w1[8], w2[8];
-		snprintf(t, sizeof t, "+%d more", nf);
+		snprintf(t, sizeof t, _("+%d more"), nf);
 		hm(w1, sizeof w1, s < 0 ? 0 : s);
 		hm(w2, sizeof w2, e);
 		snprintf(w, sizeof w, "%s–%s", w1, w2);
@@ -2055,8 +2070,8 @@ static void agenda_events(struct ctx *c, struct wbox *b, const struct aplan *a, 
 		ui_text(&c->g, &wf2, w, bx + 8 + nw + 8, ly + (h1 - h2) / 2, 0, 0, L->paper, &h2);
 		double ix = g->two ? bx + 8 : bx + 8 + nw + 8 + ww + 8, iy, ir = bx + bw - 8;
 		if (!g->two) {
-			double tw = ui_text_w(&c->g, &tf, "tap to show", &h3);
-			ui_text(&c->g, &tf, "tap to show", bx + bw - 8, by + bh / 2 - h3 / 2, 2, 0, L->paper, &h3);
+			double tw = ui_text_w(&c->g, &tf, _("tap to show"), &h3);
+			ui_text(&c->g, &tf, _("tap to show"), bx + bw - 8, by + bh / 2 - h3 / 2, 2, 0, L->paper, &h3);
 			ir = bx + bw - 8 - tw - 8;
 		}
 		if (f1 && ir > ix + 8) {
@@ -2225,7 +2240,7 @@ static void w_agenda(struct ctx *c, struct wbox *b, bool compact)
 		int y, m, d;
 		day_to_ymd(day, &y, &m, &d);
 		char t[16];
-		snprintf(t, sizeof t, "%s %d", DOW2[day_weekday(day)], d);
+		snprintf(t, sizeof t, "%s %d", tr(DOW2[day_weekday(day)]), d);
 		head(c, b, t, "", hh);
 		jr_mark(c, b->x + b->w - 16, b->y + hh / 2, 7, day);
 		hit(c, b->x, b->y, b->w, hh, A_DAY, day, 0);
@@ -2266,10 +2281,10 @@ static void w_agenda(struct ctx *c, struct wbox *b, bool compact)
 	if (!compact) { /* its hours, as they show while an event is held past them; a fold is named */
 		char tag[40];
 		if (ap.folded)
-			snprintf(tag, sizeof tag, "%d events, %d folded", ap.timed, ap.folded);
+			snprintf(tag, sizeof tag, _("%d events, %d folded"), ap.timed, ap.folded);
 		else
 			snprintf(tag, sizeof tag, "%02d:00–%02d:00", edge ? ws : b->n->from, edge ? we : b->n->to);
-		head(c, b, "Agenda", tag, hh);
+		head(c, b, _("Agenda"), tag, hh);
 		v->folded += ap.folded;
 	}
 	double by = b->y + hh, gut = compact ? 16 : GUTTER;
@@ -2408,11 +2423,11 @@ static void w_agenda(struct ctx *c, struct wbox *b, bool compact)
 		char t[24];
 		UiFont ef = L->small;
 		if (before) {
-			snprintf(t, sizeof t, compact ? "↑%d" : "↑ %d earlier", before);
+			snprintf(t, sizeof t, compact ? "↑%d" : _("↑ %d earlier"), before);
 			tc(c, &ef, t, b->x + b->w - 8, by + top + 9, 2, 0, L->soft);
 		}
 		if (after) {
-			snprintf(t, sizeof t, compact ? "↓%d" : "↓ %d later", after);
+			snprintf(t, sizeof t, compact ? "↓%d" : _("↓ %d later"), after);
 			tc(c, &ef, t, b->x + b->w - 8, b->y + b->h - 12, 2, 0, L->soft);
 		}
 	}
@@ -2546,11 +2561,11 @@ static void when_of(const struct entry *e, char *o, size_t n)
 	int y, m, d;
 	day_to_ymd(e->per.start, &y, &m, &d);
 	if (e->per.kind == P_WEEK)
-		snprintf(o, n, "week %d", week_number(e->per.start));
+		snprintf(o, n, _("week %d"), week_number(e->per.start));
 	else if (e->per.kind == P_MONTH)
-		snprintf(o, n, "%s %d", MON[m - 1], y);
+		day_text(o, n, _("%B %Y"), e->per.start);
 	else
-		snprintf(o, n, "%s %d %.3s", DOW3[day_weekday(e->per.start)], d, MON[m - 1]);
+		day_text(o, n, _("%a %-d %b"), e->per.start);
 }
 
 /* text with a caret at byte cur (-1: none), from x on the line whose vertical centre is cy,
@@ -2588,7 +2603,7 @@ static double search_box(struct ctx *c, double x, double y, double w)
 	icon(c, IC_SEARCH, bx + 12 + 9, by + 20, 18, L->ink);
 	UiFont f = fam(L->text, 400, 0, 15);
 	bool typed = v->search && v->q && *v->q;
-	caret_text(c, &f, typed ? v->q : "Search the planner", v->search ? (typed ? v->q_cur : 0) : -1, bx + 12 + 18 + 10, by + 20,
+	caret_text(c, &f, typed ? v->q : _("Search the planner"), v->search ? (typed ? v->q_cur : 0) : -1, bx + 12 + 18 + 10, by + 20,
 		   bw - 12 - 18 - 10 - 8, typed ? L->ink : L->soft);
 	hit(c, bx, by, bw, 40, A_SEARCH, 0, 0);
 	return by + 40 + 4;
@@ -2603,9 +2618,9 @@ static double results(struct ctx *c, double x, double y, double w)
 	int n = v->q_any ? store_search_any(c->s, v->q, e, RESULTS + 1) : store_search(c->s, v->q, e, RESULTS + 1);
 	char head_[48];
 	if (n > RESULTS)
-		snprintf(head_, sizeof head_, "More than %d found", RESULTS);
+		snprintf(head_, sizeof head_, _("More than %d found"), RESULTS);
 	else
-		snprintf(head_, sizeof head_, n ? "%d found" : "Nothing found", n);
+		snprintf(head_, sizeof head_, n ? _("%d found") : _("Nothing found"), n);
 	UiFont lf = L->label;
 	double kh;
 	ui_text_w(&c->g, &lf, "X", &kh);
@@ -2646,7 +2661,7 @@ static double pop_content(struct ctx *c, double x, double y, double w)
 		hx = x + 16 + 20;
 	}
 	UiFont lf = L->label;
-	tc(c, &lf, menu ? "Planner" : "This page", hx, y + 23, 0, 0, L->soft);
+	tc(c, &lf, menu ? _("Planner") : _("This page"), hx, y + 23, 0, 0, L->soft);
 	double gx = x + w - 4 - 40;
 	if (menu) {
 		box(c, gx, y + 3, 40, 40, L->ui_r, 1.5, L->ink, 0);
@@ -2663,18 +2678,22 @@ static double pop_content(struct ctx *c, double x, double y, double w)
 	}
 	if (!menu) {
 		/* the template and how this period got it */
-		static const char *how[] = { "chosen for this %s", "from a range of %ss", "for every %s from a date on",
-			"the default for %ss" };
-		char hw[64];
-		snprintf(hw, sizeof hw, how[v->how < 0 || v->how > 3 ? 3 : v->how], pkind_name(v->per.kind));
+		enum pkind k = v->per.kind;
+		const char *hw = v->how == 0   ? by_kind(k, _("chosen for this day"), _("chosen for this week"), _("chosen for this month"))
+				 : v->how == 1 ? by_kind(k, _("from a range of days"), _("from a range of weeks"), _("from a range of months"))
+				 : v->how == 2 ? by_kind(k, _("for every day from a date on"), _("for every week from a date on"),
+							 _("for every month from a date on"))
+					       : by_kind(k, _("the default for days"), _("the default for weeks"), _("the default for months"));
+		char nb[180];
+		const char *tname = tmpl_label(v->t, nb, sizeof nb);
 		UiFont kf = fam(L->mono, 500, 0, 11), vf = fam(L->text, 400, 0, 16), sf = fam(L->text, 400, 0, 12.5f);
 		double h1, h2, hk;
-		ui_text_w(&c->g, &vf, v->t->name, &h1);
+		ui_text_w(&c->g, &vf, tname, &h1);
 		ui_text_w(&c->g, &sf, hw, &h2);
-		ui_text_w(&c->g, &kf, "Template", &hk);
+		ui_text_w(&c->g, &kf, _("Template"), &hk);
 		if (c->paint) {
-			ui_text(&c->g, &kf, "Template", x + 16, y + 10 + 2, 0, 74, L->soft, &hk);
-			ui_text(&c->g, &vf, v->t->name, x + 16 + 74 + 12, y + 10, 0, w - 118, L->ink, &h1);
+			ui_text(&c->g, &kf, _("Template"), x + 16, y + 10 + 2, 0, 74, L->soft, &hk);
+			ui_text(&c->g, &vf, tname, x + 16 + 74 + 12, y + 10, 0, w - 118, L->ink, &h1);
 			ui_text(&c->g, &sf, hw, x + 16 + 74 + 12, y + 10 + h1 + 2, 0, w - 118, L->soft, &h2);
 		}
 		y += 10 + h1 + 2 + h2 + 8;
@@ -2684,7 +2703,7 @@ static double pop_content(struct ctx *c, double x, double y, double w)
 		double kh;
 		ui_text_w(&c->g, &lf, "X", &kh);
 		if (c->paint)
-			ui_text(&c->g, &lf, n ? "Not shown in this layout" : "Nothing hidden", x + 16, y + 12, 0, w - 32, L->soft, &kh);
+			ui_text(&c->g, &lf, n ? _("Not shown in this layout") : _("Nothing hidden"), x + 16, y + 12, 0, w - 32, L->soft, &kh);
 		y += 12 + kh + 4;
 		for (int i = 0; i < n; i++) {
 			if (i)
@@ -2697,7 +2716,9 @@ static double pop_content(struct ctx *c, double x, double y, double w)
 		}
 		if (!n) {
 			char t[80];
-			snprintf(t, sizeof t, "Every entry of this %s has a place in this layout.", pkind_name(v->per.kind));
+			snprintf(t, sizeof t, "%s", by_kind(v->per.kind, _("Every entry of this day has a place in this layout."),
+							      _("Every entry of this week has a place in this layout."),
+							      _("Every entry of this month has a place in this layout.")));
 			UiFont nf = fam(L->text, 400, 0, 14);
 			double th = ui_text_wrap(&c->g, &nf, t, x + 16, y + 6, w - 32, 3, 0, c->paint ? L->soft : 0);
 			if (!c->paint)
@@ -2710,13 +2731,13 @@ static double pop_content(struct ctx *c, double x, double y, double w)
 			int tog;
 			enum act a;
 		} it[] = {
-			{ IC_KEYBOARD, "Text mode for this view", "every field as text, with the keyboard", 1, A_TEXTMODE },
-			{ IC_LAYOUT, "Template", NULL, 0, A_PICKER },
-			{ IC_EDIT, "Edit this template", "add, move and resize widgets", 0, A_EDIT },
-			{ IC_SLIDERS, "Settings", "how ink is shown, the agenda’s hours", 0, A_SETTINGS },
+			{ IC_KEYBOARD, _("Text mode for this view"), _("every field as text, with the keyboard"), 1, A_TEXTMODE },
+			{ IC_LAYOUT, _("Template"), NULL, 0, A_PICKER },
+			{ IC_EDIT, _("Edit this template"), _("add, move and resize widgets"), 0, A_EDIT },
+			{ IC_SLIDERS, _("Settings"), _("how ink is shown, the agenda’s hours"), 0, A_SETTINGS },
 		};
-		char tsub[96];
-		snprintf(tsub, sizeof tsub, "%s · choose another, or plan ahead", v->t->name);
+		char tsub[200], nb[180];
+		snprintf(tsub, sizeof tsub, _("%s · choose another, or plan ahead"), tmpl_label(v->t, nb, sizeof nb));
 		it[1].sub = tsub;
 		UiFont tf = fam(L->text, 400, 0, L->voice == V_STATIONERY ? 18 : 16), sf = fam(L->text, 400, 0, 12.5f);
 		for (int i = 0; i < 4; i++) {
@@ -2783,19 +2804,20 @@ static void sheet_hidden(struct ctx *c)
 			lk_rule(c->cr, 0, y, W, 1.5, L->ink, 0);
 	}
 	UiFont h2 = fpx(L->h1, 21);
-	tc(c, &h2, "Not shown in this layout", 16, y + 14 + 20, 0, W - 140, L->ink);
+	tc(c, &h2, _("Not shown in this layout"), 16, y + 14 + 20, 0, W - 140, L->ink);
 	UiFont bf = L->voice == V_WHITE ? fam(L->mono, 600, 0, 11.5f) : L->label;
 	if (L->voice == V_WHITE)
 		bf.tcase = UI_CASE_UPPER, bf.ls = 0.08f;
 	else if (L->caps)
 		bf.px = L->voice == V_EDITORIAL ? 16 : 17, bf.ls = 0.08f;
-	double bw = tw(c, &bf, "Close") + 28;
+	double bw = tw(c, &bf, _("Close")) + 28;
 	box(c, W - 16 - bw, y + 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &bf, "Close", W - 16 - bw / 2, y + 34, 1, 0, L->ink);
+	tc(c, &bf, _("Close"), W - 16 - bw / 2, y + 34, 1, 0, L->ink);
 	hit(c, W - 16 - bw, y + 14, bw, 40, A_CLOSE, 0, 0);
-	char lead[200];
-	snprintf(lead, sizeof lead, "Kept as written. They show again in any %s template that has a place for them; or delete one here.",
-		 pkind_name(v->per.kind));
+	const char *lead = by_kind(v->per.kind,
+		_("Kept as written. They show again in any day template that has a place for them; or delete one here."),
+		_("Kept as written. They show again in any week template that has a place for them; or delete one here."),
+		_("Kept as written. They show again in any month template that has a place for them; or delete one here."));
 	UiFont lf = fam(L->text, 400, 0, 14);
 	double lh = c->paint ? ui_text_wrap(&c->g, &lf, lead, 16, y + 64, W - 32, 3, 1.4, L->soft) : 40;
 	if (!c->paint) {
@@ -2810,13 +2832,13 @@ static void sheet_hidden(struct ctx *c)
 		return;
 	}
 	struct hidden_group *hg = &g[v->hidden_kind];
-	char head_[64], cnt[8];
+	char head_[80], cnt[8];
 	if (hg->kind == E_NOTE)
-		snprintf(head_, sizeof head_, "%s", !strcmp(hg->slot, "notes") ? "Notes" : hg->slot);
+		snprintf(head_, sizeof head_, "%s", !strcmp(hg->slot, "notes") ? _("Notes") : slot_word(hg->slot));
 	else
-		snprintf(head_, sizeof head_, "%s", hg->kind == E_EVENT ? "Events" : hg->kind == E_TODO ? "To-dos" : hg->kind == E_PRIO ? "Priorities" : "Habit marks");
+		snprintf(head_, sizeof head_, "%s", hg->kind == E_EVENT ? _("Events") : hg->kind == E_TODO ? _("To-dos") : hg->kind == E_PRIO ? _("Priorities") : _("Habit marks"));
 	if (hg->kind == E_NOTE && strcmp(hg->slot, "notes"))
-		snprintf(head_ + strlen(head_), sizeof head_ - strlen(head_), " notes");
+		snprintf(head_, sizeof head_, _("%s notes"), slot_word(hg->slot));
 	snprintf(cnt, sizeof cnt, "%d", hg->n);
 	double hw = tc(c, &L->wlabel, head_, 16, yy + 6, 0, 0, L->ink);
 	tc(c, &L->tag, cnt, 16 + hw + 8, yy + 6, 0, 0, L->soft);
@@ -2852,14 +2874,14 @@ static void sheet_hidden(struct ctx *c)
 		}
 		char when[32] = "";
 		if (x->kind == E_TODO && x->done)
-			snprintf(when, sizeof when, "done");
+			snprintf(when, sizeof when, "%s", _("done"));
 		else if (x->kind == E_NOTE)
-			snprintf(when, sizeof when, "%s", x->slot);
+			snprintf(when, sizeof when, "%s", slot_word(x->slot));
 		else if (x->kind == E_PRIO)
 			snprintf(when, sizeof when, "%d", i + 1);
 		else if (x->kind == E_EVENT) {
 			if (x->allday)
-				snprintf(when, sizeof when, "all day");
+				snprintf(when, sizeof when, "%s", C_("short", "all day"));
 			else {
 				char a[8], b[8];
 				hm(a, sizeof a, x->start);
@@ -2868,12 +2890,12 @@ static void sheet_hidden(struct ctx *c)
 			}
 		}
 		/* Open (the whole entry), Move (to another period), Delete */
-		static const char *const ACT[] = { "Delete", "Move", "Open" };
+		static const char *const ACT[] = { N_("Delete"), N_("Move"), N_("Open") };
 		double dx = W - 16 - 6;
 		for (int a = 0; a < (x->kind == E_MARK ? 1 : 3); a++) {
-			double dw = tw(c, &af, ACT[a]);
+			double dw = tw(c, &af, tr(ACT[a]));
 			dx -= dw;
-			tc(c, &af, ACT[a], dx, yy + rh / 2 + 4, 0, 0, L->ink);
+			tc(c, &af, tr(ACT[a]), dx, yy + rh / 2 + 4, 0, 0, L->ink);
 			if (c->paint)
 				lk_rule(c->cr, dx, yy + rh / 2 + 4 + 9, dw, 1, L->ink, 0);
 			if (a == 0)
@@ -3007,9 +3029,14 @@ static void text_fields(struct ctx *c)
 		tfield(c, fo, v->tm_text ? v->tm_text : text_of(c, fo), v->tm_cur, true);
 }
 
-static const char *kind_word(enum ekind k)
+static const char *text_mode_for(enum ekind k)
 {
-	return k == E_EVENT ? "event" : k == E_TODO ? "to-do" : k == E_NOTE ? "note" : k == E_JOURNAL ? "entry" : k == E_PRIO ? "priority" : "habit";
+	return k == E_EVENT	? _("Text mode for this event")
+	       : k == E_TODO	? _("Text mode for this to-do")
+	       : k == E_NOTE	? _("Text mode for this note")
+	       : k == E_JOURNAL ? _("Text mode for this entry")
+	       : k == E_PRIO	? _("Text mode for this priority")
+				: _("Text mode for this habit");
 }
 
 static UiFont btn_font(const struct look *L); /* planner.css .pl-btn (with the editor's buttons) */
@@ -3040,27 +3067,27 @@ static void tbar(struct ctx *c)
 	const struct vfield *fo = field_named(v, v->tm_name);
 	double x = W - 10;
 	if (v->tm == 2) {
-		snprintf(lbl, sizeof lbl, "Text mode for the whole view: every field shows its text");
-		double w = tw(c, &bf, "Back to ink") + 28;
+		snprintf(lbl, sizeof lbl, "%s", _("Text mode for the whole view: every field shows its text"));
+		double w = tw(c, &bf, _("Back to ink")) + 28;
 		x -= w;
 		box(c, x, cy - 20, w, 40, L->ui_r, L->edge, L->ink, L->ink);
-		tc(c, &bf, "Back to ink", x + w / 2, cy, 1, 0, L->paper);
+		tc(c, &bf, _("Back to ink"), x + w / 2, cy, 1, 0, L->paper);
 		hitf(c, x, cy - 20, w, 40, A_TM_DONE, 0);
 	} else {
 		struct entry *e = fo && fo->k == F_ENTRY ? store_get(c->s, fo->entry) : NULL;
-		snprintf(lbl, sizeof lbl, "Text mode for this %s", kind_word(e ? e->kind : fo ? fo->ekind : E_NOTE));
-		double w = tw(c, &bf, "Done") + 28;
+		snprintf(lbl, sizeof lbl, "%s", text_mode_for(e ? e->kind : fo ? fo->ekind : E_NOTE));
+		double w = tw(c, &bf, _("Done")) + 28;
 		x -= w;
 		box(c, x, cy - 20, w, 40, L->ui_r, L->edge, L->ink, L->ink);
-		tc(c, &bf, "Done", x + w / 2, cy, 1, 0, L->paper);
+		tc(c, &bf, _("Done"), x + w / 2, cy, 1, 0, L->paper);
 		hitf(c, x, cy - 20, w, 40, A_TM_DONE, 0);
-		static const char *const NAME[] = { "Set in Autograph", "Neaten" };
+		static const char *const NAME[] = { N_("Set in Autograph"), N_("Neaten") };
 		for (int i = 0; i < 2; i++) {
 			bool on = i == 0 ? v->tm_autograph : v->tm_neaten;
-			double tw_ = tw(c, &qf, NAME[i]), bw = 6 + 40 + 8 + tw_ + 6;
+			double tw_ = tw(c, &qf, tr(NAME[i])), bw = 6 + 40 + 8 + tw_ + 6;
 			x -= 8 + bw;
 			tog(c, x + 6, cy, on);
-			tc(c, &qf, NAME[i], x + 6 + 40 + 8, cy, 0, 0, L->ink);
+			tc(c, &qf, tr(NAME[i]), x + 6 + 40 + 8, cy, 0, 0, L->ink);
 			if (c->paint)
 				lk_rule(c->cr, x + 6 + 40 + 8, cy + 9, tw_, 1, L->ink, 0);
 			hitf(c, x, cy - 20, bw, 40, i == 0 ? A_TM_AUTOGRAPH : A_TM_NEATEN, 0);
@@ -3077,7 +3104,7 @@ static void tbar(struct ctx *c)
 
 static const char *strength_name(float s)
 {
-	return s < 0.5f ? "Light" : s < 0.85f ? "Medium" : "Strong";
+	return s < 0.5f ? C_("strength", "Light") : s < 0.85f ? C_("strength", "Medium") : C_("strength", "Strong");
 }
 
 /* a settings row (planner.css .pl-mi in a .pl-hl.is-settings sheet) */
@@ -3105,36 +3132,37 @@ static void cal_kinds(const struct pl_cal *k, char *o, size_t n)
 {
 	*o = 0;
 	if (k->ro) {
-		snprintf(o, n, "read-only");
+		snprintf(o, n, "%s", _("read-only"));
 		return;
 	}
 	const char *w[3];
 	int nw = 0;
 	if (k->kinds & CK_EVENT)
-		w[nw++] = "events";
+		w[nw++] = _("events");
 	if (k->kinds & CK_TODO)
-		w[nw++] = "to-dos";
+		w[nw++] = _("to-dos");
 	if (k->kinds & CK_JOURNAL)
-		w[nw++] = "notes";
+		w[nw++] = _("notes");
 	for (int j = 0; j < nw; j++)
-		snprintf(o + strlen(o), n - strlen(o), "%s%s", j ? j == nw - 1 ? " and " : ", " : "", w[j]);
+		snprintf(o + strlen(o), n - strlen(o), "%s%s", j ? j == nw - 1 ? _(" and ") : ", " : "", w[j]);
 }
 
 static void cal_sub(const struct pl_cal *k, char *o, size_t n)
 {
 	char kinds[48];
 	cal_kinds(k, kinds, sizeof kinds);
-	snprintf(o, n, "%s%s%s", k->where, *k->where && *kinds ? " · " : "", kinds);
+	const char *where = !strcmp(k->where, "on this device") ? _("on this device") : k->where;
+	snprintf(o, n, "%s%s%s", where, *where && *kinds ? " · " : "", kinds);
 }
 
 /* the made-up titles a sample is picked from (GlassineOS/ui designs/planner PL.SAMPLES) */
-static const char *const SAMPLES[] = { "pancake review", "sock audit", "nap rehearsal", "duck parade",
-				       "cake summit",	 "moon watch", "kite meeting",	"snack council" };
+static const char *const SAMPLES[] = { N_("pancake review"), N_("sock audit"), N_("nap rehearsal"), N_("duck parade"),
+				       N_("cake summit"),    N_("moon watch"), N_("kite meeting"),  N_("snack council") };
 
 const char *view_sample(int i)
 {
 	int n = (int)(sizeof SAMPLES / sizeof *SAMPLES);
-	return SAMPLES[((i % n) + n) % n];
+	return tr(SAMPLES[((i % n) + n) % n]);
 }
 
 /* the sample's face for outside-words choice o (the typed one in the voice's text face) */
@@ -3146,15 +3174,15 @@ static UiFont face_of(const struct ctx *c, int o, ui_col *cl)
 	return f ? fam(f, 400, 0, (float)(17 * k)) : fam(c->L->text, 400, 0, 16);
 }
 
-static const char *const DEF_HEAD[3] = { "Events", "To-dos and priorities", "Notes and habit marks" };
+static const char *const DEF_HEAD[3] = { N_("Events"), N_("To-dos and priorities"), N_("Notes and habit marks") };
 static const int DEF_KIND[3] = { CK_EVENT, CK_TODO, CK_JOURNAL };
 
 /* the rows of the settings sheet v->set_sheet: 0 the planner's settings (board cog.settings,
  * sync.defaults), 1 Outside entries (sync.hand.settings), 2 New entries go to (sync.defaults) */
 /* the journal's setting names (FR-050): the choices each goes round */
-static const char *const JR_SYNC[3] = { "Once a day", "Hourly", "Only when I ask" };
-static const char *const JR_INDEX[4] = { "Once a day", "On idle or charging", "Hourly", "Only when I ask" };
-static const char *const JR_REPLY[5] = { "10 min", "2 min", "5 min", "20 min", "30 min" };
+static const char *const JR_SYNC[3] = { N_("Once a day"), N_("Hourly"), N_("Only when I ask") };
+static const char *const JR_INDEX[4] = { N_("Once a day"), N_("On idle or charging"), N_("Hourly"), N_("Only when I ask") };
+static const char *const JR_REPLY[5] = { N_("10 min"), N_("2 min"), N_("5 min"), N_("20 min"), N_("30 min") };
 
 /* the card that confirms moving the journal to another place (FR-024): how many entries and
  * notes go, Move, Keep them where they are */
@@ -3165,18 +3193,19 @@ static void jr_place_card(struct ctx *c)
 	if (!v->jr_move)
 		return;
 	const struct pl_cal *to = v->jr_move >= 2 && v->jr_move - 2 < c->s->ncal ? &c->s->cals[v->jr_move - 2] : NULL;
-	char name[96] = "this device";
-	const char *href = "";
-	if (to)
-		snprintf(name, sizeof name, "%s", to->name), href = to->href;
+	const char *href = to ? to->href : "";
 	int n = jr_cal_pending(c->s, href);
 	double w = fmin(v->W - 32, 420), h = 170, x = (v->W - w) / 2, y = view_pop_clamp(BAR + POP_M, v->H - POP_M, (v->H - h) / 2, h);
 	pop_frame(c, x, y, w, h);
 	char q[200];
-	if (n == 1)
-		snprintf(q, sizeof q, "Move 1 entry or note to %s?", name);
+	if (!to && n == 1)
+		snprintf(q, sizeof q, "%s", _("Move 1 entry or note to this device?"));
+	else if (!to)
+		snprintf(q, sizeof q, _("Move %d entries and notes to this device?"), n);
+	else if (n == 1)
+		snprintf(q, sizeof q, _("Move 1 entry or note to %s?"), cal_name(to));
 	else
-		snprintf(q, sizeof q, "Move %d entries and notes to %s?", n, name);
+		snprintf(q, sizeof q, _("Move %d entries and notes to %s?"), n, cal_name(to));
 	UiFont hf = fpx(L->h1, 19);
 	UiFont lf = fam(L->text, 400, 0, 14);
 	double th;
@@ -3184,10 +3213,10 @@ static void jr_place_card(struct ctx *c)
 	if (c->paint)
 		ui_text_wrap(&c->g, &hf, q, x + 20, y + 18, w - 40, 2, 1.25, L->ink);
 	if (c->paint)
-		ui_text_wrap(&c->g, &lf, "Their ink goes with them.", x + 20, y + 78, w - 40, 1, 1.3, L->soft);
+		ui_text_wrap(&c->g, &lf, _("Their ink goes with them."), x + 20, y + 78, w - 40, 1, 1.3, L->soft);
 	double bx = x + w - 16, by = y + h - 56;
-	bx -= btn_r(c, bx, by, "Move", 1, A_JR_PLACE_GO, 1, 0) + 8;
-	btn_r(c, bx, by, "Keep", 0, A_JR_PLACE_GO, 0, 0);
+	bx -= btn_r(c, bx, by, _("Move"), 1, A_JR_PLACE_GO, 1, 0) + 8;
+	btn_r(c, bx, by, _("Keep"), 0, A_JR_PLACE_GO, 0, 0);
 	hit(c, x, y, w, h, A_NONE, 0, 0);
 	hit(c, 0, 0, v->W, v->H, A_JR_PLACE_GO, 0, 0); /* a tap outside keeps them */
 }
@@ -3207,24 +3236,24 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 				break;
 			const char *nm;
 			store_face_font(ch, &nm, NULL);
-			snprintf(x->t, sizeof x->t, "%s", nm);
-			x->head = o == 0 ? "Show their words" : "";
-			x->cap = ch == OUT_PATRICK ? "In a handwriting font" : NULL;
+			snprintf(x->t, sizeof x->t, "%s", tr(nm));
+			x->head = o == 0 ? _("Show their words") : "";
+			x->cap = ch == OUT_PATRICK ? _("In a handwriting font") : NULL;
 			bool avail = ch != OUT_HAND || s->hand_ready;
 			int cur = s->outside_hand == OUT_HAND && !s->hand_ready ? OUT_TYPED : s->outside_hand;
 			x->rad = !avail ? 2 : cur == ch; /* another hand chosen, not there: typed, as shown */
 			x->soft = !avail;
 			if (ch == OUT_TYPED)
-				snprintf(x->sub, sizeof x->sub, "in the voice’s text face");
+				snprintf(x->sub, sizeof x->sub, "%s", _("in the voice’s text face"));
 			else if (ch == OUT_HAND)
-				snprintf(x->sub, sizeof x->sub, "%s", avail ? "written by the handwriting generator, plainly not your hand"
-									    : "written by the handwriting generator");
+				snprintf(x->sub, sizeof x->sub, "%s", avail ? _("written by the handwriting generator, plainly not your hand")
+									    : _("written by the handwriting generator"));
 			if (ch != OUT_HAND) {
 				x->eg = view_sample(v->sample);
 				x->egf = face_of(c, ch, &x->egc);
 			}
 			if (!avail)
-				x->why = "Another hand needs the handwriting generator, which isn’t installed.";
+				x->why = _("Another hand needs the handwriting generator, which isn’t installed.");
 			else
 				x->a = A_SET_FACE, x->arg = ch;
 		}
@@ -3238,20 +3267,20 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 				continue;
 			int off = cl->local ? (jr_cal_takes(cl) ? JR_OFFER_YES : JR_OFFER_NO) : jr_offer(cl);
 			bool ok = off != JR_OFFER_NO;
-			x->head = n == 1 ? "Keep the journal" : "";
+			x->head = n == 1 ? _("Keep the journal") : "";
 			if (cl->local && !x->sub[0])
-				snprintf(x->sub, sizeof x->sub, "the default · never synced");
-			snprintf(x->t, sizeof x->t, "%s", cl->local ? "On this device" : cl->name);
+				snprintf(x->sub, sizeof x->sub, "%s", _("the default · never synced"));
+			snprintf(x->t, sizeof x->t, "%s", cl->local ? _("On this device") : cl->name);
 			cal_sub(cl, x->sub, sizeof x->sub);
 			if (cl->local)
-				snprintf(x->sub, sizeof x->sub, "the default · never synced");
+				snprintf(x->sub, sizeof x->sub, "%s", _("the default · never synced"));
 			x->rad = !ok ? 2 : !strcmp(cur, cl->href);
 			x->soft = !ok;
 			if (!ok) { /* refused when tried, or its server lists no journal entries */
-				x->why = cl->jr_why[0] ? cl->jr_why : "This server keeps events and to-dos only. It says it doesn’t take journal entries, so the journal can’t be kept there.";
+				x->why = cl->jr_why[0] ? tr(cl->jr_why) : _("This server keeps events and to-dos only. It says it doesn’t take journal entries, so the journal can’t be kept there.");
 			} else {
 				if (off == JR_OFFER_TRY) /* it says nothing of what it keeps */
-					x->why = "This server doesn’t say what it keeps. The planner tries once with an entry when you pick it, and says why if it is refused.";
+					x->why = _("This server doesn’t say what it keeps. The planner tries once with an entry when you pick it, and says why if it is refused.");
 				x->a = A_JR_PLACE, x->arg = i;
 			}
 		}
@@ -3261,8 +3290,8 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 		const bool sync = v->set_sheet == 4;
 		static char kept[140], newest[24];
 		static const int SYNC_ORDER[3] = { 1, 0, 2 }; /* every hour, once a day, only when I ask */
-		static const char *const SYNC_SUB[3] = { "the default", "", "a Sync now row appears here" }; /* by value: 0 daily */
-		static const char *const IDX_SUB[4] = { "the default · when the device is idle or charging", "as soon as it is", "", "" };
+		static const char *const SYNC_SUB[3] = { N_("the default"), "", N_("a Sync now row appears here") }; /* by value: 0 daily */
+		static const char *const IDX_SUB[4] = { N_("the default · when the device is idle or charging"), N_("as soon as it is"), "", "" };
 		const struct pl_cal *jc = store_cal(s, jr_cal(s));
 		for (int o = 0; o < (sync ? 3 : 4); o++) {
 			int val = sync ? SYNC_ORDER[o] : o;
@@ -3270,28 +3299,29 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 				break;
 			if (o == 0) {
 				if (sync) {
-					snprintf(kept, sizeof kept, "Kept %s", !jc || jc->local ? "on this device" : jc->name);
+					if (!jc || jc->local)
+						snprintf(kept, sizeof kept, "%s", _("Kept on this device"));
+					else
+						snprintf(kept, sizeof kept, _("Kept %s"), jc->name);
 					x->head = kept;
 				} else
-					x->head = "Bring the index up to date";
+					x->head = _("Bring the index up to date");
 			}
-			static const char *const SYNC_NAME[3] = { "Once a day", "Every hour", "Only when I ask" };
-			static const char *const IDX_NAME[4] = { "Once a day", "When the device is idle or charging", "Every hour", "Only when I ask" };
-			snprintf(x->t, sizeof x->t, "%s", sync ? SYNC_NAME[val] : IDX_NAME[val]);
-			snprintf(x->sub, sizeof x->sub, "%s", sync ? SYNC_SUB[val] : IDX_SUB[val]);
+			static const char *const SYNC_NAME[3] = { N_("Once a day"), N_("Every hour"), N_("Only when I ask") };
+			static const char *const IDX_NAME[4] = { N_("Once a day"), N_("When the device is idle or charging"), N_("Every hour"), N_("Only when I ask") };
+			snprintf(x->t, sizeof x->t, "%s", tr(sync ? SYNC_NAME[val] : IDX_NAME[val]));
+			snprintf(x->sub, sizeof x->sub, "%s", tr(sync ? SYNC_SUB[val] : IDX_SUB[val]));
 			x->rad = (sync ? s->jr_sync % 3 : s->jr_index % 4) == val;
 			x->a = A_JR_PICK, x->arg = sync ? 0 : 1, x->id = (uint32_t)val;
 		}
 		if (!sync && (x = ROW())) {
-			x->head = "Now";
-			snprintf(x->t, sizeof x->t, "Last brought up to date");
-			snprintf(x->sub, sizeof x->sub, "the newest entry it knows");
+			x->head = _("Now");
+			snprintf(x->t, sizeof x->t, "%s", _("Last brought up to date"));
+			snprintf(x->sub, sizeof x->sub, "%s", _("the newest entry it knows"));
 			if (v->idx_foot > 0) {
-				int y, m, d;
-				day_to_ymd(v->idx_foot, &y, &m, &d);
-				snprintf(newest, sizeof newest, "%s %d %.3s", DOW3[day_weekday(v->idx_foot)], d, MON[m - 1]);
+				day_text(newest, sizeof newest, _("%a %-d %b"), v->idx_foot);
 			} else
-				snprintf(newest, sizeof newest, "none yet");
+				snprintf(newest, sizeof newest, "%s", _("none yet"));
 			x->end = newest;
 		}
 		return n;
@@ -3304,8 +3334,8 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 				const struct pl_cal *cl = &s->cals[i];
 				if (cl->ro || cl->hidden || !(cl->kinds & DEF_KIND[k]) || !(x = ROW()))
 					continue; /* (a hidden one takes no new entries: store_cal_new) */
-				x->head = n - 1 == first ? DEF_HEAD[k] : "";
-				snprintf(x->t, sizeof x->t, "%s", cl->name);
+				x->head = n - 1 == first ? tr(DEF_HEAD[k]) : "";
+				snprintf(x->t, sizeof x->t, "%s", cal_name(cl));
 				cal_sub(cl, x->sub, sizeof x->sub);
 				x->rad = !strcmp(d, cl->href);
 				x->a = A_SET_DEFAULT, x->arg = i, x->id = (uint32_t)k;
@@ -3313,14 +3343,14 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 				local = n - 1;
 			}
 			if (nk == 1 && local >= 0) { /* one calendar takes it: said in one line */
-				static const char *const KW[3] = { "events", "to-dos and priorities", "notes and habit marks" };
+				static const char *const KW[3] = { N_("events"), N_("to-dos and priorities"), N_("notes and habit marks") };
 				struct srow *o = &r[local];
 				if (s->cals[o->arg].local)
-					o->why = k == 2 ? "Notes stay on this device; no synced calendar takes them."
-					       : k == 1 ? "To-dos stay on this device; no synced calendar takes them."
-							: "Events stay on this device; no synced calendar takes them.";
+					o->why = k == 2 ? _("Notes stay on this device; no synced calendar takes them.")
+					       : k == 1 ? _("To-dos stay on this device; no synced calendar takes them.")
+							: _("Events stay on this device; no synced calendar takes them.");
 				else {
-					snprintf(o->whyb, sizeof o->whyb, "Only %s takes %s.", s->cals[o->arg].name, KW[k]);
+					snprintf(o->whyb, sizeof o->whyb, _("Only %s takes %s."), s->cals[o->arg].name, tr(KW[k]));
 					o->why = o->whyb;
 				}
 			}
@@ -3333,41 +3363,41 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 		const struct pl_cal *k = &s->cals[i];
 		if (!(x = ROW()))
 			break;
-		x->head = i == 0 ? "Calendars" : "";
-		snprintf(x->t, sizeof x->t, "%s", k->name);
+		x->head = i == 0 ? _("Calendars") : "";
+		snprintf(x->t, sizeof x->t, "%s", cal_name(k));
 		cal_sub(k, x->sub, sizeof x->sub);
 		if (k->hidden)
-			snprintf(x->sub + strlen(x->sub), sizeof x->sub - strlen(x->sub), " · hidden here, still synced");
+			snprintf(x->sub + strlen(x->sub), sizeof x->sub - strlen(x->sub), "%s", _(" · hidden here, still synced"));
 		x->tog = !k->hidden, x->ta = A_SET_CAL, x->arg = i;
 	}
 	if (s->ncal) {
 		if ((x = ROW())) {
-			snprintf(x->t, sizeof x->t, "New entries go to");
-			static const char *const W3[3] = { "events", "to-dos", "notes" };
+			snprintf(x->t, sizeof x->t, "%s", _("New entries go to"));
+			static const char *const W3[3] = { N_("events"), N_("to-dos"), N_("notes") };
 			for (int k = 0; k < 3; k++) {
 				const struct pl_cal *d = store_cal(s, s->cdef[k]);
 				if (d)
-					snprintf(x->sub + strlen(x->sub), sizeof x->sub - strlen(x->sub), "%s%s %s", *x->sub ? " · " : "", W3[k],
-						 d->name);
+					snprintf(x->sub + strlen(x->sub), sizeof x->sub - strlen(x->sub), "%s%s %s", *x->sub ? " · " : "", tr(W3[k]),
+						 cal_name(d));
 			}
 			x->end = "›", x->a = A_SET_SHEET, x->arg = 2;
 		}
 		if ((x = ROW())) {
-			snprintf(x->t, sizeof x->t, "Add a calendar in Settings");
-			snprintf(x->sub, sizeof x->sub, "accounts and their calendars are set up there; opens Settings › Accounts");
-			x->end = "Open ›", x->a = A_SET_ACCOUNTS;
+			snprintf(x->t, sizeof x->t, "%s", _("Add a calendar in Settings"));
+			snprintf(x->sub, sizeof x->sub, "%s", _("accounts and their calendars are set up there; opens Settings › Accounts"));
+			x->end = _("Open ›"), x->a = A_SET_ACCOUNTS;
 		}
 	}
 	/* spec 002 FR-016: how outside words are shown, right after Calendars; then the journal's section (board
 	 * journal.settings: Journal, then Ink in every field) */
 	if ((x = ROW())) {
-		x->head = "Outside entries";
-		snprintf(x->t, sizeof x->t, "How their words are shown");
+		x->head = _("Outside entries");
+		snprintf(x->t, sizeof x->t, "%s", _("How their words are shown"));
 		int o = s->outside_hand == OUT_HAND && !s->hand_ready ? OUT_TYPED : s->outside_hand;
 		const char *nm;
 		store_face_font(o, &nm, NULL);
-		snprintf(x->sub, sizeof x->sub, "%s%s", nm,
-			 o == OUT_TYPED ? " · in the voice’s text face" : o == OUT_HAND ? " · written by the handwriting generator" : " · a handwriting font");
+		snprintf(x->sub, sizeof x->sub, "%s%s", tr(nm),
+			 o == OUT_TYPED ? _(" · in the voice’s text face") : o == OUT_HAND ? _(" · written by the handwriting generator") : _(" · a handwriting font"));
 		if (o != OUT_HAND) {
 			x->eg = view_sample(v->sample);
 			x->egf = face_of(c, o, &x->egc);
@@ -3377,56 +3407,56 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 	/* spec 003 FR-050: the journal's section */
 	static char jplace[100], jsync[40], jsyncs[48], jindex[48], jreply[40];
 	if ((x = ROW())) {
-		x->head = "Journal";
-		snprintf(x->t, sizeof x->t, "Paper");
-		snprintf(x->sub, sizeof x->sub, "lined or blank, on every journal page");
-		x->end = s->jr_blank ? "Blank ›" : "Lined ›", x->a = A_JR_PAPER, x->arg = !s->jr_blank;
+		x->head = _("Journal");
+		snprintf(x->t, sizeof x->t, "%s", _("Paper"));
+		snprintf(x->sub, sizeof x->sub, "%s", _("lined or blank, on every journal page"));
+		x->end = s->jr_blank ? _("Blank ›") : _("Lined ›"), x->a = A_JR_PAPER, x->arg = !s->jr_blank;
 	}
 	const struct pl_cal *jc = store_cal(s, jr_cal(s));
 	bool jdev = !jc || jc->local;
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "Where the journal is kept");
-		snprintf(jplace, sizeof jplace, "%s", jdev ? "On this device" : jc->name);
-		snprintf(x->sub, sizeof x->sub, "entries and event notes · %s", jdev ? "never synced" : "synced with it");
-		x->end = jdev ? "On this device ›" : jplace, x->a = A_SET_SHEET, x->arg = 3;
+		snprintf(x->t, sizeof x->t, "%s", _("Where the journal is kept"));
+		snprintf(jplace, sizeof jplace, "%s", jdev ? _("On this device") : jc->name);
+		snprintf(x->sub, sizeof x->sub, _("entries and event notes · %s"), jdev ? _("never synced") : _("synced with it"));
+		x->end = jdev ? _("On this device ›") : jplace, x->a = A_SET_SHEET, x->arg = 3;
 	}
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "How often it syncs");
-		snprintf(x->sub, sizeof x->sub, "only when the journal is kept in an account");
-		snprintf(jsync, sizeof jsync, "%s", JR_SYNC[s->jr_sync % 3]);
-		snprintf(jsyncs, sizeof jsyncs, "%s ›", JR_SYNC[s->jr_sync % 3]);
+		snprintf(x->t, sizeof x->t, "%s", _("How often it syncs"));
+		snprintf(x->sub, sizeof x->sub, "%s", _("only when the journal is kept in an account"));
+		snprintf(jsync, sizeof jsync, "%s", tr(JR_SYNC[s->jr_sync % 3]));
+		snprintf(jsyncs, sizeof jsyncs, "%s ›", tr(JR_SYNC[s->jr_sync % 3]));
 		x->end = jdev ? jsync : jsyncs, x->soft = jdev; /* applies only to an account: dimmed on this device */
 		if (!jdev)
 			x->a = A_SET_SHEET, x->arg = 4;
 	}
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "Search index");
-		snprintf(x->sub, sizeof x->sub, "how often the planner hands its entries to the system’s search");
-		snprintf(jindex, sizeof jindex, "%s ›", JR_INDEX[s->jr_index % 4]);
+		snprintf(x->t, sizeof x->t, "%s", _("Search index"));
+		snprintf(x->sub, sizeof x->sub, "%s", _("how often the planner hands its entries to the system’s search"));
+		snprintf(jindex, sizeof jindex, "%s ›", tr(JR_INDEX[s->jr_index % 4]));
 		x->end = jindex, x->a = A_SET_SHEET, x->arg = 5;
 	}
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "The paper’s reply closes after");
-		snprintf(x->sub, sizeof x->sub, "with no touch, or when the screen sleeps");
-		snprintf(jreply, sizeof jreply, "%s", JR_REPLY[s->jr_reply % 5]);
+		snprintf(x->t, sizeof x->t, "%s", _("The paper’s reply closes after"));
+		snprintf(x->sub, sizeof x->sub, "%s", _("with no touch, or when the screen sleeps"));
+		snprintf(jreply, sizeof jreply, "%s", tr(JR_REPLY[s->jr_reply % 5]));
 		x->end = jreply, x->a = A_JR_SET, x->arg = 2;
 	}
 	static char nsub[96];
-	snprintf(nsub, sizeof nsub, "straighter lines, a steady slant, even sizes · %s", strength_name(s->strength));
+	snprintf(nsub, sizeof nsub, _("straighter lines, a steady slant, even sizes · %s"), strength_name(s->strength));
 	if ((x = ROW())) {
-		x->head = "Ink in every field";
-		snprintf(x->t, sizeof x->t, "Neaten");
+		x->head = _("Ink in every field");
+		snprintf(x->t, sizeof x->t, "%s", _("Neaten"));
 		snprintf(x->sub, sizeof x->sub, "%s", nsub);
 		x->tog = s->neaten, x->ta = A_SET_NEATEN, x->a = A_SET_STRENGTH, x->strength = true;
 	}
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "Set in Autograph");
-		snprintf(x->sub, sizeof x->sub, "each word that was read, in your font");
+		snprintf(x->t, sizeof x->t, "%s", _("Set in Autograph"));
+		snprintf(x->sub, sizeof x->sub, "%s", _("each word that was read, in your font"));
 		x->tog = s->autograph, x->ta = A_SET_AUTOGRAPH;
 	}
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "One field’s own choice wins");
-		snprintf(x->sub, sizeof x->sub, "set it in that field’s text mode");
+		snprintf(x->t, sizeof x->t, "%s", _("One field’s own choice wins"));
+		snprintf(x->sub, sizeof x->sub, "%s", _("set it in that field’s text mode"));
 	}
 	/* the agenda's hours: of this template's first agenda */
 	static char hend[16];
@@ -3434,27 +3464,27 @@ static int settings_rows(struct ctx *c, struct srow *r, int max)
 	hend[0] = 0;
 	for (int i = 0; i < v->g.n && !hours[0]; i++)
 		if (v->g.p[i].n->wg == W_AGENDA || v->g.p[i].n->wg == W_CAGENDA) {
-			snprintf(hours, sizeof hours, "per template; this one: %02d:00–%02d:00", v->g.p[i].n->from, v->g.p[i].n->to);
+			snprintf(hours, sizeof hours, _("per template; this one: %02d:00–%02d:00"), v->g.p[i].n->from, v->g.p[i].n->to);
 			snprintf(hend, sizeof hend, "%02d–%02d", v->g.p[i].n->from, v->g.p[i].n->to);
 		}
 	if (!hours[0])
-		snprintf(hours, sizeof hours, "per template; this one has no agenda");
+		snprintf(hours, sizeof hours, "%s", _("per template; this one has no agenda"));
 	if ((x = ROW())) {
-		x->head = "Agenda";
-		snprintf(x->t, sizeof x->t, "Hours shown");
+		x->head = _("Agenda");
+		snprintf(x->t, sizeof x->t, "%s", _("Hours shown"));
 		snprintf(x->sub, sizeof x->sub, "%s", hours);
 		x->end = hend;
 	}
 	if ((x = ROW())) {
-		snprintf(x->t, sizeof x->t, "Steps");
-		snprintf(x->sub, sizeof x->sub, "moving and stretching an event");
-		x->end = "30 min";
+		snprintf(x->t, sizeof x->t, "%s", _("Steps"));
+		snprintf(x->sub, sizeof x->sub, "%s", _("moving and stretching an event"));
+		x->end = _("30 min");
 	}
 	if ((x = ROW())) {
-		x->head = "From the system";
-		snprintf(x->t, sizeof x->t, "First day of the week, date and time");
-		snprintf(x->sub, sizeof x->sub, "follow Settings › Language and region");
-		x->end = "Monday";
+		x->head = _("From the system");
+		snprintf(x->t, sizeof x->t, "%s", _("First day of the week, date and time"));
+		snprintf(x->sub, sizeof x->sub, "%s", _("follow Settings › Language and region"));
+		x->end = _("Monday");
 	}
 #undef ROW
 	return n;
@@ -3507,33 +3537,33 @@ static void settings(struct ctx *c)
 		} else
 			lk_rule(c->cr, 0, y, W, 1.5, L->ink, 0);
 	}
-	static const char *const TITLE[6] = { "Planner settings", "Outside entries", "New entries go to", "Where the journal is kept",
-					      "How often the journal syncs", "Search index" };
+	static const char *const TITLE[6] = { N_("Planner settings"), N_("Outside entries"), N_("New entries go to"), N_("Where the journal is kept"),
+					      N_("How often the journal syncs"), N_("Search index") };
 	static const char *const LEAD[6] = {
-		"Ink is always kept as written; these change only how it is shown.",
-		"How the words of entries you didn’t write here are shown: events and to-dos from your phone or a shared calendar. "
-		"The same for every calendar; your own ink and words never change.",
-		"The calendar an entry you write here goes to, by its kind. Only calendars that take that kind are listed; "
-		"read-only ones never are. Moving one entry: its page’s Calendar row.",
-		"Journal entries and event notes are kept in one place. On this device they never leave it; in an account they "
-		"sync with that account, as often as you say. Only accounts whose server takes journal entries are offered.",
-		"Writing never waits for it: an entry written just now reaches the account at the next sync.",
-		"How often the planner hands its entries to the system’s search, so that the paper can find them by meaning. "
-		"Never while you write; an entry written today may be found tomorrow.",
+		N_("Ink is always kept as written; these change only how it is shown."),
+		N_("How the words of entries you didn’t write here are shown: events and to-dos from your phone or a shared calendar. "
+		"The same for every calendar; your own ink and words never change."),
+		N_("The calendar an entry you write here goes to, by its kind. Only calendars that take that kind are listed; "
+		"read-only ones never are. Moving one entry: its page’s Calendar row."),
+		N_("Journal entries and event notes are kept in one place. On this device they never leave it; in an account they "
+		"sync with that account, as often as you say. Only accounts whose server takes journal entries are offered."),
+		N_("Writing never waits for it: an entry written just now reaches the account at the next sync."),
+		N_("How often the planner hands its entries to the system’s search, so that the paper can find them by meaning. "
+		"Never while you write; an entry written today may be found tomorrow."),
 	};
 	int sheet = v->set_sheet >= 0 && v->set_sheet < 6 ? v->set_sheet : 0;
 	if (!c->paint)
 		jr_place_card(c); /* its targets first: it lies on top */
 	UiFont h2 = fpx(L->h1, 21), bf = btn_font(L), pf = fam(L->mono, 400, 0, 13);
-	double bw = tw(c, &bf, "Close") + 28, bx = W - 16 - bw;
+	double bw = tw(c, &bf, _("Close")) + 28, bx = W - 16 - bw;
 	box(c, bx, y + 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &bf, "Close", bx + bw / 2, y + 34, 1, 0, L->ink);
+	tc(c, &bf, _("Close"), bx + bw / 2, y + 34, 1, 0, L->ink);
 	hit(c, bx, y + 14, bw, 40, A_CLOSE, 0, 0);
 	UiFont lf = fam(L->text, 400, 0, 14);
 	UiGc mg = c->g;
 	mg.paint = 0;
-	double lh = ui_text_wrap(&mg, &lf, LEAD[sheet], 0, 0, W - 32, 3, 1.35, L->soft);
-	ui_text_wrap(&c->g, &lf, LEAD[sheet], 16, y + 64, W - 32, 3, 1.35, L->soft);
+	double lh = ui_text_wrap(&mg, &lf, tr(LEAD[sheet]), 0, 0, W - 32, 3, 1.35, L->soft);
+	ui_text_wrap(&c->g, &lf, tr(LEAD[sheet]), 16, y + 64, W - 32, 3, 1.35, L->soft);
 	double top = y + 64 + lh + 10, bottom = y + sh - 12;
 	UiFont kf = L->label, tf = fam(L->text, 400, 0, L->voice == V_STATIONERY ? 18 : 16), sf = fam(L->text, 400, 0, 12.5f),
 	       ef = fam(L->mono, 400, 0, 12), cf = fam(L->text, 400, 0, L->voice == V_STATIONERY ? 15 : 12.5f),
@@ -3608,7 +3638,7 @@ static void settings(struct ctx *c)
 			hit(c, x, y + 14, 40, 40, A_SET_PAGE, -1, 0);
 		tmax = x - 16 - 16;
 	}
-	tc(c, &h2c, TITLE[sheet], 16, y + 14 + 20, 0, tmax, L->ink);
+	tc(c, &h2c, tr(TITLE[sheet]), 16, y + 14 + 20, 0, tmax, L->ink);
 	for (int i = 0; i < n; i++) {
 		if (page[i] != v->set_page)
 			continue;
@@ -3720,10 +3750,10 @@ static void field_card(struct ctx *c)
 	v->pop_x = x, v->pop_y = y, v->pop_w = CW, v->pop_h = hgt;
 	pop_frame(c, x, y, CW, hgt);
 	UiFont ff = fam(L->mono, 400, 0, 12);
-	tc(c, &ff, "Handwriting field · write with the pen, or type", x + 12, y + 8 + 16, 0, CW - 24, L->ink);
+	tc(c, &ff, _("Handwriting field · write with the pen, or type"), x + 12, y + 8 + 16, 0, CW - 24, L->ink);
 	if (c->paint)
 		lk_rule(c->cr, x, y + 39, CW, 1.5, L->ink, 2);
-	btn_rh(c, x + CW - 12, y + 50, FC_BTN, "Edit", 1, A_FIELD_EDIT, 0, 0);
+	btn_rh(c, x + CW - 12, y + 50, FC_BTN, _("Edit"), 1, A_FIELD_EDIT, 0, 0);
 	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
 	hit(c, 0, 0, v->W, v->H + v->scroll, A_FIELD_OUT, 0, 0); /* a tap outside closes it */
 }
@@ -3781,7 +3811,7 @@ static void move_days(struct ctx *c, const struct mgrid *g, int yr, int m, int c
 	UiFont cf = fam(L->mono, 500, 0, 13);
 	double cw = g->gw / 7;
 	for (int i = 0; i < 7; i++)
-		tc(c, &(UiFont){ L->mono, 400, 0, 11, 0, 0, UI_CASE_NONE }, DOW3[i], g->gx + i * cw + cw / 2, g->gy + 8, 1, 0, L->soft);
+		tc(c, &(UiFont){ L->mono, 400, 0, 11, 0, 0, UI_CASE_NONE }, tr(DOW3[i]), g->gx + i * cw + cw / 2, g->gy + 8, 1, 0, L->soft);
 	int first = day_from_ymd(yr, m, 1), n = days_in_month(yr, m), off = day_weekday(first);
 	for (int i = 0; i < n; i++) {
 		int col = (off + i) % 7, row = (off + i) / 7, day = first + i;
@@ -3808,14 +3838,12 @@ static void sheet_move(struct ctx *c)
 	}
 	bool jd = !e && v->journal; /* the journal's date: any day */
 	enum pkind k = e ? e->per.kind : P_DAY;
-	const char *kn = k == P_DAY ? "day" : k == P_WEEK ? "week" : "month";
-	char t[64];
-	snprintf(t, sizeof t, jd ? "Go to another day" : "Move to another %s", kn);
+	const char *t = jd ? _("Go to another day") : by_kind(k, _("Move to another day"), _("Move to another week"), _("Move to another month"));
 	UiFont h2 = fpx(L->h1, 21), bf = btn_font(L);
 	tc(c, &h2, t, 16, y + 14 + 20, 0, W - 140, L->ink);
-	double bw = tw(c, &bf, "Close") + 28;
+	double bw = tw(c, &bf, _("Close")) + 28;
 	box(c, W - 16 - bw, y + 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &bf, "Close", W - 16 - bw / 2, y + 34, 1, 0, L->ink);
+	tc(c, &bf, _("Close"), W - 16 - bw / 2, y + 34, 1, 0, L->ink);
 	hit(c, W - 16 - bw, y + 14, bw, 40, A_CLOSE, 0, 0);
 	if (!e && !jd) {
 		hit(c, 0, y, W, sh, A_NONE, 0, 0);
@@ -3830,7 +3858,7 @@ static void sheet_move(struct ctx *c)
 	if (k == P_MONTH)
 		snprintf(head_, sizeof head_, "%d", yr);
 	else
-		snprintf(head_, sizeof head_, "%s %d", MON[m - 1], yr);
+		day_text(head_, sizeof head_, _("%B %Y"), v->move_at);
 	double hy = y + 112;
 	struct mgrid mg = { .hx = 16, .hw = W - 32, .hy = hy, .bh = 40, .gx = 16, .gw = W - 32, .gy = hy + 56, .rh = 40, .ringh = 32, .ringdy = 2, .ry = 20, .ty = 18,
 			    .nav = A_MOVE_NAV, .day = A_MOVE_TO };
@@ -3843,7 +3871,7 @@ static void sheet_move(struct ctx *c)
 			double cw = gw / 3, cx = gx + (i % 3) * cw, cy = gy + (i / 3) * 44;
 			int day = day_from_ymd(yr, i + 1, 1);
 			box(c, cx + 2, cy + 2, cw - 4, 40, L->ui_r, day == cur ? 2.5 : 1, L->ink, L->paper);
-			tc(c, &cf, MON[i], cx + cw / 2, cy + 22, 1, 0, L->ink);
+			tc(c, &cf, tr(MON[i]), cx + cw / 2, cy + 22, 1, 0, L->ink);
 			hit(c, cx, cy, cw, 44, A_MOVE_TO, day, 0);
 		}
 	} else if (k == P_WEEK) { /* the weeks that start in the month */
@@ -3855,7 +3883,7 @@ static void sheet_move(struct ctx *c)
 			day_to_ymd(dd, &y1, &a1, &b1);
 			day_to_ymd(dd + 6, &y2, &a2, &b2);
 			char w[64];
-			snprintf(w, sizeof w, "week %d · %d %.3s – %d %.3s", week_number(dd), b1, MON[a1 - 1], b2, MON[a2 - 1]);
+			snprintf(w, sizeof w, _("week %d · %d %s – %d %s"), week_number(dd), b1, tr(MON3[a1 - 1]), b2, tr(MON3[a2 - 1]));
 			double cy = gy + row * 44;
 			box(c, gx, cy + 2, gw, 40, L->ui_r, dd == cur ? 2.5 : 1, L->ink, L->paper);
 			tc(c, &cf, w, gx + 12, cy + 22, 0, 0, L->ink);
@@ -3898,10 +3926,10 @@ static void picker_edit_acts(struct ctx *c, double y)
 	struct view *v = c->v;
 	int nh = v->nh;
 	double x = 16;
-	static const struct { const char *t; int arg; } A[] = { { "New", 1 }, { "Copy", 2 }, { "Edit", 0 }, { "Plan ahead", -1 } };
+	static const struct { const char *t; int arg; } A[] = { { N_("New"), 1 }, { N_("Copy"), 2 }, { N_("Edit"), 0 }, { N_("Plan ahead"), -1 } };
 	const char *ic[] = { IC_PLUS, IC_COPY, IC_EDIT, IC_CAL };
 	for (int i = 0; i < 4; i++) {
-		x += ed_btn(c, x, y, A[i].t, ic[i], 0, L->ink, L->paper, ED_SELECT, 0, 0) + 8;
+		x += ed_btn(c, x, y, tr(A[i].t), ic[i], 0, L->ink, L->paper, ED_SELECT, 0, 0) + 8;
 		if (!c->paint && v->nh > nh) { /* the button's target opens the editor, or the year */
 			struct vhit *h = &v->hit[v->nh - 1];
 			h->a = A[i].arg < 0 ? A_YEAR : A_EDIT, h->arg = A[i].arg < 0 ? 0 : A[i].arg, h->id = 0;
@@ -3913,15 +3941,13 @@ static void picker_edit_acts(struct ctx *c, double y)
 /* a period's short name: "Thu 11 Mar", "week 10", "March" */
 static void per_name(enum pkind k, int day, char *o, size_t n)
 {
-	int y, m, d;
 	struct period p = period_of(k, day);
-	day_to_ymd(p.start, &y, &m, &d);
 	if (k == P_DAY)
-		snprintf(o, n, "%s %d %.3s", DOW3[day_weekday(p.start)], d, MON[m - 1]);
+		day_text(o, n, _("%a %-d %b"), p.start);
 	else if (k == P_WEEK)
-		snprintf(o, n, "week %d", week_number(p.start));
+		snprintf(o, n, _("week %d"), week_number(p.start));
 	else
-		snprintf(o, n, "%s", MON[m - 1]);
+		day_text(o, n, "%B", p.start);
 }
 
 /* first to last (both periods of kind k): "11 Mar to 17 Mar", "weeks 12 to 18", "March to June" */
@@ -3931,11 +3957,11 @@ static void range_name(enum pkind k, int first, int last, char *o, size_t n)
 	day_to_ymd(period_of(k, first).start, &y, &m, &d);
 	day_to_ymd(period_of(k, last).start, &y2, &m2, &d2);
 	if (k == P_DAY)
-		snprintf(o, n, "%d %.3s to %d %.3s", d, MON[m - 1], d2, MON[m2 - 1]);
+		snprintf(o, n, _("%d %s to %d %s"), d, tr(MON3[m - 1]), d2, tr(MON3[m2 - 1]));
 	else if (k == P_WEEK)
-		snprintf(o, n, "weeks %d to %d", week_number(period_of(k, first).start), week_number(period_of(k, last).start));
+		snprintf(o, n, _("weeks %d to %d"), week_number(period_of(k, first).start), week_number(period_of(k, last).start));
 	else
-		snprintf(o, n, "%s to %s", MON[m - 1], MON[m2 - 1]);
+		snprintf(o, n, _("%s to %s"), tr(MON[m - 1]), tr(MON[m2 - 1]));
 }
 
 /* the choice's name (view.h): the picker's rows and the year's list */
@@ -3958,9 +3984,9 @@ void view_choice_name(enum pkind k, int from, int to, int shown_year, char *o, s
 	}
 	if (to < 0) { /* on from there: a week by its number and its month */
 		if (k == P_WEEK)
-			snprintf(o, n, "from week %d on · from %.3s%s", week_number(a.start), MON[m - 1], yb);
+			snprintf(o, n, _("from week %d on · from %s%s"), week_number(a.start), tr(MON3[m - 1]), yb);
 		else
-			snprintf(o, n, "from %s%s on", one, yb);
+			snprintf(o, n, _("from %s%s on"), one, yb);
 		return;
 	}
 	struct period b = period_of(k, to);
@@ -3969,17 +3995,17 @@ void view_choice_name(enum pkind k, int from, int to, int shown_year, char *o, s
 	if (y2 != shown_year)
 		snprintf(yb2, sizeof yb2, " %d", y2);
 	if (k == P_DAY)
-		snprintf(o, n, "%d %.3s%s to %d %.3s%s", d, MON[m - 1], yb, d2, MON[m2 - 1], yb2);
+		snprintf(o, n, _("%d %s%s to %d %s%s"), d, tr(MON3[m - 1]), yb, d2, tr(MON3[m2 - 1]), yb2);
 	else if (k == P_WEEK) {
 		/* each week in the month it starts in, as the year's rows hold it */
 		char mo[40];
 		if (m == m2 && y == y2)
-			snprintf(mo, sizeof mo, "%.3s%s", MON[m - 1], yb);
+			snprintf(mo, sizeof mo, "%s%s", tr(MON3[m - 1]), yb);
 		else
-			snprintf(mo, sizeof mo, "%.3s%s–%.3s%s", MON[m - 1], yb, MON[m2 - 1], yb2);
-		snprintf(o, n, "weeks %d–%d · %s", week_number(a.start), week_number(b.start), mo);
+			snprintf(mo, sizeof mo, "%s%s–%s%s", tr(MON3[m - 1]), yb, tr(MON3[m2 - 1]), yb2);
+		snprintf(o, n, _("weeks %d–%d · %s"), week_number(a.start), week_number(b.start), mo);
 	} else
-		snprintf(o, n, "%s%s to %s%s", MON[m - 1], yb, MON[m2 - 1], yb2);
+		snprintf(o, n, _("%s%s to %s%s"), tr(MON[m - 1]), yb, tr(MON[m2 - 1]), yb2);
 }
 
 /* the template a period uses, by id (the kind's default when none valid is chosen) */
@@ -4038,20 +4064,21 @@ static void usage(struct ctx *c, const struct tmpl *t, enum pkind k, char *o, si
 		seen[ns++] = p.start;
 		count += !strcmp(uses_id(s, p), t->id);
 	}
-	const char *unit = k == P_DAY ? "day" : k == P_WEEK ? "week" : "month";
-	char cnt[32] = "";
+	char cnt[48] = "";
 	if (count)
-		snprintf(cnt, sizeof cnt, "%d %s%s", count, unit, count == 1 ? "" : "s");
+		snprintf(cnt, sizeof cnt, k == P_DAY ? P_(count, "%d day", "%d days") : k == P_WEEK ? P_(count, "%d week", "%d weeks")
+									   : P_(count, "%d month", "%d months"),
+			 count);
 	if (def)
-		snprintf(o, n, "the default%s%s%s%s", *parts ? " · " : "", parts, *cnt ? " · " : "", cnt);
+		snprintf(o, n, _("the default%s%s%s%s"), *parts ? " · " : "", parts, *cnt ? " · " : "", cnt);
 	else if (*parts)
 		snprintf(o, n, "%s", parts);
 	else if (singles == 1 && count <= 1)
-		snprintf(o, n, "%s only", one);
+		snprintf(o, n, _("%s only"), one);
 	else if (count)
 		snprintf(o, n, "%s", cnt);
 	else
-		snprintf(o, n, "not used yet");
+		snprintf(o, n, "%s", _("not used yet"));
 }
 
 
@@ -4062,25 +4089,24 @@ static double scopes(struct ctx *c, double y, double *xend)
 	struct view *v = c->v;
 	char main[64], sub[96];
 	title_of(v, main, sizeof main, sub, sizeof sub);
-	const char *kn = v->per.kind == P_DAY ? "day" : v->per.kind == P_WEEK ? "week" : "month";
 	char only[80], range[80], from[96], f[48], pn[64];
 	/* the period by its name: "Thursday 11", "week 10", "March" */
 	if (v->per.kind == P_DAY)
 		snprintf(pn, sizeof pn, "%s", main);
 	else
 		per_name(v->per.kind, v->per.start, pn, sizeof pn);
-	snprintf(only, sizeof only, "Only %.60s", pn);
+	snprintf(only, sizeof only, _("Only %.60s"), pn);
 	if (v->rg_n == 2) {
 		range_name(v->per.kind, v->rg0, v->rg1, range, sizeof range);
 		range[0] = (char)toupper((unsigned char)range[0]);
 	} else
-		snprintf(range, sizeof range, "A range of %ss", kn);
+		snprintf(range, sizeof range, "%s", by_kind(v->per.kind, _("A range of days"), _("A range of weeks"), _("A range of months")));
 	if (v->from_set) {
 		per_name(v->per.kind, v->from_day, f, sizeof f);
-		snprintf(from, sizeof from, "From %s on", f);
+		snprintf(from, sizeof from, _("From %s on"), f);
 	} else
-		snprintf(from, sizeof from, "From %s on", pn);
-	const char *sc[] = { only, range, from, "The default" };
+		snprintf(from, sizeof from, _("From %s on"), pn);
+	const char *sc[] = { only, range, from, _("The default") };
 	UiFont lf = fam(L->text, 400, 0, 14);
 	double x = 16;
 	for (int i = 0; i < 4; i++) {
@@ -4148,34 +4174,38 @@ static void year(struct ctx *c)
 	struct view *v = c->v;
 	double W = v->W;
 	enum pkind k = v->per.kind;
-	const char *kn = k == P_DAY ? "day" : k == P_WEEK ? "week" : "month";
 	if (c->paint) {
 		cairo_rectangle(c->cr, 0, 0, W, v->H);
 		lk_fill(c->cr, L->paper);
 	}
-	char t[96];
-	snprintf(t, sizeof t, "Plan the %ss ahead", kn);
+	const char *t = by_kind(k, _("Plan the days ahead"), _("Plan the weeks ahead"), _("Plan the months ahead"));
 	UiFont hf = fpx(L->h1, 21);
 	tc(c, &hf, t, 16, 14 + 21, 0, W - 140, L->ink);
 	UiFont bf = btn_font(L);
-	double bw = tw(c, &bf, "Close") + 28;
+	double bw = tw(c, &bf, _("Close")) + 28;
 	box(c, W - 16 - bw, 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &bf, "Close", W - 16 - bw / 2, 34, 1, 0, L->ink);
+	tc(c, &bf, _("Close"), W - 16 - bw / 2, 34, 1, 0, L->ink);
 	hit(c, W - 16 - bw, 14, bw, 40, A_CLOSE, 0, 0);
-	char lead[240];
+	char lead[320], pnb[180];
 	const struct tmpl *pend = v->rg_tmpl[0] ? tmpl_find(v->rg_tmpl) : NULL;
 	if (pend)
-		snprintf(lead, sizeof lead, v->rg_n ? "Now the last %s for %s." : "Tap the first and the last %s for %s.", kn, pend->name);
-	else
 		snprintf(lead, sizeof lead,
-			 "Each %s shows the template planned for it. A single %s’s own choice wins over a range; change any %s at any "
-			 "time, past %ss too.",
-			 kn, kn, kn, kn);
+			 v->rg_n ? by_kind(k, _("Now the last day for %s."), _("Now the last week for %s."), _("Now the last month for %s."))
+				 : by_kind(k, _("Tap the first and the last day for %s."), _("Tap the first and the last week for %s."),
+					   _("Tap the first and the last month for %s.")),
+			 tmpl_label(pend, pnb, sizeof pnb));
+	else
+		snprintf(lead, sizeof lead, "%s", by_kind(k,
+			_("Each day shows the template planned for it. A single day’s own choice wins over a range; change any day at any time, past days too."),
+			_("Each week shows the template planned for it. A single week’s own choice wins over a range; change any week at any time, past weeks too."),
+			_("Each month shows the template planned for it. A single month’s own choice wins over a range; change any month at any time, past months too.")));
 	UiFont lf = fam(L->text, 400, 0, 14);
 	UiGc mg = c->g;
 	mg.paint = 0;
 	if (!pend && W > v->H && ui_text_w(&mg, &lf, lead, NULL) > W - 32) /* turned, the height is the choices': one line */
-		snprintf(lead, sizeof lead, "Each %s shows its template. A single %s’s own choice wins over a range.", kn, kn);
+		snprintf(lead, sizeof lead, "%s", by_kind(k, _("Each day shows its template. A single day’s own choice wins over a range."),
+							   _("Each week shows its template. A single week’s own choice wins over a range."),
+							   _("Each month shows its template. A single month’s own choice wins over a range.")));
 	double lh = ui_text_wrap(&mg, &lf, lead, 16, 64, W - 32, 3, 1.4, L->soft);
 	if (c->paint)
 		ui_text_wrap(&c->g, &lf, lead, 16, 64, W - 32, 3, 1.4, L->soft);
@@ -4235,14 +4265,16 @@ static void year(struct ctx *c)
 	for (int j = 0; j < nts; j++) {
 		if (!letter[j] || !used[j])
 			continue;
-		double w = 22 + 6 + tw(c, &kf, ts[j]->name);
+		char nb[180];
+		const char *name = tmpl_label(ts[j], nb, sizeof nb);
+		double w = 22 + 6 + tw(c, &kf, name);
 		if (x + w > W - 16 && x > 16)
 			x = 16, y += 22;
 		int f = (letter[j] - 'A') % 3;
 		box(c, x, y, 22, 16, 3, 1, L->ink, f == 0 ? L->paper : f == 1 ? L->highlight : L->ink);
 		char lt[2] = { letter[j], 0 };
 		tc(c, &kl, lt, x + 11, y + 8, 1, 0, f == 2 ? L->paper : L->ink);
-		tc(c, &kf, ts[j]->name, x + 28, y + 8, 0, 0, L->ink);
+		tc(c, &kf, name, x + 28, y + 8, 0, 0, L->ink);
 		x += w + 14;
 	}
 	y += 16 + 10;
@@ -4250,7 +4282,8 @@ static void year(struct ctx *c)
 		/* the days (.pl-yd): a wall calendar, a month each, three to a row upright and four
 		 * turned, Monday first */
 		UiFont mf = { L->mono, 500, 0, 12, 0, 0, UI_CASE_NONE }, hf9 = fam(L->mono, 500, 0, 9), df = fam(L->mono, 600, 0, 9);
-		static const char *HD[] = { "M", "T", "W", "T", "F", "S", "S" };
+		const char *HD[] = { C_("monday", "M"), C_("tuesday", "T"), C_("wednesday", "W"), C_("thursday", "T"), C_("friday", "F"),
+				     C_("saturday", "S"), C_("sunday", "S") };
 		int per = turned ? 4 : 3;
 		double colw = (W - 32 - (per - 1) * 14) / per, dw = (colw - 6 * 3) / 7;
 		for (int r = 0; r < 12 / per; r++) {
@@ -4258,8 +4291,7 @@ static void year(struct ctx *c)
 			for (int q = 0; q < per; q++) {
 				int m = r * per + q + 1;
 				double mx = 16 + q * (colw + 14), my = y;
-				char mn[4];
-				snprintf(mn, sizeof mn, "%.3s", MON[m - 1]);
+				const char *mn = tr(MON3[m - 1]);
 				tc(c, &mf, mn, mx, my + 6, 0, 0, L->soft);
 				double gy = my + 12 + 2 + 2;
 				for (int i = 0; i < 7; i++)
@@ -4281,14 +4313,18 @@ static void year(struct ctx *c)
 		 * of six months (January to June, July to December) */
 		int cols = turned ? 2 : 1;
 		double colw = (W - 32 - (cols - 1) * 14) / cols;
+		UiFont mf = { L->mono, 500, 0, 12, 0, 0, UI_CASE_NONE };
+		double mw = 34; /* the months' names: the design's width, more for a translation that needs it */
+		for (int m = 0; m < 12; m++)
+			if (strcmp(tr(MON3[m]), MON3[m]))
+				mw = fmax(mw, tw(c, &mf, tr(MON3[m])) + 2);
 		for (int m = 1; m <= 12; m++) {
 			int col = (m - 1) / (12 / cols), row = (m - 1) % (12 / cols);
 			double mx = 16 + col * (colw + 14), my = y + row * (34 + 4);
-			char mn[4];
-			snprintf(mn, sizeof mn, "%.3s", MON[m - 1]);
-			tc(c, &(UiFont){ L->mono, 500, 0, 12, 0, 0, UI_CASE_NONE }, mn, mx, my + 17, 0, 34, L->soft);
+			const char *mn = tr(MON3[m - 1]);
+			tc(c, &mf, mn, mx, my + 17, 0, mw, L->soft);
 			int cl[32], nc = cells_of(k, yr, m, cl, 32);
-			double cx = mx + 34 + 8, cw = (mx + colw - cx - 3 * (nc - 1)) / (nc ? nc : 1);
+			double cx = mx + mw + 8, cw = (mx + colw - cx - 3 * (nc - 1)) / (nc ? nc : 1);
 			for (int i = 0; i < nc; i++)
 				year_cell(c, period_of(k, cl[i]), cx + i * (cw + 3), my + 4, cw, 26, 3, &cf, ts, nts, letter, 3);
 		}
@@ -4307,7 +4343,7 @@ static void year(struct ctx *c)
 		if (ch->from.start > ye || (to >= 0 && to < ys))
 			continue;
 		const struct tmpl *tp = tmpl_find(ch->tmpl);
-		char a[96], line[200], sub[96];
+		char a[96], line[300], sub[160], nb[180];
 		bool single = ch->to == ch->from.start;
 		view_choice_name(k, ch->from.start, ch->to, yr, a, sizeof a);
 		if (single) {
@@ -4316,15 +4352,16 @@ static void year(struct ctx *c)
 			for (int j = 0; j < c->s->nc && !in; j++)
 				in = j != i && c->s->c[j].from.kind == k && c->s->c[j].to != c->s->c[j].from.start &&
 				     ch->from.start >= c->s->c[j].from.start && (c->s->c[j].to < 0 || ch->from.start <= c->s->c[j].to);
-			snprintf(sub, sizeof sub, "that %s only%s", kn, in ? " · wins over the range" : "");
+			snprintf(sub, sizeof sub, "%s%s", by_kind(k, _("that day only"), _("that week only"), _("that month only")),
+				 in ? _(" · wins over the range") : "");
 		} else if (ch->to < 0)
-			snprintf(sub, sizeof sub, "every %s from a date", kn);
+			snprintf(sub, sizeof sub, "%s", by_kind(k, _("every day from a date"), _("every week from a date"), _("every month from a date")));
 		else
-			snprintf(sub, sizeof sub, "a range");
+			snprintf(sub, sizeof sub, "%s", _("a range"));
 		a[0] = (char)toupper((unsigned char)a[0]);
-		snprintf(line, sizeof line, "%s: %s", a, tp ? tp->name : ch->tmpl);
+		snprintf(line, sizeof line, "%s: %s", a, tp ? tmpl_label(tp, nb, sizeof nb) : ch->tmpl);
 		/* Change, Remove (.pl-btn.is-quiet): the button's type, underlined */
-		const char *act = single ? "Remove" : "Change";
+		const char *act = single ? _("Remove") : _("Change");
 		double aw = tw(c, &bf, act);
 		tc(c, &rf, line, 16, y + 15, 0, W - 32 - aw - 22, L->ink);
 		tc(c, &sf, sub, 16, y + 32, 0, W - 32 - aw - 22, L->soft);
@@ -4353,21 +4390,18 @@ static void picker(struct ctx *c)
 	}
 	char main[64], sub[96], t[128];
 	title_of(v, main, sizeof main, sub, sizeof sub);
-	if (v->per.kind == P_DAY)
-		snprintf(t, sizeof t, "Template for %s", main);
-	else
-		snprintf(t, sizeof t, "Template for %s%s", v->per.kind == P_WEEK ? "" : "", main);
+	snprintf(t, sizeof t, _("Template for %s"), main);
 	UiFont hf = fpx(L->h1, 21);
 	tc(c, &hf, t, 16, 14 + 21, 0, W - 140, L->ink);
 	UiFont bf = L->voice == V_WHITE ? fam(L->mono, 600, 0, 11.5f) : L->label;
 	if (L->voice == V_WHITE)
 		bf.tcase = UI_CASE_UPPER, bf.ls = 0.08f;
-	double bw = tw(c, &bf, "Close") + 28;
+	double bw = tw(c, &bf, _("Close")) + 28;
 	box(c, W - 16 - bw, 14, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
-	tc(c, &bf, "Close", W - 16 - bw / 2, 34, 1, 0, L->ink);
+	tc(c, &bf, _("Close"), W - 16 - bw / 2, 34, 1, 0, L->ink);
 	hit(c, W - 16 - bw, 14, bw, 40, A_CLOSE, 0, 0);
 	UiFont lf = fam(L->text, 400, 0, 14);
-	tc(c, &lf, "Switching shows the same entries in another layout; nothing written changes.", 16, 82, 0, W - 32, L->soft);
+	tc(c, &lf, _("Switching shows the same entries in another layout; nothing written changes."), 16, 82, 0, W - 32, L->soft);
 	double y = scopes(c, 102, NULL) + 10;
 	const char *cur = store_template(c->s, v->per, NULL);
 	const struct tmpl *ct = tmpl_find(cur) ? tmpl_find(cur) : tmpl_default(v->per.kind);
@@ -4388,23 +4422,25 @@ static void picker(struct ctx *c)
 		thumb(c, tp, 16, y, fmin(84, (rh - 2) * 0.76), rh - 2, tp == ring);
 		UiFont nf = fam(L->head, 600, 0, 17), df = fam(L->text, 400, 0, 13);
 		double h1, h2;
-		ui_text_w(&c->g, &nf, tp->name, &h1);
+		char nb[180], ob[200];
+		const char *name = tmpl_label(tp, nb, sizeof nb), *note = tmpl_note_label(tp, ob, sizeof ob);
+		ui_text_w(&c->g, &nf, name, &h1);
 		UiGc mg = c->g;
 		mg.paint = 0;
-		h2 = ui_text_wrap(&mg, &df, tp->note, 0, 0, W - 16 - 114 - 90, lines, 0, L->soft);
+		h2 = ui_text_wrap(&mg, &df, note, 0, 0, W - 16 - 114 - 90, lines, 0, L->soft);
 		double ty = y + (rh - h1 - 3 - h2 - 18) / 2;
 		if (c->paint) {
-			ui_text(&c->g, &nf, tp->name, 114, ty, 0, W - 220, L->ink, &h1);
-			ui_text_wrap(&c->g, &df, tp->note, 114, ty + h1 + 3, W - 16 - 114 - 90, lines, 0, L->soft);
+			ui_text(&c->g, &nf, name, 114, ty, 0, W - 220, L->ink, &h1);
+			ui_text_wrap(&c->g, &df, note, 114, ty + h1 + 3, W - 16 - 114 - 90, lines, 0, L->soft);
 		}
 		char us[200];
 		usage(c, tp, v->per.kind, us, sizeof us);
 		tb(c, &(UiFont){ L->mono, 400, 0, 11.5f, 0, 0, UI_CASE_NONE }, us, 114, ty + h1 + 3 + h2 + 16, 0, W - 16 - 114 - 90, L->soft);
 		if (use) {
 			UiFont uf = fam(L->mono, 600, 0, 10.5f);
-			double uw = tw(c, &uf, "in use") + 16;
+			double uw = tw(c, &uf, _("in use")) + 16;
 			box(c, W - 16 - uw, y + rh / 2 - 10, uw, 20, 10, 0, 0, L->ink);
-			tc(c, &uf, "in use", W - 16 - uw / 2, y + rh / 2, 1, 0, L->paper);
+			tc(c, &uf, _("in use"), W - 16 - uw / 2, y + rh / 2, 1, 0, L->paper);
 		}
 		hit(c, 16, y, W - 32, rh, A_PICK, i, 0);
 		y += rh + 10;
@@ -5003,23 +5039,23 @@ void view_paint_refused(const struct look *L, cairo_t *cr, double W, double H, s
 	lk_icon(cr, IC_HAND, x, y, 64, L->ink, 1.2);
 	y += 64 + 18;
 	UiFont h = fpx(L->h1, 30);
-	double hh = ui_text_wrap(&g, &h, "The planner needs handwriting", x, y, W - 112, 3, 1.2, L->ink);
+	double hh = ui_text_wrap(&g, &h, _("The planner needs handwriting"), x, y, W - 112, 3, 1.2, L->ink);
 	y += hh + 18;
 	UiFont b = fam(L->text, 400, 0, !L->caps ? 17 : L->voice == V_EDITORIAL ? 18.5f : 20);
 	y += ui_text_wrap(&g, &b,
-			  "This system has no handwriting service. Everything in the planner is written with the pen, and the "
-			  "planner can’t read what you write without it.",
+			  _("This system has no handwriting service. Everything in the planner is written with the pen, and the "
+			    "planner can’t read what you write without it."),
 			  x, y, fmin(520, W - 112), 6, L->voice == V_WHITE ? 1.65 : 1.6, L->ink) + 18;
 	UiFont s = fam(L->text, 400, 0, 15);
-	y += ui_text_wrap(&g, &s, "There is no keyboard-only planner. Install handwriting from Software, then open the planner again.",
+	y += ui_text_wrap(&g, &s, _("There is no keyboard-only planner. Install handwriting from Software, then open the planner again."),
 			  x, y, fmin(520, W - 112), 4, 1.5, L->soft) + 24;
 	UiFont bf = L->voice == V_WHITE ? (UiFont){ L->mono, 600, 0, 11.5f, 0, 0.08f, UI_CASE_UPPER } : L->label;
 	double hb;
-	double bw = ui_text_w(&g, &bf, "Close", &hb) + 28;
+	double bw = ui_text_w(&g, &bf, _("Close"), &hb) + 28;
 	lk_rect(cr, x, y, bw, 40, L->ui_r);
 	lk_fill(cr, L->paper);
 	lk_stroke_box(cr, x, y, bw, 40, L->ui_r, L->edge, L->ink);
-	ui_text(&g, &bf, "Close", x + bw / 2, y + 20 - hb / 2, 1, 0, L->ink, &hb);
+	ui_text(&g, &bf, _("Close"), x + bw / 2, y + 20 - hb / 2, 1, 0, L->ink, &hb);
 	if (close)
 		*close = (struct vhit){ x, y, bw, 40, A_CLOSE, 0, 0 };
 }
@@ -5039,10 +5075,11 @@ static const char *const IC_W[W_NWIDGETS] = {
 	"M5 7a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0z M11 7a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0z M17 7a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0z M5 14a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0z M11 14a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0z",
 	"M4 6h16v14H4z M4 10h16 M8 14h.01 M12 14h.01 M16 14h.01 M8 17h.01 M12 17h.01", "M3 5h18v14H3z M3 9h18 M3 13h18 M3 17h18",
 	"M5 6h2 M10 6h9 M5 12h2 M10 12h9 M5 18h2 M10 18h9" };
-static const char *const W_NAME[W_NWIDGETS] = { "Day agenda", "Day agenda (compact)", "To-do list", "Notes", "Habit tracker",
-	"Mini month", "Week overview", "Priorities" };
-static const char *const W_SUB[W_NWIDGETS] = { "compresses · min 200 w", "compresses · min 84 w", "truncates · min 180 w",
-	"a named slot · min 200 w", "truncates · min 240 w", "compresses · min 170 w", "truncates · min 260 w", "ranked · min 180 w" };
+static const char *const W_NAME[W_NWIDGETS] = { N_("Day agenda"), N_("Day agenda (compact)"), N_("To-do list"), N_("Notes"),
+	N_("Habit tracker"), N_("Mini month"), N_("Week overview"), N_("Priorities") };
+static const char *const W_SUB[W_NWIDGETS] = { N_("compresses · min 200 w"), N_("compresses · min 84 w"), N_("truncates · min 180 w"),
+	N_("a named slot · min 200 w"), N_("truncates · min 240 w"), N_("compresses · min 170 w"), N_("truncates · min 260 w"),
+	N_("ranked · min 180 w") };
 
 /* ---- an event's card, the card that asks before it is deleted (boards event.open, event.delete) ---- */
 
@@ -5094,15 +5131,14 @@ static void xout_paint(struct ctx *c)
 /* "14:00–15:00 · Thursday 11 March" */
 static void ev_fact(const struct entry *e, char *o, size_t n)
 {
-	char w1[8], w2[8];
-	int y, m, d;
-	day_to_ymd(e->per.start, &y, &m, &d);
+	char w1[8], w2[8], day[48];
+	day_text(day, sizeof day, _("%A %-d %B"), e->per.start);
 	hm(w1, sizeof w1, e->start);
 	hm(w2, sizeof w2, e->end);
 	if (e->allday)
-		snprintf(o, n, "All day · %s %d %s", DOW[day_weekday(e->per.start)], d, MON[m - 1]);
+		snprintf(o, n, _("All day · %s"), day);
 	else
-		snprintf(o, n, "%s–%s · %s %d %s", w1, w2, DOW[day_weekday(e->per.start)], d, MON[m - 1]);
+		snprintf(o, n, "%s–%s · %s", w1, w2, day);
 }
 
 /* the clock time a journal entry was begun, "20:10" */
@@ -5144,7 +5180,7 @@ static void event_card(struct ctx *c)
 	k = r + 24 > CW ? (CW - 24) / fmax(r, 1) : 1;
 	UiFont nf = fpx(L->body, L->voice == V_STATIONERY ? 16 : 13.5);
 	double nlh = 0;
-	ui_text_w(&c->g, &nf, "Read-only", &nlh);
+	ui_text_w(&c->g, &nf, _("Read-only"), &nlh);
 	double qh = ask ? 20 + 8 : 0, inkh = fmax(30, (bt - top) * k + 4), roh = ro ? nlh * 1.35 + 15 : 0,
 	       nqh = nask ? 30 : 0, bh = nask ? 158 : 60, hgt = 8 + qh + inkh + 8 + 31 + roh + nth + nqh + bh;
 	double x = ve ? ve->tx : v->W - 8 - CW, y = ve ? ve->y + ve->th + 6 : v->H / 3;
@@ -5158,9 +5194,9 @@ static void event_card(struct ctx *c)
 	double yy = y + 8;
 	if (ask) {
 		double th;
-		ui_text_w(&c->g, &qf, "Delete this event?", &th);
+		ui_text_w(&c->g, &qf, _("Delete this event?"), &th);
 		if (c->paint)
-			ui_text(&c->g, &qf, "Delete this event?", x + 10, yy - 2, 0, CW - 20, L->ink, &th);
+			ui_text(&c->g, &qf, _("Delete this event?"), x + 10, yy - 2, 0, CW - 20, L->ink, &th);
 		yy += qh;
 	}
 	if (e && c->paint && bt > top) {
@@ -5174,12 +5210,15 @@ static void event_card(struct ctx *c)
 	if (c->paint)
 		lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
 	if (e) {
-		char t[80 + 70];
+		char t[80 + 100];
 		ev_fact(e, t, sizeof t);
 		if (nn > 0)
-			snprintf(t + strlen(t), sizeof t - strlen(t), " · %d %s", nn, nn == 1 ? "note" : "notes");
+			{
+			snprintf(t + strlen(t), sizeof t - strlen(t), " · ");
+			snprintf(t + strlen(t), sizeof t - strlen(t), P_(nn, "%d note", "%d notes"), nn);
+		}
 		if (cal && c->s->ncal > 1 && !ro) /* its calendar, when there is more than one (FR-003; read-only: the note names it) */
-			snprintf(t + strlen(t), sizeof t - strlen(t), " · %s", cal->name);
+			snprintf(t + strlen(t), sizeof t - strlen(t), " · %s", cal_name(cal));
 		UiFont ff = fam(L->mono, 400, 0, 12);
 		tc(c, &ff, t, x + 12, yy + 16, 0, CW - 24, L->ink);
 	}
@@ -5188,7 +5227,7 @@ static void event_card(struct ctx *c)
 		lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
 	if (ro) {
 		char t[96];
-		snprintf(t, sizeof t, "Read-only · %s", cal->name);
+		snprintf(t, sizeof t, _("Read-only · %s"), cal_name(cal));
 		if (c->paint)
 			ui_text_wrap(&c->g, &nf, t, x + 12, yy + 7, CW - 24, 1, 1.35, L->ink);
 		yy += roh;
@@ -5196,8 +5235,8 @@ static void event_card(struct ctx *c)
 			lk_rule(c->cr, x, yy, CW, 1.5, L->ink, 2);
 	}
 	if (nask) {
-		char t[48];
-		snprintf(t, sizeof t, "This event has %d %s", v->del_notes, v->del_notes == 1 ? "note" : "notes");
+		char t[64];
+		snprintf(t, sizeof t, P_(v->del_notes, "This event has %d note", "This event has %d notes"), v->del_notes);
 		UiFont ff = fam(L->mono, 500, 0, 12.5f);
 		tc(c, &ff, t, x + 12, yy + 15, 0, CW - 24, L->ink);
 		yy += nqh;
@@ -5206,18 +5245,19 @@ static void event_card(struct ctx *c)
 	}
 	double bx = x + CW - 12;
 	if (ro)
-		btn_r(c, bx, yy + 10, "Open", 1, A_EV_OPEN, 0, v->title);
+		btn_r(c, bx, yy + 10, _("Open"), 1, A_EV_OPEN, 0, v->title);
 	else if (nask) { /* the two choices, then Keep, each a line */
-		btn_r(c, bx, yy + 10, "Delete event and its notes", 1, A_DEL_NOTES, 1, v->title);
-		btn_r(c, bx, yy + 58, "Delete event, keep notes", 0, A_DEL_NOTES, 2, v->title);
-		btn_r(c, bx, yy + 106, "Keep", 0, A_DEL_KEEP, 0, v->title);
+		btn_r(c, bx, yy + 10, _("Delete event and its notes"), 1, A_DEL_NOTES, 1, v->title);
+		btn_r(c, bx, yy + 58, _("Delete event, keep notes"), 0, A_DEL_NOTES, 2, v->title);
+		btn_r(c, bx, yy + 106, _("Keep"), 0, A_DEL_KEEP, 0, v->title);
 	} else if (ask) {
-		bx -= btn_r(c, bx, yy + 10, "Delete event", 1, A_DEL_YES, 0, v->title) + 8;
-		btn_r(c, bx, yy + 10, "Keep", 0, A_DEL_KEEP, 0, v->title);
+		bx -= btn_r(c, bx, yy + 10, _("Delete event"), 1, A_DEL_YES, 0, v->title) + 8;
+		btn_r(c, bx, yy + 10, _("Keep"), 0, A_DEL_KEEP, 0, v->title);
 	} else {
-		bx -= btn_r(c, bx, yy + 10, "Open", 1, A_EV_OPEN, 0, v->title) + 8;
-		bx -= btn_r(c, bx, yy + 10, "Add note", 0, A_EV_NOTE, 0, v->title) + 8;
-		btn_r(c, bx, yy + 10, "Delete event", 0, A_EV_ASK, 0, v->title);
+		bx -= btn_r(c, bx, yy + 10, _("Open"), 1, A_EV_OPEN, 0, v->title) + 8;
+		/* (the card is narrow: a translation may say these two shorter here) */
+		bx -= btn_r(c, bx, yy + 10, C_("card", "Add note"), 0, A_EV_NOTE, 0, v->title) + 8;
+		btn_r(c, bx, yy + 10, C_("card", "Delete event"), 0, A_EV_ASK, 0, v->title);
 	}
 	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
 	/* a tap outside closes it, and the asking card keeps the event */
@@ -5236,7 +5276,7 @@ static void scope_card(struct ctx *c)
 	const struct vev *ve = view_ev(v, v->title);
 	bool first = false;
 	struct entry *m = e ? store_series_of(c->s, e, &first) : NULL;
-	const char *q = v->sc_kind == SC_DELETE ? "Delete this event?" : "Change which events?";
+	const char *q = v->sc_kind == SC_DELETE ? _("Delete this event?") : _("Change which events?");
 	int na = 0, ac[4];
 	ac[na++] = SCOPE_THIS;
 	if (!first && v->sc_kind != SC_TEXT)
@@ -5244,7 +5284,7 @@ static void scope_card(struct ctx *c)
 	ac[na++] = SCOPE_ALL;
 	if (v->sc_kind == SC_DELETE)
 		ac[na++] = -1;
-	static const char *const AT[] = { "This event", "This and following events", "All events" };
+	static const char *const AT[] = { N_("This event"), N_("This and following events"), N_("All events") };
 	UiFont qf = fpx(L->h1, 17), ff = fam(L->mono, 400, 0, 12), nf = fpx(L->body, L->voice == V_STATIONERY ? 16 : 13.5);
 	double r = 0, bt = 0, top = 0;
 	if (e) {
@@ -5255,32 +5295,32 @@ static void scope_card(struct ctx *c)
 	char note[96] = "", was[8];
 	hm(was, sizeof was, v->sc_was);
 	if (v->sc_kind == SC_TIME)
-		snprintf(note, sizeof note, "A tap outside: it goes back to %s.", was);
+		snprintf(note, sizeof note, _("A tap outside: it goes back to %s."), was);
 	else if (v->sc_kind == SC_TEXT)
-		snprintf(note, sizeof note, "Keep writing; a tap outside changes this event only.");
+		snprintf(note, sizeof note, "%s", _("Keep writing; a tap outside changes this event only."));
 	else
-		snprintf(note, sizeof note, "Which ones go:");
+		snprintf(note, sizeof note, "%s", _("Which ones go:"));
 	double nlh = 0, nw = ui_text_w(&c->g, &nf, note, &nlh), noteh = (nw > CW - 24 ? 2 : 1) * nlh * 1.35 + 15;
 	double inkh = fmax(30, (bt - top) * k + 4), acth = na * 40 + (na - 1) * 6;
 	/* its fact, on two lines when one is too narrow */
-	char t[160] = "";
+	char t[200] = "";
 	if (e) {
-		char w1[8], w2[8], rep[40] = "";
-		int yr, mo, d;
-		day_to_ymd(e->per.start, &yr, &mo, &d);
+		char w1[8], w2[8], rep[80] = "", day[48];
+		day_text(day, sizeof day, _("%A %-d %B"), e->per.start);
 		hm(w1, sizeof w1, e->start);
 		hm(w2, sizeof w2, e->end);
 		struct rrule rr;
-		static const char *const FQ[] = { [RR_DAILY] = "daily", [RR_WEEKLY] = "weekly", [RR_MONTHLY] = "monthly", [RR_YEARLY] = "yearly" };
+		static const char *const FQ[] = { [RR_DAILY] = N_("daily"), [RR_WEEKLY] = N_("weekly"), [RR_MONTHLY] = N_("monthly"), [RR_YEARLY] = N_("yearly") };
 		if (m && m->rule && rrule_parse(m->rule, &rr) && rr.freq >= RR_DAILY && rr.freq <= RR_YEARLY && FQ[rr.freq])
-			snprintf(rep, sizeof rep, "%s%s", rr.interval > 1 ? "custom" : FQ[rr.freq], first ? ", its first" : "");
+			snprintf(rep, sizeof rep, "%s%s", rr.interval > 1 ? _("custom") : tr(FQ[rr.freq]), first ? _(", its first") : "");
 		else
-			snprintf(rep, sizeof rep, "repeating%s", first ? ", its first" : "");
+			snprintf(rep, sizeof rep, "%s%s", _("repeating"), first ? _(", its first") : "");
 		if (e->allday)
-			snprintf(t, sizeof t, "All day · %s %d %s · %s", DOW[day_weekday(e->per.start)], d, MON[mo - 1], rep);
+			snprintf(t, sizeof t, _("All day · %s · %s"), day, rep);
+		else if (v->sc_kind == SC_TIME)
+			snprintf(t, sizeof t, _("%s–%s, was %s · %s · %s"), w1, w2, was, day, rep);
 		else
-			snprintf(t, sizeof t, "%s–%s%s%s · %s %d %s · %s", w1, w2, v->sc_kind == SC_TIME ? ", was " : "",
-				 v->sc_kind == SC_TIME ? was : "", DOW[day_weekday(e->per.start)], d, MON[mo - 1], rep);
+			snprintf(t, sizeof t, "%s–%s · %s · %s", w1, w2, day, rep);
 	}
 	double flh = 0, fw = ui_text_w(&c->g, &ff, t, &flh), facth = fw > CW - 24 ? 2 * flh * 1.3 + 14 : 31;
 	double hgt = 8 + 28 + inkh + 8 + facth + noteh + 10 + acth + 12;
@@ -5319,8 +5359,8 @@ static void scope_card(struct ctx *c)
 	UiFont bf = btn_font(L);
 	for (int i = 0; i < na; i++, yy += 46) {
 		if (ac[i] < 0) { /* Keep: quiet, underlined, at the right */
-			double w = tw(c, &bf, "Keep") + 12, bx = x + CW - 12 - w;
-			tc(c, &bf, "Keep", bx + w / 2, yy + 20, 1, 0, L->ink);
+			double w = tw(c, &bf, _("Keep")) + 12, bx = x + CW - 12 - w;
+			tc(c, &bf, _("Keep"), bx + w / 2, yy + 20, 1, 0, L->ink);
 			if (c->paint)
 				lk_rule(c->cr, bx + 6, yy + 29, w - 12, 1, L->ink, 0);
 			hit(c, bx, yy, w, 40, A_SC, -1, v->title);
@@ -5332,7 +5372,7 @@ static void scope_card(struct ctx *c)
 			box(c, bx, yy, bw, 40, L->ui_r, 0, 0, L->ink);
 		else
 			box(c, bx, yy, bw, 40, L->ui_r, L->edge, L->ink, L->paper);
-		tc(c, &bf, AT[ac[i]], bx + bw / 2, yy + 20, 1, 0, pri ? L->paper : L->ink);
+		tc(c, &bf, tr(AT[ac[i]]), bx + bw / 2, yy + 20, 1, 0, pri ? L->paper : L->ink);
 		hit(c, bx, yy, bw, 40, A_SC, ac[i], v->title);
 	}
 	hit(c, x, y, CW, hgt, A_NONE, 0, 0);
@@ -5341,19 +5381,25 @@ static void scope_card(struct ctx *c)
 
 /* ---- the event's own page (board event.open) ---- */
 
-static const char *const REPEAT[] = { "Never", "Daily", "Weekly", "Monthly", "Yearly" };
-static const char *const REMIND[] = { "None", "At start", "15 min", "1 h", "1 day" };
+static const char *const REPEAT[] = { N_("Never"), N_("Daily"), N_("Weekly"), N_("Monthly"), N_("Yearly") };
+static const char *const REMIND[] = { N_("None"), N_("At start"), N_("15 min"), N_("1 h"), N_("1 day") };
 const int VIEW_REMIND_MIN[5] = { -1, 0, 15, 60, 1440 };
 
 /* a row's label (.pl-evp-r .k) */
 static double pg_kw = 74; /* the page's row names' width (event_page) */
 
-static void pg_key(struct ctx *c, const char *t, double x, double y)
+static UiFont pg_key_font(const struct look *L)
 {
-	const struct look *L = c->L;
 	UiFont k = L->label;
 	if (L->voice == V_WHITE)
 		k = fam(L->mono, 600, 0, 11), k.tcase = UI_CASE_UPPER, k.ls = 0.08f;
+	return k;
+}
+
+static void pg_key(struct ctx *c, const char *t, double x, double y)
+{
+	const struct look *L = c->L;
+	UiFont k = pg_key_font(L);
 	double th;
 	ui_text_w(&c->g, &k, t, &th);
 	if (c->paint)
@@ -5395,6 +5441,11 @@ static void pg_seg(struct ctx *c, const char *const *t, int n, int on, double x,
 	const struct look *L = c->L;
 	UiFont bf = btn_font(L);
 	double lw = L->voice == V_WHITE ? 1.5 : 1, sw = w / n;
+	/* a translation's words that are too long for their segments: all a little smaller (English
+	 * keeps the design's size, cut where it must be) */
+	for (int i = 0; strcmp(_("Never"), "Never") && i < n; i++)
+		while (tw(c, &bf, t[i]) > sw - 8 && bf.px > btn_font(L).px * 0.7f)
+			bf.px -= 0.5f;
 	if (c->paint) {
 		cairo_save(c->cr);
 		lk_rect(c->cr, x, y, w, 40, L->ui_r);
@@ -5482,10 +5533,10 @@ static double pg_journal(struct ctx *c, struct entry *e, double vx, double vw, d
 		yy += 48;
 	}
 	UiFont bf = btn_font(L);
-	double bw = tw(c, &bf, "Add note") + 28 + 30;
+	double bw = tw(c, &bf, _("Add note")) + 28 + 30;
 	box(c, vx, yy + 8, bw, 48, L->ui_r, L->edge, L->ink, L->paper);
 	icon(c, "M12 5v14 M5 12h14", vx + 12 + 10, yy + 8 + 24, 18, L->ink);
-	tc(c, &bf, "Add note", vx + 12 + 28, yy + 8 + 24, 0, 0, L->ink);
+	tc(c, &bf, _("Add note"), vx + 12 + 28, yy + 8 + 24, 0, 0, L->ink);
 	hit(c, vx, yy + 8, bw, 48, A_EV_NOTE, 0, e->id);
 	return yy + 8 + 48 + 12;
 }
@@ -5515,25 +5566,25 @@ static void event_page(struct ctx *c)
 	}
 	double cy = BAR / 2.0;
 	UiFont bf = btn_font(L);
-	double bw = tw(c, &bf, "Back") + 28 + 14;
+	double bw = tw(c, &bf, _("Back")) + 28 + 14;
 	box(c, 16, cy - 20, bw, 40, L->ui_r, L->edge, fg, 0);
 	icon(c, IC_CHEV_L, 16 + 15, cy, 16, fg);
-	tc(c, &bf, "Back", 16 + 24 + (bw - 24) / 2 - 2, cy, 1, 0, fg);
+	tc(c, &bf, _("Back"), 16 + 24 + (bw - 24) / 2 - 2, cy, 1, 0, fg);
 	hit(c, 16, cy - 20, bw, 40, A_PG_BACK, 0, v->title);
 	char sub[64] = "";
 	int yr = 0, mo = 1, dd = 1;
 	if (e) {
 		day_to_ymd(e->per.start, &yr, &mo, &dd);
-		snprintf(sub, sizeof sub, "%s %d %s", DOW[day_weekday(e->per.start)], dd, MON[mo - 1]);
+		day_text(sub, sizeof sub, _("%A %-d %B"), e->per.start);
 	}
 	{
 		double h1, h2;
 		UiFont f1 = L->h1, f2 = L->sub;
-		ui_text_w(&c->g, &f1, "Event", &h1);
+		ui_text_w(&c->g, &f1, _("Event"), &h1);
 		ui_text_w(&c->g, &f2, sub, &h2);
 		double top = cy - (h1 + 1 + h2) / 2, tx = 16 + bw + 12;
 		if (c->paint) {
-			ui_text(&c->g, &f1, "Event", tx, top, 0, W - tx - 16, fg, &h1);
+			ui_text(&c->g, &f1, _("Event"), tx, top, 0, W - tx - 16, fg, &h1);
 			ui_text(&c->g, &f2, sub, tx, top + h1 + 1, 0, W - tx - 16, fg, &h2);
 		}
 	}
@@ -5544,16 +5595,25 @@ static void event_page(struct ctx *c)
 	pg_kw = 74;
 	if (e && store_cal_of(c->s, e) && (c->s->ncal > 1 || store_read_only(c->s, e)) && L->voice != V_WHITE) {
 		double kh;
-		pg_kw = fmax(90, ui_text_w(&c->g, &L->label, "Calendar", &kh) + 2);
+		pg_kw = fmax(90, ui_text_w(&c->g, &L->label, _("Calendar"), &kh) + 2);
 	}
+	/* a translated row name that is wider gets the room */
+	static const char *const KEYS[] = { N_("Title"), N_("When"), N_("Calendar"), N_("Where"), N_("Notes"), N_("With"), N_("Repeat"),
+					    N_("Remind"), N_("Also") };
+	for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
+		if (strcmp(tr(KEYS[i]), KEYS[i])) {
+			UiFont kf = pg_key_font(L);
+			double kh;
+			pg_kw = fmax(pg_kw, ui_text_w(&c->g, &kf, tr(KEYS[i]), &kh) + 2);
+		}
 	double x0 = 18, kx = x0 + 2, vx = x0 + pg_kw + 14, vw = W - 18 - vx, y = BAR + 4;
 	/* a read-only calendar's event (spec 002 FR-020): a notice, everything shown, nothing to
 	 * change */
 	const struct pl_cal *cal = store_cal_of(c->s, e);
 	bool ro = cal && cal->ro;
 	if (ro) {
-		char t[160];
-		snprintf(t, sizeof t, "Read-only · %s. This calendar can’t be changed here; the page shows everything it holds.", cal->name);
+		char t[260];
+		snprintf(t, sizeof t, _("Read-only · %s. This calendar can’t be changed here; the page shows everything it holds."), cal_name(cal));
 		UiFont nf = fpx(L->body, 15);
 		UiGc mg = c->g;
 		mg.paint = 0;
@@ -5567,9 +5627,9 @@ static void event_page(struct ctx *c)
 	} else if (v->pg_gone) {
 		/* deleted elsewhere while open (FR-015, board sync.deleted): the page as it is, the
 		 * notice at its top with Close and Keep it */
-		static const char t[] = "This event was deleted elsewhere.";
+		const char *t = _("This event was deleted elsewhere.");
 		UiFont nf = fpx(L->body, 15), bf2 = btn_font(L);
-		double bw = tw(c, &bf2, "Close") + 28 + 10 + tw(c, &bf2, "Keep it") + 28;
+		double bw = tw(c, &bf2, _("Close")) + 28 + 10 + tw(c, &bf2, _("Keep it")) + 28;
 		UiGc mg = c->g;
 		mg.paint = 0;
 		double nw = W - 2 * x0 - 24 - 30 - bw - 10,
@@ -5581,29 +5641,30 @@ static void event_page(struct ctx *c)
 				     1.35, L->ink);
 		}
 		double bx = W - x0 - 12;
-		bx -= btn_r(c, bx, y + 8 + (nh - 40) / 2, "Keep it", 1, A_PG_GONE, 1, v->title) + 10;
-		btn_r(c, bx, y + 8 + (nh - 40) / 2, "Close", 0, A_PG_GONE, 0, v->title);
+		bx -= btn_r(c, bx, y + 8 + (nh - 40) / 2, _("Keep it"), 1, A_PG_GONE, 1, v->title) + 10;
+		btn_r(c, bx, y + 8 + (nh - 40) / 2, _("Close"), 0, A_PG_GONE, 0, v->title);
 		y += 8 + nh + 4;
 	}
 	/* Title: written with the pen, a finger types it (text mode) */
-	pg_key(c, "Title", kx, y + 6 + 18);
+	pg_key(c, _("Title"), kx, y + 6 + 18);
 	pg_field(c, e, EF_TITLE, vx, y + 6, vw, 1, 46);
 	y += 6 + 46 + 12;
 	/* When: the day (a tap: the month), the start and the end, 30 minutes a step */
-	pg_key(c, "When", kx, y + 6 + 16);
+	pg_key(c, _("When"), kx, y + 6 + 16);
 	if (ro) {
-		char t[64], w1[8], w2[8];
+		char t[96], w1[8], w2[8], day[48];
+		day_text(day, sizeof day, _("%a %-d %B"), e->per.start);
 		hm(w1, sizeof w1, e->start);
 		hm(w2, sizeof w2, e->end);
 		if (e->allday)
-			snprintf(t, sizeof t, "%s %d %s · All day", DOW3[day_weekday(e->per.start)], dd, MON[mo - 1]);
+			snprintf(t, sizeof t, _("%s · All day"), day);
 		else
-			snprintf(t, sizeof t, "%s %d %s · %s–%s", DOW3[day_weekday(e->per.start)], dd, MON[mo - 1], w1, w2);
+			snprintf(t, sizeof t, "%s · %s–%s", day, w1, w2);
 		y += 6 + pg_fixed(c, t, NULL, vx, y + 6, vw) + 12;
 	} else {
 		double wy = y + 6 + 4;
 		char t[40];
-		snprintf(t, sizeof t, "%s %d %s", DOW3[day_weekday(e->per.start)], dd, MON[mo - 1]);
+		day_text(t, sizeof t, _("%a %-d %B"), e->per.start);
 		double dw = tw(c, &bf, t) + 50;
 		box(c, vx, wy, dw, 40, L->ui_r, L->edge, L->ink, L->paper);
 		icon(c, IC_CAL, vx + 14 + 9, wy + 20, 18, L->ink);
@@ -5613,7 +5674,7 @@ static void event_page(struct ctx *c)
 		UiFont lf = L->voice == V_WHITE ? fam(L->mono, 400, 0, 12) : fam(L->text, 400, 1, 15);
 		UiFont nf = fam(L->mono, 600, 0, 18);
 		for (int k = 0; k < 2; k++) {
-			tx += tc(c, &lf, k ? "to" : "from", tx, ty + 20, 0, 0, L->ink) + 6;
+			tx += tc(c, &lf, k ? _("to") : _("from"), tx, ty + 20, 0, 0, L->ink) + 6;
 			pg_step(c, "−", tx, ty, k * 2);
 			tx += 40 + 6;
 			hm(t, sizeof t, k ? e->end : e->start);
@@ -5625,11 +5686,11 @@ static void event_page(struct ctx *c)
 		}
 		int dur = e->end - e->start;
 		if (dur >= 60 && dur % 60)
-			snprintf(t, sizeof t, "%d h %d min", dur / 60, dur % 60);
+			snprintf(t, sizeof t, _("%d h %d min"), dur / 60, dur % 60);
 		else if (dur >= 60)
-			snprintf(t, sizeof t, "%d h", dur / 60);
+			snprintf(t, sizeof t, _("%d h"), dur / 60);
 		else
-			snprintf(t, sizeof t, "%d min", dur);
+			snprintf(t, sizeof t, _("%d min"), dur);
 		tc(c, &(UiFont){ L->mono, 400, 0, 12, 0, 0, UI_CASE_NONE }, t, tx, ty + 20, 0, 0, L->ink);
 		y = ty + 40 + 12;
 		/* its times in its own zone too, when that isn't the device's (spec 002 FR-042) */
@@ -5639,7 +5700,7 @@ static void event_page(struct ctx *c)
 			char a1[8], a2[8], b1[8], b2[8], zt[160];
 			hm(a1, sizeof a1, e->start), hm(a2, sizeof a2, e->end);
 			hm(b1, sizeof b1, ((zs % 1440) + 1440) % 1440), hm(b2, sizeof b2, ((ze % 1440) + 1440) % 1440);
-			snprintf(zt, sizeof zt, "%s–%s (%s–%s %s time)", a1, a2, b1 + (b1[0] == '0'), b2 + (b2[0] == '0'), zn);
+			snprintf(zt, sizeof zt, _("%s–%s (%s–%s %s time)"), a1, a2, b1 + (b1[0] == '0'), b2 + (b2[0] == '0'), zn);
 			UiFont zf = L->voice == V_WHITE ? fam(L->mono, 400, 0, 13) : fam(L->text, 400, 1, 15);
 			tc(c, &zf, zt, vx, y - 4, 0, vw, L->ink);
 			y += 18;
@@ -5648,10 +5709,10 @@ static void event_page(struct ctx *c)
 	/* Calendar: where it is; the writable ones that take events to move it to (FR-003) */
 	v->npg_cal = 0;
 	if (cal && (ro || c->s->ncal > 1)) {
-		pg_key(c, "Calendar", kx, y + 6 + 16);
+		pg_key(c, _("Calendar"), kx, y + 6 + 16);
 		if (ro) {
 			char t[96];
-			snprintf(t, sizeof t, "%s · read-only", cal->name);
+			snprintf(t, sizeof t, _("%s · read-only"), cal_name(cal));
 			y += 6 + pg_fixed(c, t, NULL, vx, y + 6, vw) + 12;
 		} else {
 			const char *nm[8];
@@ -5662,7 +5723,7 @@ static void event_page(struct ctx *c)
 					continue;
 				if (k == cal)
 					on = v->npg_cal;
-				nm[v->npg_cal] = k->name;
+				nm[v->npg_cal] = cal_name(k);
 				v->pg_cal[v->npg_cal++] = i;
 			}
 			pg_seg(c, nm, v->npg_cal, on, vx, y + 6 + 4, vw, A_PG_CAL);
@@ -5670,7 +5731,7 @@ static void event_page(struct ctx *c)
 		}
 	}
 	if (ro) { /* what it holds, as text */
-		static const char *const K[] = { "Where", "Notes", "With" };
+		const char *K[] = { _("Where"), _("Notes"), _("With") };
 		for (int i = 0; i < 3; i++)
 			if (e->xf[i].value && *e->xf[i].value) {
 				pg_key(c, K[i], kx, y + 6 + 16);
@@ -5678,10 +5739,10 @@ static void event_page(struct ctx *c)
 			}
 		struct entry *m = store_series_of(c->s, e, NULL);
 		int rp = m ? m->repeat : e->repeat;
-		const char *rw = rp > 0 && rp < 5 ? REPEAT[rp] : "Never";
+		const char *rw = rp > 0 && rp < 5 ? tr(REPEAT[rp]) : _("Never");
 		if ((m ? m : e)->rule && rp <= 0)
-			rw = "Custom (set elsewhere)";
-		pg_key(c, "Repeat", kx, y + 6 + 16);
+			rw = _("Custom (set elsewhere)");
+		pg_key(c, _("Repeat"), kx, y + 6 + 16);
 		y += 6 + pg_fixed(c, rw, NULL, vx, y + 6, vw) + 12;
 		int ri = 0;
 		for (int i = 0; i < 5; i++)
@@ -5690,34 +5751,37 @@ static void event_page(struct ctx *c)
 		char rt[32];
 		int r = e->remind;
 		if (r >= 0 && VIEW_REMIND_MIN[ri] != r) /* not one of the choices: as it is */
-			snprintf(rt, sizeof rt, r % 1440 == 0 ? "%d day%s" : r % 60 == 0 ? "%d h%s" : "%d min%s",
-				 r % 1440 == 0 ? r / 1440 : r % 60 == 0 ? r / 60 : r, r % 1440 == 0 && r != 1440 ? "s" : "");
+			snprintf(rt, sizeof rt, r % 1440 == 0 ? P_(r / 1440, "%d day", "%d days") : r % 60 == 0 ? _("%d h") : _("%d min"),
+				 r % 1440 == 0 ? r / 1440 : r % 60 == 0 ? r / 60 : r);
 		else
-			snprintf(rt, sizeof rt, "%s", REMIND[ri]);
-		pg_key(c, "Remind", kx, y + 6 + 16);
+			snprintf(rt, sizeof rt, "%s", tr(REMIND[ri]));
+		pg_key(c, _("Remind"), kx, y + 6 + 16);
 		y += 6 + pg_fixed(c, rt, NULL, vx, y + 6, vw) + 12;
 	} else {
 	/* Where, Notes, With (the participants): written */
-	pg_key(c, "Where", kx, y + 6 + 16);
+	pg_key(c, _("Where"), kx, y + 6 + 16);
 	pg_field(c, e, EF_WHERE, vx, y + 6, vw, 1, 36);
 	y += 6 + 36 + 12;
-	pg_key(c, "Notes", kx, y + 6 + 16);
+	pg_key(c, _("Notes"), kx, y + 6 + 16);
 	pg_field(c, e, EF_NOTES, vx, y + 6, vw, 4, 36);
 	y += 6 + 4 * 36;
 	y = pg_journal(c, e, vx, vw, y + 4); /* the same row goes on with the event's notes (spec 003 FR-014; board journal.event) */
-	pg_key(c, "With", kx, y + 6 + 16);
+	pg_key(c, _("With"), kx, y + 6 + 16);
 	pg_field(c, e, EF_WITH, vx, y + 6, vw, 2, 36);
 	y += 6 + 2 * 36 + 12;
 	/* Repeat and Remind: choices */
-	pg_key(c, "Repeat", kx, y + 6 + 16);
-	pg_seg(c, REPEAT, 5, e->repeat >= 0 && e->repeat < 5 ? e->repeat : 0, vx, y + 6 + 4, vw, A_PG_REPEAT);
+	pg_key(c, _("Repeat"), kx, y + 6 + 16);
+	const char *rep[5], *rem[5];
+	for (int i = 0; i < 5; i++)
+		rep[i] = tr(REPEAT[i]), rem[i] = tr(REMIND[i]);
+	pg_seg(c, rep, 5, e->repeat >= 0 && e->repeat < 5 ? e->repeat : 0, vx, y + 6 + 4, vw, A_PG_REPEAT);
 	y += 6 + 44 + 12;
 	int ri = 0;
 	for (int i = 0; i < 5; i++)
 		if (VIEW_REMIND_MIN[i] == e->remind)
 			ri = i;
-	pg_key(c, "Remind", kx, y + 6 + 16);
-	pg_seg(c, REMIND, 5, ri, vx, y + 6 + 4, vw, A_PG_REMIND);
+	pg_key(c, _("Remind"), kx, y + 6 + 16);
+	pg_seg(c, rem, 5, ri, vx, y + 6 + 4, vw, A_PG_REMIND);
 	y += 6 + 44 + 12;
 	}
 	/* Also: what it keeps that the planner doesn't show, read-only (FR-011) */
@@ -5727,15 +5791,15 @@ static void event_page(struct ctx *c)
 		store_also(ae ? ae : e, also, sizeof also);
 	}
 	if (*also) {
-		pg_key(c, "Also", kx, y + 6 + 16);
-		y += 6 + pg_fixed(c, also, "kept as they are; the planner doesn’t change them", vx, y + 6, vw) + 12;
+		pg_key(c, _("Also"), kx, y + 6 + 16);
+		y += 6 + pg_fixed(c, also, _("kept as they are; the planner doesn’t change them"), vx, y + 6, vw) + 12;
 	}
 	/* Delete event, at its foot: it asks first (not once deleted elsewhere) */
 	if (!ro && !v->pg_gone) {
-		double dw = tw(c, &bf, "Delete event") + 50;
+		double dw = tw(c, &bf, _("Delete event")) + 50;
 		box(c, x0, y + 14, dw, 40, L->ui_r, L->edge, L->ink, L->paper);
 		icon(c, IC_TRASH, x0 + 14 + 9, y + 34, 18, L->ink);
-		tc(c, &bf, "Delete event", x0 + dw / 2 + 11, y + 34, 1, 0, L->ink);
+		tc(c, &bf, _("Delete event"), x0 + dw / 2 + 11, y + 34, 1, 0, L->ink);
 		hit(c, x0, y + 14, dw, 40, A_PG_DELETE, 0, v->title);
 	}
 }
@@ -5751,23 +5815,22 @@ static void page_ask(struct ctx *c)
 	pop_frame(c, x, y, w, h);
 	UiFont hf = fpx(L->h1, 20), bf = L->body, sf = fpx(L->body, 13);
 	double th;
-	ui_text_w(&c->g, &hf, "Delete this event?", &th);
+	ui_text_w(&c->g, &hf, _("Delete this event?"), &th);
 	if (c->paint)
-		ui_text(&c->g, &hf, "Delete this event?", x + 20, y + 18, 0, w - 40, L->ink, &th);
-	char t[200] = "", w1[8], w2[8];
+		ui_text(&c->g, &hf, _("Delete this event?"), x + 20, y + 18, 0, w - 40, L->ink, &th);
+	char t[300] = "", w1[8], w2[8];
 	if (e) {
-		int yr, m, d;
-		day_to_ymd(e->per.start, &yr, &m, &d);
+		char day[48];
+		day_text(day, sizeof day, _("%A %-d %B"), e->per.start);
 		hm(w1, sizeof w1, e->start);
 		hm(w2, sizeof w2, e->end);
-		snprintf(t, sizeof t, "This event, %s–%s on %s %d %s, leaves the planner, with its place, notes and participants.",
-			 w1, w2, DOW[day_weekday(e->per.start)], d, MON[m - 1]);
+		snprintf(t, sizeof t, _("This event, %s–%s on %s, leaves the planner, with its place, notes and participants."), w1, w2, day);
 	}
 	struct tline ln[4];
 	int n = wrap(c, &bf, t, w - 40, ln, 4);
 	double ly = y + 18 + th + 10;
 	for (int i = 0; i < n; i++) {
-		char line_[200];
+		char line_[300];
 		snprintf(line_, sizeof line_, "%.*s", ln[i].n, t + ln[i].s);
 		double lh;
 		ui_text_w(&c->g, &bf, line_, &lh);
@@ -5778,13 +5841,13 @@ static void page_ask(struct ctx *c)
 	ly += 8;
 	{
 		double lh;
-		ui_text_w(&c->g, &sf, "Nothing else changes.", &lh);
+		ui_text_w(&c->g, &sf, _("Nothing else changes."), &lh);
 		if (c->paint)
-			ui_text(&c->g, &sf, "Nothing else changes.", x + 20, ly, 0, w - 40, L->soft, &lh);
+			ui_text(&c->g, &sf, _("Nothing else changes."), x + 20, ly, 0, w - 40, L->soft, &lh);
 	}
 	double bx = x + w - 20;
-	bx -= btn_r(c, bx, y + h - 20 - 40, "Delete event", 1, A_PG_DELETE, 1, v->title) + 10;
-	btn_r(c, bx, y + h - 20 - 40, "Keep", 0, A_PG_DELETE, 2, v->title);
+	bx -= btn_r(c, bx, y + h - 20 - 40, _("Delete event"), 1, A_PG_DELETE, 1, v->title) + 10;
+	btn_r(c, bx, y + h - 20 - 40, _("Keep"), 0, A_PG_DELETE, 2, v->title);
 	hit(c, x, y, w, h, A_NONE, 0, 0);
 	hit(c, 0, 0, v->W, v->H, A_PG_DELETE, 2, v->title); /* a tap outside keeps it */
 }
@@ -5930,25 +5993,29 @@ static double ed_btn(struct ctx *c, double x, double y, const char *label, const
 
 static const char *w_title(const struct tnode *n)
 {
-	return n->title ? n->title : n->wg == W_AGENDA || n->wg == W_CAGENDA ? "Agenda" : W_NAME[n->wg];
+	return n->title ? widget_title(n->title) : n->wg == W_AGENDA || n->wg == W_CAGENDA ? _("Agenda") : tr(W_NAME[n->wg]);
 }
 
 /* FR-032: how many periods use the template (those holding entries; the default one also every
  * period without a choice) */
-static void ed_used(struct editor *e, const char *k, char *o, size_t len)
+static void ed_used(struct editor *e, enum pkind k, char *o, size_t len)
 {
 	if (e->fresh) {
-		snprintf(o, len, "used by no %s yet", k);
+		snprintf(o, len, "%s", by_kind(k, _("used by no day yet"), _("used by no week yet"), _("used by no month yet")));
 		return;
 	}
 	if (e->uses < 0)
 		e->uses = editor_uses(e->data, e->t, &e->is_default);
+	const char *n = k == P_DAY ? P_(e->uses, "%d day", "%d days") : k == P_WEEK ? P_(e->uses, "%d week", "%d weeks")
+										    : P_(e->uses, "%d month", "%d months");
+	char count[48];
+	snprintf(count, sizeof count, n, e->uses);
 	if (e->is_default)
-		snprintf(o, len, "the default · used by %d %s%s", e->uses, k, e->uses == 1 ? "" : "s");
+		snprintf(o, len, _("the default · used by %s"), count);
 	else if (e->uses)
-		snprintf(o, len, "used by %d %s%s", e->uses, k, e->uses == 1 ? "" : "s");
+		snprintf(o, len, _("used by %s"), count);
 	else
-		snprintf(o, len, "used by no %s with entries", k);
+		snprintf(o, len, "%s", by_kind(k, _("used by no day with entries"), _("used by no week with entries"), _("used by no month with entries")));
 }
 
 static void ed_head(struct ctx *c)
@@ -5967,12 +6034,15 @@ static void ed_head(struct ctx *c)
 			lk_rule(c->cr, 0, BAR - 1.5, W, 1.5, L->gilt, 0);
 	}
 	double x = W - 12;
-	x -= ed_btn(c, x, cy - 20, "Save", NULL, e->a.short_ ? 2 : 1, fg, bg, ED_SAVE, 0, 2) + 8;
-	x -= ed_btn(c, x, cy - 20, "Cancel", NULL, 3, fg, bg, ED_CANCEL, 0, 2) + 12;
-	char sub[200], used[80];
-	const char *k = pkind_name(v->per.kind);
-	ed_used(e, k, used, sizeof used);
-	snprintf(sub, sizeof sub, "A %s template · shown with this %s’s entries · %s", k, k, e->naming ? "its name, written with the pen" : used);
+	x -= ed_btn(c, x, cy - 20, _("Save"), NULL, e->a.short_ ? 2 : 1, fg, bg, ED_SAVE, 0, 2) + 8;
+	x -= ed_btn(c, x, cy - 20, _("Cancel"), NULL, 3, fg, bg, ED_CANCEL, 0, 2) + 12;
+	char sub[256], used[100], nb[180];
+	const char *name = tmpl_label(e->t, nb, sizeof nb);
+	ed_used(e, v->per.kind, used, sizeof used);
+	snprintf(sub, sizeof sub,
+		 by_kind(v->per.kind, _("A day template · shown with this day’s entries · %s"), _("A week template · shown with this week’s entries · %s"),
+			 _("A month template · shown with this month’s entries · %s")),
+		 e->naming ? _("its name, written with the pen") : used);
 	UiFont f1 = L->h1, f2 = L->sub;
 	double h1, h2, maxw = x - 16;
 	ui_text_w(&c->g, &f1, "Ag", &h1);
@@ -5986,13 +6056,13 @@ static void ed_head(struct ctx *c)
 			snprintf(f->name, sizeof f->name, "tmpl-name:%s", e->t->id ? e->t->id : "");
 		ink(c, &e->name, 16, fy, 1);
 		if (!e->name.ns)
-			tc(c, &f1, e->t->name, 24, fy + fh / 2, 0, maxw - 16, L->soft);
+			tc(c, &f1, name, 24, fy + fh / 2, 0, maxw - 16, L->soft);
 		top = fy + fh + 2 - h1 - 1;
 	} else {
 		double w = 0;
 		if (c->paint)
-			ui_text(&c->g, &f1, e->t->name, 16, top, 0, maxw, fg, &h1);
-		w = fmin(maxw, tw(c, &f1, e->t->name));
+			ui_text(&c->g, &f1, name, 16, top, 0, maxw, fg, &h1);
+		w = fmin(maxw, tw(c, &f1, name));
 		if (c->paint)
 			lk_rule(c->cr, 16, top + h1 + 1, w, 1.5, fg, 2);
 		ed_hit(c, 16, 0, fmax(w, 120), cy + 6, ED_NAME, 0);
@@ -6005,14 +6075,33 @@ static void ed_head(struct ctx *c)
 	}
 }
 
+/* the library's words for the editor's controls (its English ones are ui_flex_words_default's) */
+static const UiFlexWords *ed_words(void)
+{
+	static UiFlexWords w;
+	w = (UiFlexWords){
+		.add = _("Add widget"), .remove = _("Remove"), .turned = _("Turned"), .upright = _("Upright"), .close = _("Close"),
+		.note_idle = _("tap a widget to select it · drag it, or the gap between two"),
+		.note_empty = _("empty: Add widget puts the first one in"),
+		.note_drop = _("release over a widget’s edge to put it there"),
+		.note_gap = _("release to set the sizes where the divider is"),
+		.note_turned = _("previewing turned"),
+		.empty = _("A new template starts empty: Add widget puts the first one here."),
+		.fit = _("These widgets need %.0f px more than the page has%s."),
+		.fit_turned = _(" when the screen is turned"),
+		.fit_sub = _("Every widget keeps its minimum, so the template can’t be saved like this: remove a widget or put two side by side."),
+	};
+	return &w;
+}
+
 static void ed_footbar(struct ctx *c)
 {
 	struct view *v = c->v;
 	struct editor *e = v->ed;
 	UiFlexSink s = { ed_sink, c };
-	UiFlexExtra shipped = { "Shipped", IC_UNDO, ED_RESTORE, 0 };
+	UiFlexExtra shipped = { _("Shipped"), IC_UNDO, ED_RESTORE, 0 };
 	bool sh = editor_edited_shipped(e);
-	ui_flex_footbar(&c->g, &c->L->fx, &ui_flex_words_default, &e->a, v->W, v->H - ED_BAR, e->notice, sh ? &shipped : NULL, sh, &s);
+	ui_flex_footbar(&c->g, &c->L->fx, ed_words(), &e->a, v->W, v->H - ED_BAR, e->notice, sh ? &shipped : NULL, sh, &s);
 }
 
 static const char *ed_title(const void *n, void *ud)
@@ -6035,14 +6124,14 @@ static void ed_marks(struct ctx *c)
 	UiFlexSink s = { ed_sink, c };
 	UiFlexGrid g;
 	editor_flex_grid(&v->g, &g);
-	ui_flex_marks(&c->g, &c->L->fx, &ui_flex_words_default, &v->ed->a, &g, PAD, BAR + PAD, v->W, ed_title, ed_options, NULL, &s);
+	ui_flex_marks(&c->g, &c->L->fx, ed_words(), &v->ed->a, &g, PAD, BAR + PAD, v->W, ed_title, ed_options, NULL, &s);
 }
 
 /* a bottom sheet's frame and head (planner.css .pl-sheet); its top */
 static double ed_sheet(struct ctx *c, double sh, const char *title, const char *lead)
 {
 	UiFlexSink s = { ed_sink, c };
-	return ui_flex_sheet(&c->g, &c->L->fx, &ui_flex_words_default, c->v->W, c->v->H, sh, title, lead, &s);
+	return ui_flex_sheet(&c->g, &c->L->fx, ed_words(), c->v->W, c->v->H, sh, title, lead, &s);
 }
 
 static void ed_add_sheet(struct ctx *c)
@@ -6050,8 +6139,8 @@ static void ed_add_sheet(struct ctx *c)
 	const struct look *L = c->L;
 	struct view *v = c->v;
 	double sh = round((v->H - BAR - ED_BAR) * 0.6);
-	double y = ed_sheet(c, sh, "Add a widget",
-			    "It goes after the selected widget; move it elsewhere afterwards. Each one takes its minimum, then grows with its content and its weight.");
+	double y = ed_sheet(c, sh, _("Add a widget"),
+			    _("It goes after the selected widget; move it elsewhere afterwards. Each one takes its minimum, then grows with its content and its weight."));
 	static const int order[] = { W_AGENDA, W_TODO, W_NOTES, W_HABITS, W_MINIMONTH, W_WEEKOV, W_PRIO, W_CAGENDA };
 	double cw = (v->W - 32 - 10) / 2, chh = 56;
 	UiFont nf = fam(L->text, 600, 0, 15), sf = fam(L->mono, 400, 0, 11);
@@ -6061,8 +6150,8 @@ static void ed_add_sheet(struct ctx *c)
 			break;
 		box(c, x, yy, cw, chh, L->ui_r, L->voice == V_EDITORIAL ? 1 : 1.5, L->ink, L->paper);
 		icon(c, IC_W[order[i]], x + 12 + 11, yy + 21, 22, L->ink);
-		tc(c, &nf, W_NAME[order[i]], x + 44, yy + 20, 0, cw - 52, L->ink);
-		tc(c, &sf, W_SUB[order[i]], x + 44, yy + 39, 0, cw - 52, L->soft);
+		tc(c, &nf, tr(W_NAME[order[i]]), x + 44, yy + 20, 0, cw - 52, L->ink);
+		tc(c, &sf, tr(W_SUB[order[i]]), x + 44, yy + 39, 0, cw - 52, L->soft);
 		ed_hit(c, x, yy, cw, chh, ED_ADD_W, order[i]);
 	}
 	hit(c, 0, v->H - ED_BAR - sh, v->W, sh, A_NONE, 0, 0); /* the sheet takes its taps */
@@ -6109,44 +6198,44 @@ static void ed_wset_sheet(struct ctx *c)
 	if (!n)
 		return;
 	double sh = round((v->H - BAR - ED_BAR) * 0.8);
-	char title[96];
-	snprintf(title, sizeof title, "%s in this template", w_title(n));
-	double y = ed_sheet(c, sh, title, "These change what the widget shows in this template only; no entry changes.");
+	char title[120];
+	snprintf(title, sizeof title, _("%s in this template"), w_title(n));
+	double y = ed_sheet(c, sh, title, _("These change what the widget shows in this template only; no entry changes."));
 	char b[32];
 	UiFont kf = btn_font(L);
 	if (n->wg == W_AGENDA || n->wg == W_CAGENDA) {
-		tc(c, &kf, "Hours", 16, y + 8, 0, 0, L->soft);
+		tc(c, &kf, _("Hours"), 16, y + 8, 0, 0, L->soft);
 		y += 18;
 		snprintf(b, sizeof b, "%02d", n->from);
-		ed_row(c, y, "First hour", "− and + in whole hours", b, 0, ED_FROM, ED_FROM, false);
+		ed_row(c, y, _("First hour"), _("− and + in whole hours"), b, 0, ED_FROM, ED_FROM, false);
 		y += 54;
 		snprintf(b, sizeof b, "%02d", n->to);
-		ed_row(c, y, "Last hour", "events outside show as a count at the edge", b, 0, ED_TO, ED_TO, false);
+		ed_row(c, y, _("Last hour"), _("events outside show as a count at the edge"), b, 0, ED_TO, ED_TO, false);
 		y += 62;
 	}
-	tc(c, &kf, "Size", 16, y + 8, 0, 0, L->soft);
+	tc(c, &kf, _("Size"), 16, y + 8, 0, 0, L->soft);
 	y += 18;
-	ed_row(c, y, "Takes leftover space", NULL, NULL, 1, ED_GROW, ED_GROW, n->grow);
+	ed_row(c, y, _("Takes leftover space"), NULL, NULL, 1, ED_GROW, ED_GROW, n->grow);
 	y += 62;
 	struct tnode *p = editor_parent(e->t->root, n, NULL);
 	if (p) {
 		enum nkind lk = p->land == N_WIDGET ? p->k : p->land;
-		tc(c, &kf, "Turned", 16, y + 8, 0, 0, L->soft);
+		tc(c, &kf, _("Turned"), 16, y + 8, 0, 0, L->soft);
 		y += 18;
-		ed_row(c, y, p->k == N_ROW ? "Its row, when the screen is turned" : "Its column, when the screen is turned",
-		       "stays as it is, or becomes the other kind", lk == N_ROW ? "Row" : "Column", 2, ED_LAND, ED_LAND, false);
+		ed_row(c, y, p->k == N_ROW ? _("Its row, when the screen is turned") : _("Its column, when the screen is turned"),
+		       _("stays as it is, or becomes the other kind"), lk == N_ROW ? _("Row") : _("Column"), 2, ED_LAND, ED_LAND, false);
 		y += 62;
 	}
 	if (n->wg == W_TODO || n->wg == W_PRIO || n->wg == W_HABITS || n->wg == W_NOTES) {
-		tc(c, &kf, n->wg == W_NOTES ? "For notes" : "For lists", 16, y + 8, 0, 0, L->soft);
+		tc(c, &kf, n->wg == W_NOTES ? _("For notes") : _("For lists"), 16, y + 8, 0, 0, L->soft);
 		y += 18;
 		int per = n->period < 0 ? (int)e->t->kind : n->period;
-		static const char *pn[] = { "Day", "Week", "Month" };
-		ed_row(c, y, "Period", "of the day, the week or the month", pn[per], 2, ED_PERIOD, ED_PERIOD, false);
+		static const char *pn[] = { N_("Day"), N_("Week"), N_("Month") };
+		ed_row(c, y, _("Period"), _("of the day, the week or the month"), tr(pn[per]), 2, ED_PERIOD, ED_PERIOD, false);
 		y += 54;
 		if (n->wg == W_NOTES && y + 54 < v->H - ED_BAR) {
-			snprintf(b, sizeof b, "%s ›", n->slot ? n->slot : "notes");
-			ed_row(c, y, "Slot", "the slot’s name, shared by every template that uses it", b, 2, ED_SLOTS, ED_SLOTS, false);
+			snprintf(b, sizeof b, "%s ›", slot_word(n->slot ? n->slot : "notes"));
+			ed_row(c, y, _("Slot"), _("the slot’s name, shared by every template that uses it"), b, 2, ED_SLOTS, ED_SLOTS, false);
 		}
 	}
 	hit(c, 0, v->H - ED_BAR - sh, v->W, sh, A_NONE, 0, 0);
@@ -6162,25 +6251,28 @@ static void ed_slot_sheet(struct ctx *c)
 	if (!n)
 		return;
 	double sh = round((v->H - BAR - ED_BAR) * 0.7), bottom = v->H - ED_BAR;
-	double y = ed_sheet(c, sh, "Slot for these notes",
-			    "Notes are kept per slot. Every template that names a slot shows the same entries; a slot no widget shows keeps its entries, named in the (i).");
+	double y = ed_sheet(c, sh, _("Slot for these notes"),
+			    _("Notes are kept per slot. Every template that names a slot shows the same entries; a slot no widget shows keeps its entries, named in the (i)."));
 	UiFont kf = btn_font(L), tf = fam(L->text, 500, 0, 16), sf = fam(L->text, 400, 0, 12.5f);
 	const char *sl[32];
 	int ns = editor_slots(e->data, sl, 32);
 	int per = n->period < 0 ? (int)e->t->kind : n->period;
-	static const char *pn[] = { "day", "week", "month" };
 	/* the new slot's field below the list: room kept for it */
 	double room = 18 + 6 + 40 + 40;
-	tc(c, &kf, "Slots in use", 16, y + 8, 0, 0, L->soft);
+	tc(c, &kf, _("Slots in use"), 16, y + 8, 0, 0, L->soft);
 	y += 18;
 	for (int i = 0; i < ns && y + 52 <= bottom - room; i++) {
 		int d = editor_slot_days(e->data, sl[i], per);
 		char sub[80];
 		if (d)
-			snprintf(sub, sizeof sub, "%d %s%s", d, pn[per], d == 1 ? " holds entries" : "s hold entries");
+			snprintf(sub, sizeof sub,
+				 per == P_DAY	 ? P_(d, "%d day holds entries", "%d days hold entries")
+				 : per == P_WEEK ? P_(d, "%d week holds entries", "%d weeks hold entries")
+						 : P_(d, "%d month holds entries", "%d months hold entries"),
+				 d);
 		else
-			snprintf(sub, sizeof sub, "no %s holds entries", pn[per]);
-		tc(c, &tf, sl[i], 16, y + 18, 0, v->W - 80, L->ink);
+			snprintf(sub, sizeof sub, "%s", by_kind(per, _("no day holds entries"), _("no week holds entries"), _("no month holds entries")));
+		tc(c, &tf, slot_word(sl[i]), 16, y + 18, 0, v->W - 80, L->ink);
 		tc(c, &sf, sub, 16, y + 38, 0, v->W - 80, L->soft);
 		if (!strcmp(sl[i], n->slot ? n->slot : "notes"))
 			tc(c, &tf, "✓", v->W - 16, y + 26, 2, 0, L->ink);
@@ -6188,7 +6280,7 @@ static void ed_slot_sheet(struct ctx *c)
 		rule(c, 16, y + 52, v->W - 32);
 		y += 54;
 	}
-	tc(c, &kf, "A new slot", 16, y + 14, 0, 0, L->soft);
+	tc(c, &kf, _("A new slot"), 16, y + 14, 0, 0, L->soft);
 	y += 24;
 	double fh = 40, fw = v->W - 32;
 	box(c, 16, y, fw, fh, L->ui_r, 2, L->ink, L->paper);
@@ -6197,9 +6289,9 @@ static void ed_slot_sheet(struct ctx *c)
 		snprintf(f->name, sizeof f->name, "tmpl-slot:%s", e->t->id ? e->t->id : "");
 	ink(c, &e->slot, 16, y, 1);
 	if (!e->slot.ns)
-		tc(c, &sf, "write its name with the pen", 26, y + fh / 2, 0, fw - 20, L->soft);
+		tc(c, &sf, _("write its name with the pen"), 26, y + fh / 2, 0, fw - 20, L->soft);
 	if (y + fh + 36 <= bottom)
-		ui_text_wrap(&c->g, &sf, "Read as you write; the widget shows that slot as soon as the name is read.", 16, y + fh + 8, v->W - 32, 2,
+		ui_text_wrap(&c->g, &sf, _("Read as you write; the widget shows that slot as soon as the name is read."), 16, y + fh + 8, v->W - 32, 2,
 			     1.35, L->soft);
 	hit(c, 0, v->H - ED_BAR - sh, v->W, sh, A_NONE, 0, 0);
 }
@@ -6209,21 +6301,36 @@ static void ed_dialog(struct ctx *c)
 	const struct look *L = c->L;
 	struct view *v = c->v;
 	struct editor *e = v->ed;
-	const char *k = pkind_name(v->per.kind);
-	char title[200], body[240], soft[300], all[64];
+	enum pkind k = v->per.kind;
+	char title[240], body[320], soft[400], all[80], nb[180];
+	const char *name = tmpl_label(e->t, nb, sizeof nb);
 	if (e->ov == EO_USED) {
-		snprintf(title, sizeof title, "Edit “%s” for every %s?", e->t->name, k);
-		snprintf(body, sizeof body, "An edit changes every %s that uses this template, past %ss included.", k, k);
-		snprintf(soft, sizeof soft, "Copy it first to keep the old arrangement for some %ss; give those %ss the copy. Nothing written on any %s changes either way.", k, k, k);
-		snprintf(all, sizeof all, "Edit for every %s", k);
+		snprintf(title, sizeof title,
+			 by_kind(k, _("Edit “%s” for every day?"), _("Edit “%s” for every week?"), _("Edit “%s” for every month?")), name);
+		snprintf(body, sizeof body, "%s", by_kind(k, _("An edit changes every day that uses this template, past days included."),
+							  _("An edit changes every week that uses this template, past weeks included."),
+							  _("An edit changes every month that uses this template, past months included.")));
+		snprintf(soft, sizeof soft, "%s", by_kind(k,
+			_("Copy it first to keep the old arrangement for some days; give those days the copy. Nothing written on any day changes either way."),
+			_("Copy it first to keep the old arrangement for some weeks; give those weeks the copy. Nothing written on any week changes either way."),
+			_("Copy it first to keep the old arrangement for some months; give those months the copy. Nothing written on any month changes either way.")));
+		snprintf(all, sizeof all, "%s", by_kind(k, _("Edit for every day"), _("Edit for every week"), _("Edit for every month")));
 	} else if (e->ov == EO_RESTORE) {
-		snprintf(title, sizeof title, "Back to the shipped “%s”?", e->t->name);
-		snprintf(body, sizeof body, "Your arrangement is replaced by the one the planner came with, wherever the template is used, past %ss included.", k);
-		snprintf(soft, sizeof soft, "Nothing written on any %s changes; what the shipped arrangement doesn’t show is named in the (i). Copy it first to keep your arrangement as a template of its own.", k);
+		snprintf(title, sizeof title, _("Back to the shipped “%s”?"), name);
+		snprintf(body, sizeof body, "%s", by_kind(k,
+			_("Your arrangement is replaced by the one the planner came with, wherever the template is used, past days included."),
+			_("Your arrangement is replaced by the one the planner came with, wherever the template is used, past weeks included."),
+			_("Your arrangement is replaced by the one the planner came with, wherever the template is used, past months included.")));
+		snprintf(soft, sizeof soft, "%s", by_kind(k,
+			_("Nothing written on any day changes; what the shipped arrangement doesn’t show is named in the (i). Copy it first to keep your arrangement as a template of its own."),
+			_("Nothing written on any week changes; what the shipped arrangement doesn’t show is named in the (i). Copy it first to keep your arrangement as a template of its own."),
+			_("Nothing written on any month changes; what the shipped arrangement doesn’t show is named in the (i). Copy it first to keep your arrangement as a template of its own.")));
 	} else {
-		snprintf(title, sizeof title, "Leave without saving?");
-		snprintf(body, sizeof body, "The changes to “%s” are dropped; the template stays as it was.", e->t->name);
-		snprintf(soft, sizeof soft, "Nothing written on any %s changes either way: the editor never touches an entry.", k);
+		snprintf(title, sizeof title, "%s", _("Leave without saving?"));
+		snprintf(body, sizeof body, _("The changes to “%s” are dropped; the template stays as it was."), name);
+		snprintf(soft, sizeof soft, "%s", by_kind(k, _("Nothing written on any day changes either way: the editor never touches an entry."),
+							  _("Nothing written on any week changes either way: the editor never touches an entry."),
+							  _("Nothing written on any month changes either way: the editor never touches an entry.")));
 	}
 	double x = 40, w = v->W - 80, y = BAR + 110;
 	UiFont hf = fpx(L->h1, 21), bf = fam(L->text, 400, 0, 15), sf = fam(L->text, 400, 0, 13.5f);
@@ -6244,14 +6351,14 @@ static void ed_dialog(struct ctx *c)
 	double by = y + h - 18 - 40, bx = x + w - 20;
 	if (e->ov == EO_USED) {
 		bx -= ed_btn(c, bx, by, all, NULL, 1, L->ink, L->paper, ED_EDIT_ALL, 0, 2) + 10;
-		bx -= ed_btn(c, bx, by, "Copy first", IC_COPY, 0, L->ink, L->paper, ED_COPY_FIRST, 0, 2) + 10;
-		ed_btn(c, bx, by, "Cancel", NULL, 3, L->ink, L->paper, ED_KEEP, 0, 2);
+		bx -= ed_btn(c, bx, by, _("Copy first"), IC_COPY, 0, L->ink, L->paper, ED_COPY_FIRST, 0, 2) + 10;
+		ed_btn(c, bx, by, _("Cancel"), NULL, 3, L->ink, L->paper, ED_KEEP, 0, 2);
 	} else if (e->ov == EO_RESTORE) {
-		bx -= ed_btn(c, bx, by, "Back to the shipped one", NULL, 1, L->ink, L->paper, ED_RESTORE_YES, 0, 2) + 10;
-		ed_btn(c, bx, by, "Keep mine", NULL, 0, L->ink, L->paper, ED_KEEP, 0, 2);
+		bx -= ed_btn(c, bx, by, _("Back to the shipped one"), NULL, 1, L->ink, L->paper, ED_RESTORE_YES, 0, 2) + 10;
+		ed_btn(c, bx, by, _("Keep mine"), NULL, 0, L->ink, L->paper, ED_KEEP, 0, 2);
 	} else {
-		bx -= ed_btn(c, bx, by, "Discard changes", NULL, 1, L->ink, L->paper, ED_DISCARD, 0, 2) + 10;
-		ed_btn(c, bx, by, "Keep editing", NULL, 0, L->ink, L->paper, ED_KEEP, 0, 2);
+		bx -= ed_btn(c, bx, by, _("Discard changes"), NULL, 1, L->ink, L->paper, ED_DISCARD, 0, 2) + 10;
+		ed_btn(c, bx, by, _("Keep editing"), NULL, 0, L->ink, L->paper, ED_KEEP, 0, 2);
 	}
 	hit(c, 0, 0, v->W, v->H, A_NONE, 0, 0); /* modal: the rest takes no tap */
 }

@@ -22,6 +22,7 @@
 #include "journal.h"
 #include "ics.h"
 #include "tz.h"
+#include "i18n.h"
 
 struct tzc {
 	char id[128];
@@ -127,6 +128,14 @@ struct period period_step(struct period p, int n)
 bool period_eq(struct period a, struct period b)
 {
 	return a.kind == b.kind && a.start == b.start;
+}
+
+void day_text(char *out, size_t n, const char *fmt, int day)
+{
+	int y, m, d;
+	day_to_ymd(day, &y, &m, &d);
+	struct tm tm = { .tm_mday = d, .tm_mon = m - 1, .tm_year = y - 1900, .tm_wday = (day_weekday(day) + 1) % 7 };
+	i18n_date(out, n, fmt, &tm);
 }
 
 const char *pkind_name(enum pkind k)
@@ -481,8 +490,8 @@ const char *store_face_font(int c, const char **name, double *k)
 	static const struct {
 		const char *fam, *name;
 		double k;
-	} F[OUT_N] = { [OUT_TYPED] = { NULL, "Typed", 1 },
-		       [OUT_HAND] = { NULL, "Another hand", 1 },
+	} F[OUT_N] = { [OUT_TYPED] = { NULL, N_("Typed"), 1 },
+		       [OUT_HAND] = { NULL, N_("Another hand"), 1 },
 		       [OUT_PATRICK] = { "Patrick Hand", "Patrick Hand", 1.12 },
 		       [OUT_ITIM] = { "Itim", "Itim", 1.0 } };
 	if (c < 0 || c >= OUT_N)
@@ -1644,9 +1653,11 @@ void store_also(const struct entry *x, char *o, size_t n)
 		return;
 	static const struct {
 		const char *prop, *one, *more;
-	} P[] = { { "URL", "Link", "Links" },	    { "ATTACH", "Attachment", "Attachments" }, { "CATEGORIES", "Categories", "Categories" },
-		  { "GEO", "Place on a map", "Place on a map" }, { "CONTACT", "Contact", "Contacts" }, { "RESOURCES", "Resources", "Resources" },
-		  { "COMMENT", "Comment", "Comments" } };
+	} P[] = { { "URL", N_("Link"), N_("Links") },	    { "ATTACH", N_("Attachment"), N_("Attachments") },
+		  { "CATEGORIES", N_("Categories"), N_("Categories") },
+		  { "GEO", N_("Place on a map"), N_("Place on a map") }, { "CONTACT", N_("Contact"), N_("Contacts") },
+		  { "RESOURCES", N_("Resources"), N_("Resources") },
+		  { "COMMENT", N_("Comment"), N_("Comments") } };
 	/* the entry's own lines: not those inside a component it holds */
 	char *own = NULL;
 	if (k->lines) {
@@ -1672,7 +1683,7 @@ void store_also(const struct entry *x, char *o, size_t n)
 	for (size_t i = 0; own && i < sizeof P / sizeof *P; i++) {
 		int c = count_lines(own, P[i].prop);
 		if (c)
-			snprintf(o + strlen(o), n - strlen(o), "%s%s", *o ? " · " : "", c > 1 ? P[i].more : P[i].one);
+			snprintf(o + strlen(o), n - strlen(o), "%s%s", *o ? " · " : "", tr(c > 1 ? P[i].more : P[i].one));
 	}
 	free(own);
 	/* the ones besides its Remind, as they are written */
@@ -1683,9 +1694,9 @@ void store_also(const struct entry *x, char *o, size_t n)
 	if (x->kind == E_EVENT && alarm_read(x, &e))
 		al--;
 	if (al > 0)
-		snprintf(o + strlen(o), n - strlen(o), "%s%d more reminder%s", *o ? " · " : "", al, al > 1 ? "s" : "");
+		snprintf(o + strlen(o), n - strlen(o), P_(al, "%s%d more reminder", "%s%d more reminders"), *o ? " · " : "", al);
 	if (x->kind == E_EVENT && k->g[K_STATUS] && !strstr(k->g[K_STATUS], "CANCELLED"))
-		snprintf(o + strlen(o), n - strlen(o), "%sStatus", *o ? " · " : "");
+		snprintf(o + strlen(o), n - strlen(o), "%s%s", *o ? " · " : "", _("Status"));
 }
 
 static char *esc_text(const char *s)

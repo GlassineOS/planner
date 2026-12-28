@@ -43,6 +43,13 @@ extern const int pl_ntemplates;
 const struct tmpl *tmpl_find(const char *id);
 const struct tmpl *tmpl_default(enum pkind k);
 
+/* a template's name and note, a widget's title and a slot's name as they are shown (i18n.h):
+ * the planner's own words in the device's language, the person's as written */
+const char *tmpl_label(const struct tmpl *t, char *o, size_t n);
+const char *tmpl_note_label(const struct tmpl *t, char *o, size_t n);
+const char *widget_title(const char *s);
+const char *slot_word(const char *slot);
+
 /* what a widget's content needs, given by the caller (counts of rows, an all-day line) */
 struct need {
 	int n;       /* rows of content */

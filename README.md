@@ -21,8 +21,9 @@ handwritten ones, their lines kept). Not yet: text mode, search, planning ahead,
     make check        # the store and view tests, and offscreen renders in out/renders
                       # (out/renders-1.6 at 1.6 device px per design px, out/renders-2-t150
                       # at a text size of 150 %)
-    make install      # PREFIX=/usr; the program and its desktop entry, named after its
-                      # app id (org.glassine.Planner), which the launcher starts it under
+    make install      # PREFIX=/usr; the program, its desktop entry, named after its app id
+                      # (org.glassine.Planner), which the launcher starts it under, and its
+                      # translations (needs python3)
 
 It needs cairo, pango, wayland-client, wayland-protocols, GlassineOS/ui (`test/ui.sh` clones
 it; `UI_SYSTEM=1` uses an installed glassine-ui) and libglassine-handwriting (installed, or
@@ -153,6 +154,15 @@ writing region that prints what reaches it, and `pen-inject.c`, a virtual screen
 
 GlassineOS is a hobby project, written largely with AI coding agents and not reviewed by
 experts. Only what a change says was checked on hardware has been.
+
+## Languages
+
+The interface follows the device's language (`src/i18n.h`): English is in the source, a
+translation is `po/LANG.po` (German: `po/de.po`), installed as
+`share/locale/LANG/LC_MESSAGES/glassine-planner.mo`. The language is read when the planner
+starts. What is stored stays English, and the person's writing is never changed. After changing a
+text, `tools/i18n update` brings the catalogues up to date; `make check` fails while one lacks a
+text, and renders the screens in German into `out/de/out/`.
 
 ## License
 

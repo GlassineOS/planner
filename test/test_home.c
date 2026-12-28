@@ -476,19 +476,27 @@ static void test_renders(void)
 static void test_tags(void)
 {
 	char t[40];
+	const char *lang = getenv("LANG");
+	bool de = getenv("GLASSINE_LOCALEDIR") && lang && !strncmp(lang, "de", 2); /* make check-german */
 	int d = day_from_ymd(2027, 3, 11);
 	hw_tag(HW_TODAY, d, P_WEEK, t, sizeof t);
-	CHECK_STR(t, "Thu 11 March");
+	CHECK_STR(t, de ? "Do, 11. M\xc3\xa4rz" : "Thu 11 March");
 	hw_tag(HW_WEEK, d, P_WEEK, t, sizeof t);
-	CHECK_STR(t, "week 10");
+	CHECK_STR(t, de ? "KW 10" : "week 10");
 	hw_tag(HW_TODO, d, P_WEEK, t, sizeof t);
-	CHECK_STR(t, "this week");
+	CHECK_STR(t, de ? "diese Woche" : "this week");
 	hw_tag(HW_TODO, d, P_DAY, t, sizeof t);
-	CHECK_STR(t, "today");
+	CHECK_STR(t, de ? "heute" : "today");
 	hw_tag(HW_TODO, d, P_MONTH, t, sizeof t);
-	CHECK_STR(t, "this month");
+	CHECK_STR(t, de ? "diesen Monat" : "this month");
 	hw_tag(HW_MONTH, d, P_WEEK, t, sizeof t);
-	CHECK_STR(t, "March");
+	CHECK_STR(t, de ? "M\xc3\xa4rz" : "March");
+	/* the card's title: the module's in German, else the manifest's name */
+	struct mod *m = mod_of(HW_TODAY);
+	CHECK(m->m->title != NULL);
+	CHECK(m->m->title(m->inst, t, sizeof t) == de);
+	if (de)
+		CHECK_STR(t, "Heute");
 	struct look L;
 	look_init(&L, "white");
 	CHECK_INT(hw_row_h(&L, HK_EVENT), 34);

@@ -3,6 +3,7 @@
  * home2.css, data/home2.js): rows of 34 and 48, the "+n more" line of 26, week rows of 30 to 58, month rows of
  * 24 to 40 under a weekday row of 22. */
 #include "hdraw.h"
+#include "i18n.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -92,27 +93,23 @@ double hw_least(enum hw_kind k)
 	}
 }
 
-static const char *const WD3[] = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
-static const char *const WD2[] = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" };
-static const char *const MON[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September",
-				   "October", "November", "December" };
+static const char *const WD3[] = { N_("Mon"), N_("Tue"), N_("Wed"), N_("Thu"), N_("Fri"), N_("Sat"), N_("Sun") };
+static const char *const WD2[] = { N_("Mo"), N_("Tu"), N_("We"), N_("Th"), N_("Fr"), N_("Sa"), N_("Su") };
 
 void hw_tag(enum hw_kind k, int today, enum pkind period, char *out, size_t n)
 {
-	int y, m, d;
-	day_to_ymd(today, &y, &m, &d);
 	switch (k) {
-	case HW_TODAY: snprintf(out, n, "%s %d %s", WD3[day_weekday(today)], d, MON[m - 1]); break;
-	case HW_WEEK: snprintf(out, n, "week %d", week_number(today)); break;
-	case HW_TODO: snprintf(out, n, "%s", period == P_DAY ? "today" : period == P_MONTH ? "this month" : "this week"); break;
-	default: snprintf(out, n, "%s", MON[m - 1]); break;
+	case HW_TODAY: day_text(out, n, _("%a %-d %B"), today); break;
+	case HW_WEEK: snprintf(out, n, _("week %d"), week_number(today)); break;
+	case HW_TODO: snprintf(out, n, "%s", period == P_DAY ? _("today") : period == P_MONTH ? _("this month") : _("this week")); break;
+	default: day_text(out, n, "%B", today); break;
 	}
 }
 
 static void time_label(const struct hd_row *r, char *out, size_t n)
 {
 	if (r->kind == HK_ALLDAY)
-		snprintf(out, n, "all day");
+		snprintf(out, n, "%s", C_("short", "all day"));
 	else
 		snprintf(out, n, "%02d:%02d", r->at / 60 % 24, r->at % 60);
 }
@@ -136,7 +133,7 @@ static void rule(const struct hw_card *c, double x, double y, double w)
 static void more_line(const struct hw_card *c, int n, double y)
 {
 	char m[24];
-	snprintf(m, sizeof m, "+%d more", n);
+	snprintf(m, sizeof m, _("+%d more"), n);
 	double h = text_h(c->g, &c->L->more);
 	ui_text(c->g, &c->L->more, m, c->body.x + 10, y + (MORE_H - h) / 2, 0, c->body.w - 20, c->L->soft, NULL);
 }
@@ -241,8 +238,8 @@ static void draw_week(const struct hw_card *c)
 		snprintf(num, sizeof num, "%d", dd);
 		double nh = text_h(c->g, &nf), wh = text_h(c->g, &wf);
 		double tx = x + 10, ty = y + 6;
-		double ww = ui_text_w(c->g, &wf, WD3[i], NULL);
-		ui_text(c->g, &wf, WD3[i], tx, ty + (nh - wh) / 2 + 1, 0, 0, L->soft, NULL);
+		double ww = ui_text_w(c->g, &wf, tr(WD3[i]), NULL);
+		ui_text(c->g, &wf, tr(WD3[i]), tx, ty + (nh - wh) / 2 + 1, 0, 0, L->soft, NULL);
 		ui_text(c->g, &nf, num, tx + ww + 5, ty, 0, 0, L->ink, NULL);
 		int shown = d->n < lines ? d->n : lines, left = d->n - shown;
 		double ex = x + 10 + 50 + 8, right = x + w - 10, ew = right - ex;
@@ -283,7 +280,7 @@ static void draw_month(const struct hw_card *c)
 	UiFont hf = L->small, nf = { L->text, 500, 0, 13, 0, 0, UI_CASE_NONE }, bf = { L->text, 700, 0, 13, 0, 0, UI_CASE_NONE };
 	for (int i = 0; i < 7; i++) {
 		double th = text_h(c->g, &hf);
-		ui_text(c->g, &hf, WD2[i], gx + i * cw + cw / 2, gy + (MM_HDR - th) / 2, 1, cw, L->soft, NULL);
+		ui_text(c->g, &hf, tr(WD2[i]), gx + i * cw + cw / 2, gy + (MM_HDR - th) / 2, 1, cw, L->soft, NULL);
 	}
 	for (int d = 1; d <= nd; d++) {
 		int idx = first + d - 1;
@@ -335,14 +332,15 @@ void hw_draw(const struct hw_card *c)
 	switch (c->kind) {
 	case HW_TODAY:
 		n = hd_day_rows(&c->snap->s, c->today, true, rows, HD_MAX);
-		draw_rows(c, rows, n, period_of(P_DAY, c->today), "Nothing planned today", "Tap to open the day in the planner");
+		draw_rows(c, rows, n, period_of(P_DAY, c->today), _("Nothing planned today"), _("Tap to open the day in the planner"));
 		break;
 	case HW_TODO: {
 		struct period p = period_of(c->period, c->today);
 		n = hd_todo_rows(&c->snap->s, p, rows, HD_MAX);
-		const char *a = c->period == P_DAY ? "Nothing to do today" : c->period == P_MONTH ? "Nothing to do this month" : "Nothing to do this week";
-		const char *b = c->period == P_DAY ? "Tap to open the day in the planner" : c->period == P_MONTH ? "Tap to open the month in the planner"
-											  : "Tap to open the week in the planner";
+		const char *a = c->period == P_DAY ? _("Nothing to do today") : c->period == P_MONTH ? _("Nothing to do this month")
+								      : _("Nothing to do this week");
+		const char *b = c->period == P_DAY ? _("Tap to open the day in the planner") : c->period == P_MONTH ? _("Tap to open the month in the planner")
+											  : _("Tap to open the week in the planner");
 		draw_rows(c, rows, n, p, a, b);
 		break;
 	}

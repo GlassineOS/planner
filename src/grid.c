@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* Templates and the fluid grid (grid.h). The shipped templates are the design's
  * (GlassineOS/ui designs/planner). */
+#include <stdio.h>
 #include <string.h>
 
 #include <glassine-ui-flex.h>
 
 #include "grid.h"
+#include "i18n.h"
 #include "tfile.h"
 
 _Static_assert((int)N_ROW == UI_FLEX_ROW && (int)N_COL == UI_FLEX_COL && (int)N_WIDGET == UI_FLEX_ITEM, "the kinds are the library's");
@@ -15,59 +17,59 @@ _Static_assert((int)N_ROW == UI_FLEX_ROW && (int)N_COL == UI_FLEX_COL && (int)N_
 #define COL(LAND, ...) .k = N_COL, .land = LAND, .c = { __VA_ARGS__ }, .nc = sizeof((struct tnode *[]){ __VA_ARGS__ }) / sizeof(struct tnode *)
 #define N(...) &(struct tnode){ __VA_ARGS__ }
 
-static const struct tmpl day_lists = { "day-lists", P_DAY, "Agenda and lists",
-	"The hours beside the mini month and the day’s to-dos; the week’s to-dos and notes underneath",
+static const struct tmpl day_lists = { "day-lists", P_DAY, N_("Agenda and lists"),
+	N_("The hours beside the mini month and the day’s to-dos; the week’s to-dos and notes underneath"),
 	N(COL(N_ROW,
 	      N(.w = 3, ROW(N_ROW, W(.wg = W_AGENDA, .w = 3, .grow = true, .from = 7, .to = 21),
 			    N(.w = 2, COL(N_COL, W(.wg = W_MINIMONTH),
-					  W(.wg = W_TODO, .period = P_DAY, .title = "Today", .grow = true))))),
-	      N(.w = 1, ROW(N_COL, W(.wg = W_TODO, .period = P_WEEK, .title = "This week", .w = 1),
-			    W(.wg = W_NOTES, .period = P_DAY, .slot = "notes", .title = "Notes", .grow = true, .w = 1))))) };
+					  W(.wg = W_TODO, .period = P_DAY, .title = N_("Today"), .grow = true))))),
+	      N(.w = 1, ROW(N_COL, W(.wg = W_TODO, .period = P_WEEK, .title = N_("This week"), .w = 1),
+			    W(.wg = W_NOTES, .period = P_DAY, .slot = "notes", .title = N_("Notes"), .grow = true, .w = 1))))) };
 
-static const struct tmpl day_diary = { "day-diary", P_DAY, "Diary",
-	"Priorities and habits on top; the hours beside a morning and an evening slot",
+static const struct tmpl day_diary = { "day-diary", P_DAY, N_("Diary"),
+	N_("Priorities and habits on top; the hours beside a morning and an evening slot"),
 	N(COL(N_ROW,
-	      N(.w = 1, ROW(N_COL, W(.wg = W_PRIO, .period = P_DAY, .title = "Priorities", .w = 1),
-			    W(.wg = W_HABITS, .period = P_DAY, .title = "Habits", .w = 1))),
+	      N(.w = 1, ROW(N_COL, W(.wg = W_PRIO, .period = P_DAY, .title = N_("Priorities"), .w = 1),
+			    W(.wg = W_HABITS, .period = P_DAY, .title = N_("Habits"), .w = 1))),
 	      N(.w = 3, .grow = true,
 		ROW(N_ROW, W(.wg = W_AGENDA, .from = 7, .to = 21, .w = 2),
-		    N(.w = 3, COL(N_COL, W(.wg = W_NOTES, .period = P_DAY, .slot = "morning", .title = "Morning", .grow = true),
-				  W(.wg = W_NOTES, .period = P_DAY, .slot = "evening", .title = "Evening", .grow = true))))))) };
+		    N(.w = 3, COL(N_COL, W(.wg = W_NOTES, .period = P_DAY, .slot = "morning", .title = N_("Morning"), .grow = true),
+				  W(.wg = W_NOTES, .period = P_DAY, .slot = "evening", .title = N_("Evening"), .grow = true))))))) };
 
-static const struct tmpl day_agenda = { "day-agenda", P_DAY, "Agenda only",
-	"Only the hours: to-dos and notes are kept and counted as hidden",
+static const struct tmpl day_agenda = { "day-agenda", P_DAY, N_("Agenda only"),
+	N_("Only the hours: to-dos and notes are kept and counted as hidden"),
 	N(COL(N_COL, W(.wg = W_AGENDA, .grow = true, .from = 6, .to = 23))) };
 
 #define CA(D) W(.wg = W_CAGENDA, .day = D, .from = 8, .to = 21)
-static const struct tmpl week_columns = { "week-columns", P_WEEK, "Seven columns",
-	"A compact agenda per day over the week’s lists",
+static const struct tmpl week_columns = { "week-columns", P_WEEK, N_("Seven columns"),
+	N_("A compact agenda per day over the week’s lists"),
 	N(COL(N_COL, N(.w = 3, .grow = true, ROW(N_ROW, CA(0), CA(1), CA(2), CA(3), CA(4), CA(5), CA(6))),
-	      N(.w = 1, ROW(N_ROW, W(.wg = W_TODO, .period = P_WEEK, .title = "This week", .w = 2),
-			    W(.wg = W_NOTES, .period = P_WEEK, .slot = "notes", .title = "Notes", .w = 2))))) };
+	      N(.w = 1, ROW(N_ROW, W(.wg = W_TODO, .period = P_WEEK, .title = N_("This week"), .w = 2),
+			    W(.wg = W_NOTES, .period = P_WEEK, .slot = "notes", .title = N_("Notes"), .w = 2))))) };
 
-static const struct tmpl week_spread = { "week-spread", P_WEEK, "Spread",
-	"The days in short on the left, the week’s lists on the right",
+static const struct tmpl week_spread = { "week-spread", P_WEEK, N_("Spread"),
+	N_("The days in short on the left, the week’s lists on the right"),
 	N(ROW(N_ROW, W(.wg = W_WEEKOV, .w = 3, .grow = true),
-	      N(.w = 2, COL(N_COL, W(.wg = W_PRIO, .period = P_WEEK, .title = "Priorities"),
-			    W(.wg = W_TODO, .period = P_WEEK, .title = "This week", .grow = true),
-			    W(.wg = W_HABITS, .period = P_WEEK, .title = "Habits"))))) };
+	      N(.w = 2, COL(N_COL, W(.wg = W_PRIO, .period = P_WEEK, .title = N_("Priorities")),
+			    W(.wg = W_TODO, .period = P_WEEK, .title = N_("This week"), .grow = true),
+			    W(.wg = W_HABITS, .period = P_WEEK, .title = N_("Habits")))))) };
 
-static const struct tmpl week_lists = { "week-lists", P_WEEK, "Lists and notes",
-	"No hours: the week’s events are counted as hidden",
-	N(COL(N_COL, N(ROW(N_ROW, W(.wg = W_MINIMONTH, .w = 1), W(.wg = W_TODO, .period = P_WEEK, .title = "This week", .w = 2))),
-	      W(.wg = W_NOTES, .period = P_WEEK, .slot = "notes", .title = "Notes", .grow = true))) };
+static const struct tmpl week_lists = { "week-lists", P_WEEK, N_("Lists and notes"),
+	N_("No hours: the week’s events are counted as hidden"),
+	N(COL(N_COL, N(ROW(N_ROW, W(.wg = W_MINIMONTH, .w = 1), W(.wg = W_TODO, .period = P_WEEK, .title = N_("This week"), .w = 2))),
+	      W(.wg = W_NOTES, .period = P_WEEK, .slot = "notes", .title = N_("Notes"), .grow = true))) };
 
-static const struct tmpl month_grid = { "month-grid", P_MONTH, "Calendar",
-	"The month as a grid of days with their events, its lists beneath",
+static const struct tmpl month_grid = { "month-grid", P_MONTH, N_("Calendar"),
+	N_("The month as a grid of days with their events, its lists beneath"),
 	N(COL(N_ROW, W(.wg = W_MINIMONTH, .large = true, .grow = true, .w = 3),
-	      N(.w = 1, ROW(N_COL, W(.wg = W_TODO, .period = P_MONTH, .title = "This month", .w = 1),
-			    W(.wg = W_PRIO, .period = P_MONTH, .title = "Priorities", .w = 1))))) };
+	      N(.w = 1, ROW(N_COL, W(.wg = W_TODO, .period = P_MONTH, .title = N_("This month"), .w = 1),
+			    W(.wg = W_PRIO, .period = P_MONTH, .title = N_("Priorities"), .w = 1))))) };
 
-static const struct tmpl month_goals = { "month-goals", P_MONTH, "Goals",
-	"Priorities and habits for the month, a mini month and notes",
-	N(COL(N_COL, N(ROW(N_ROW, W(.wg = W_MINIMONTH, .w = 1), W(.wg = W_PRIO, .period = P_MONTH, .title = "Priorities", .w = 2))),
-	      W(.wg = W_HABITS, .period = P_MONTH, .title = "Habits"),
-	      W(.wg = W_NOTES, .period = P_MONTH, .slot = "notes", .title = "Notes", .grow = true))) };
+static const struct tmpl month_goals = { "month-goals", P_MONTH, N_("Goals"),
+	N_("Priorities and habits for the month, a mini month and notes"),
+	N(COL(N_COL, N(ROW(N_ROW, W(.wg = W_MINIMONTH, .w = 1), W(.wg = W_PRIO, .period = P_MONTH, .title = N_("Priorities"), .w = 2))),
+	      W(.wg = W_HABITS, .period = P_MONTH, .title = N_("Habits")),
+	      W(.wg = W_NOTES, .period = P_MONTH, .slot = "notes", .title = N_("Notes"), .grow = true))) };
 
 const struct tmpl *const pl_templates[] = { &day_lists, &day_diary, &day_agenda, &week_columns, &week_spread,
 	&week_lists, &month_grid, &month_goals };
@@ -89,6 +91,73 @@ const struct tmpl *tmpl_default(enum pkind k)
 	const struct tmpl *d = k == P_DAY ? &day_lists : k == P_WEEK ? &week_columns : &month_grid;
 	const struct tmpl *u = tmpl_user_find(d->id);
 	return u && u->kind == k ? u : d;
+}
+
+/* ---- the planner's own words in templates, as they are shown ---- */
+
+/* The files keep the English words; a shipped template's, and those the editor made from them
+ * ("..., copy", "New day template"), are shown in the device's language. What the person wrote
+ * is shown as written. */
+static const char *shipped_name(const char *s)
+{
+	for (int i = 0; i < pl_ntemplates; i++)
+		if (!strcmp(pl_templates[i]->name, s))
+			return tr(pl_templates[i]->name);
+	return NULL;
+}
+
+const char *tmpl_label(const struct tmpl *t, char *o, size_t n)
+{
+	const char *s = t->name ? t->name : "", *w;
+	for (int i = 0; t->id && i < pl_ntemplates; i++)
+		if (!strcmp(pl_templates[i]->id, t->id) && !strcmp(pl_templates[i]->name, s))
+			return tr(pl_templates[i]->name);
+	if (!strcmp(s, "New day template"))
+		return _("New day template");
+	if (!strcmp(s, "New week template"))
+		return _("New week template");
+	if (!strcmp(s, "New month template"))
+		return _("New month template");
+	size_t l = strlen(s);
+	if (l > 6 && !strcmp(s + l - 6, ", copy")) {
+		char base[160];
+		snprintf(base, sizeof base, "%.*s", (int)(l - 6), s);
+		w = shipped_name(base);
+		snprintf(o, n, _("%s, copy"), w ? w : base);
+		return o;
+	}
+	return s;
+}
+
+const char *tmpl_note_label(const struct tmpl *t, char *o, size_t n)
+{
+	const char *s = t->note ? t->note : "", *w;
+	for (int i = 0; t->id && i < pl_ntemplates; i++)
+		if (!strcmp(pl_templates[i]->id, t->id) && !strcmp(pl_templates[i]->note, s))
+			return tr(pl_templates[i]->note);
+	if (!strncmp(s, "A copy of ", 10)) {
+		w = shipped_name(s + 10);
+		snprintf(o, n, _("A copy of %s"), w ? w : s + 10);
+		return o;
+	}
+	return s;
+}
+
+const char *widget_title(const char *s)
+{
+	/* the titles the shipped templates and the editor give a widget, and a shipped slot's */
+	static const char *const OWN[] = { N_("Today"), N_("This week"), N_("This month"), N_("Priorities"), N_("Habits"), N_("Notes"),
+		N_("Morning"), N_("Evening") };
+	for (size_t i = 0; i < sizeof OWN / sizeof *OWN; i++)
+		if (!strcmp(s, OWN[i]))
+			return tr(OWN[i]);
+	return s;
+}
+
+const char *slot_word(const char *slot)
+{
+	return !strcmp(slot, "notes") ? C_("slot", "notes") : !strcmp(slot, "morning") ? C_("slot", "morning")
+	       : !strcmp(slot, "evening") ? C_("slot", "evening") : slot;
 }
 
 /* ---- the widgets' declarations (FR-041) ---- */

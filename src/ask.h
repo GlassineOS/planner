@@ -128,7 +128,7 @@ enum ask_how {
 };
 struct ask_row {
 	uint32_t id;           /* the entry (looked up in the store, FR-045) */
-	char kind[8];          /* "Entry", "Note", "Event", "To-do" */
+	char kind[24];         /* "Entry", "Note", "Event", "To-do", as shown (i18n.h) */
 	int day;
 	bool done;             /* a to-do that is done */
 	char text[ASK_TEXT];

@@ -40,6 +40,7 @@
 #include "xdg-output-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
+#include "i18n.h"
 #include "view.h"
 #include "journal.h"
 #include "pim.h"
@@ -3318,7 +3319,7 @@ int main(int argc, char **argv)
 	P.top = xdg_surface_get_toplevel(P.xs);
 	xdg_toplevel_add_listener(P.top, &top_listener, NULL);
 	xdg_toplevel_set_app_id(P.top, "glassine-planner");
-	xdg_toplevel_set_title(P.top, "Planner");
+	xdg_toplevel_set_title(P.top, _("Planner"));
 	P.W = WIN_FALLBACK_W, P.H = WIN_FALLBACK_H; /* until the first configure: its size, else the output's */
 	P.tool_p = 0.5;
 	wl_surface_commit(P.surf);
